@@ -168,10 +168,14 @@ def make_handler(viewer, extra_hosts=()):
     return Handler
 
 
-def serve(port=8766, data=None, editor='output/editor', trans='output/transcription', host='127.0.0.1'):
+def serve(port=8766, data=None, editor='output/editor', trans='output/transcription', host='127.0.0.1',
+          open_browser=True, browser=None):
     v = Viewer(data, editor, trans)
-    httpd = ThreadingHTTPServer((host, port), make_handler(v, extra_hosts=(host,)))
-    print(f'楽譜の比較: http://{host}:{port}/  終了は Ctrl+C', flush=True)
+    httpd = webutil.bind_server(ThreadingHTTPServer, host, port, make_handler(v, extra_hosts=(host,)))
+    url = f'http://{host}:{port}/'
+    print(f'楽譜の比較: {url}  終了は Ctrl+C', flush=True)
+    if open_browser:
+        webutil.open_browser_later(url, browser)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

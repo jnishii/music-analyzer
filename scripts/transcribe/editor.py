@@ -4,8 +4,10 @@
   録音(WAV)を読み込む -> 採譜モデルで MIDI を作る -> 録音と MIDI を再生して確かめる ->
   ピアノロールで間違いを直す -> 直した音を録音に合わせて再調整する -> MIDI に保存
 
-使い方: python3 scripts/transcribe/editor.py [--port 8765] [--projects output/editor]
-        ブラウザで http://127.0.0.1:8765/ を開く。プロジェクトは --projects の下に保存される
+使い方: python3 scripts/transcribe/editor.py [--port 8765] [--projects output/editor] [--host 127.0.0.1]
+                [--dir ファイル選択の起点] [--no-open] [--browser 名前]
+        起動するとブラウザで http://127.0.0.1:8765/ を開く(--no-open で開かない)。
+        プロジェクトは --projects の下に保存される
 """
 import argparse
 import os
@@ -16,6 +18,12 @@ from piano_transcribe.editor import server  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--port', type=int, default=8765)
+ap.add_argument('--host', default='127.0.0.1')
 ap.add_argument('--projects', default='output/editor')
+ap.add_argument('--dir', default=os.getcwd(), help='ファイル選択の起点(既定は起動したフォルダ)')
+ap.add_argument('--no-open', action='store_true', help='ブラウザを自動で開かない')
+ap.add_argument('--browser', help='開くブラウザの名前(webbrowser が知っているもの。例: safari, chrome)')
 a = ap.parse_args()
-server.serve(a.port, a.projects)
+if not os.path.isdir(a.dir):
+    ap.error(f'--dir のフォルダがありません: {a.dir}')
+server.serve(a.port, a.projects, a.host, a.dir, not a.no_open, a.browser)

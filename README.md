@@ -106,7 +106,10 @@ python3 -m pytest tests
 ## 採譜の確認・修正(GUI)
 
 ```sh
-python3 scripts/transcribe/editor.py          # ブラウザで http://127.0.0.1:8765/ を開く
+python3 scripts/transcribe/editor.py          # 起動するとブラウザで http://127.0.0.1:8765/ が開く(make editor でも同じ)
+# オプション: --port 8765  --host 127.0.0.1  --projects output/editor  --dir ファイル選択の起点(既定は今のフォルダ)
+#            --no-open(ブラウザを開かない)  --browser safari(開くブラウザ。知らない名前なら警告して既定のブラウザ)
+# 同じポートが使われていれば「ポート 8765 は使用中です」と出て終わる。終了は Ctrl+C
 ```
 
 1. 録音(WAV、PCM 16/24/32bit)のパスと、あれば楽譜(MusicXML)のパスを入れて「読み込む」か、「WAV を選ぶ」。
@@ -136,7 +139,8 @@ python3 scripts/transcribe/editor.py          # ブラウザで http://127.0.0.1
 ## 楽譜と演奏の比較(GUI)
 
 ```sh
-python3 scripts/performance/score_viewer.py   # ブラウザで http://127.0.0.1:8766/ を開く
+python3 scripts/performance/score_viewer.py   # 起動するとブラウザで http://127.0.0.1:8766/ が開く(make viewer でも同じ)
+# --port 8766  --host  --no-open  --browser は採譜の GUI と同じ
 ```
 
 - 楽譜: PEDB の演奏名(その曲の MusicXML)か、MusicXML のパス

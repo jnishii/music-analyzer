@@ -1,9 +1,7 @@
 DATA=../data
 
 editor:
-		.venv/bin/python scripts/transcribe/editor.py &
-		open -e /Applications/Safari.app http://127.0.0.1:8765/
+	.venv/bin/python scripts/transcribe/editor.py --browser safari
 
 viewer:
-		.venv/bin/python scripts/performance/score_viewer.py
-		open -e /Applications/Safari.app http://127.0.0.1:8766/
+	.venv/bin/python scripts/performance/score_viewer.py --browser safari

@@ -48,8 +48,9 @@ def safe_name(s):
 class Store:
     """プロジェクトの保存場所と、採譜の実行(裏で1つずつ)"""
 
-    def __init__(self, root):
+    def __init__(self, root, dir=None):
         self.root = os.path.abspath(root)
+        self.dir = os.path.abspath(dir or os.getcwd())  # ファイル選択の起点(画面は別の作業で)
         os.makedirs(self.root, exist_ok=True)
         self.jobs = {}
         self.lock = threading.Lock()
@@ -343,10 +344,13 @@ def make_handler(store, extra_hosts=()):
     return Handler
 
 
-def serve(port=8765, projects='output/editor', host='127.0.0.1'):
-    store = Store(projects)
-    httpd = ThreadingHTTPServer((host, port), make_handler(store, extra_hosts=(host,)))
-    print(f'採譜の確認・修正: http://{host}:{port}/  (プロジェクト: {store.root})  終了は Ctrl+C', flush=True)
+def serve(port=8765, projects='output/editor', host='127.0.0.1', dir=None, open_browser=True, browser=None):
+    store = Store(projects, dir)
+    httpd = webutil.bind_server(ThreadingHTTPServer, host, port, make_handler(store, extra_hosts=(host,)))
+    url = f'http://{host}:{port}/'
+    print(f'採譜の確認・修正: {url}  (プロジェクト: {store.root})  終了は Ctrl+C', flush=True)
+    if open_browser:
+        webutil.open_browser_later(url, browser)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
