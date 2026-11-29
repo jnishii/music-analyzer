@@ -10,7 +10,8 @@ MIDI から書き起こした楽譜を並べて表示する。違いごとの判
       ブラウザで http://127.0.0.1:8765/ を開く
 
 作業の単位は「プロジェクト」(<projects>/<名前>/)。中身:
-  audio.wav     録音の複製
+  audio.wav     録音の複製(WAV 以外は ffmpeg で PCM 24bit の WAV に変換したもの)
+  source.json   元の録音の記録(元のパス・大きさ・更新時刻・SHA-1・変換したか。同じ録音の判定に使う)
   model.npz     採譜モデルの結果(音符・ペダル・見落としの候補・フレームごとの出力)
   score.xml     楽譜(MusicXML の複製。指定したときだけ)
   project.json  修正後の音符・ペダル・削除した音・違いごとの判定・保存時刻
@@ -32,6 +33,7 @@ import mimetypes
 import os
 import re
 import shutil
+import tempfile
 import threading
 import time
 import traceback
@@ -85,30 +87,73 @@ class Store:
             out.append(info)
         return out
 
+    def find_by_sha1(self, sha1, size):
+        """同じ録音(SHA-1 が同じ)のプロジェクトの名前。なければ None。
+        source.json のあるものはその sha1 と、ないもの(古いプロジェクト)は audio.wav の SHA-1 と比べる
+        (元の録音が WAV なら一致する。大きさが違えば計算しない)"""
+        for name in sorted(os.listdir(self.root)):
+            d = os.path.join(self.root, name)
+            sj = os.path.join(d, 'source.json')
+            try:
+                if os.path.exists(sj):
+                    same = json.load(open(sj, encoding='utf-8')).get('sha1') == sha1
+                else:
+                    wav = os.path.join(d, 'audio.wav')
+                    same = os.path.isfile(wav) and os.path.getsize(wav) == size and audio.sha1_file(wav) == sha1
+            except (OSError, ValueError):
+                continue
+            if same and (os.path.exists(os.path.join(d, 'model.npz')) or name in self.jobs):
+                return name
+        return None
+
     def create(self, name, wav_src=None, data=None):
-        """録音からプロジェクトを作り、採譜を始める。同じ名前・同じ大きさの録音のプロジェクトがあればそれを開く"""
-        size = len(data) if data is not None else os.path.getsize(wav_src)
-        base, k = safe_name(name), 1
-        name = base
-        while os.path.exists(self.path(name, 'audio.wav')):
-            if os.path.getsize(self.path(name, 'audio.wav')) == size:
-                if os.path.exists(self.path(name, 'model.npz')) or name in self.jobs:
-                    return name
-                break
-            k += 1
-            name = f'{base}-{k}'
-        d = self.path(name)
-        os.makedirs(d, exist_ok=True)
-        dst = os.path.join(d, 'audio.wav')  # 新しいフォルダ(または audio.wav のないフォルダ)にだけ書く
-        if data is not None:
-            files.write_bytes(dst, data)
-        else:
-            files.copy_file(wav_src, dst)
-        try:
-            x, sr = audio.load_wav(dst)  # 読めるかを先に確かめる
-        except Exception as e:
-            shutil.rmtree(d, ignore_errors=True)
-            raise ValueError(f'WAV として読めません(PCM 16/24/32bit のみ対応): {e}')
+        """録音(WAV のほか ffmpeg で読める形式)からプロジェクトを作り、採譜を始める。
+        同じ録音(SHA-1 が同じ)のプロジェクトがあればそれを開く。元の録音の情報は source.json に残す。
+        data(アップロード)の拡張子は name のものを使う"""
+        ext = os.path.splitext(wav_src if data is None else name)[1].lower() or '.wav'
+        if ext not in audio.AUDIO_EXTS:
+            raise audio.ConvertError(f'対応していない録音の形式です({ext})。対応: ' + ' '.join(audio.AUDIO_EXTS))
+        with tempfile.TemporaryDirectory() as tmpdir:
+            if data is not None:
+                src = os.path.join(tmpdir, 'upload' + ext)  # ffmpeg が形式を見分けられるよう拡張子を付ける
+                with open(src, 'wb') as f:
+                    f.write(data)
+                info = dict(path=os.path.basename(name), size=len(data), mtime=None)
+            else:
+                src = wav_src
+                st = os.stat(src)
+                info = dict(path=os.path.abspath(src), size=st.st_size, mtime=st.st_mtime)
+            sha1 = audio.sha1_file(src)
+            found = self.find_by_sha1(sha1, info['size'])
+            if found:
+                return found
+            base, k = safe_name(name), 1
+            name = base
+            while os.path.exists(self.path(name, 'audio.wav')):
+                k += 1
+                name = f'{base}-{k}'
+            d = self.path(name)
+            made = not os.path.exists(d)
+            os.makedirs(d, exist_ok=True)
+            dst = os.path.join(d, 'audio.wav')  # 新しいフォルダ(または audio.wav のないフォルダ)にだけ書く
+            try:
+                converted = not (ext == '.wav' and audio.is_plain_wav(src))
+                if converted:
+                    audio.convert_to_wav(src, dst)
+                else:
+                    files.copy_file(src, dst)
+                try:
+                    x, sr = audio.load_wav(dst)  # 読めるかを先に確かめる
+                except Exception as e:
+                    raise ValueError(f'WAV として読めません(PCM 16/24/32bit のみ対応): {e}')
+                files.write_text(os.path.join(d, 'source.json'), json.dumps(
+                    dict(info, sha1=sha1, converted=converted), ensure_ascii=False, indent=1))
+            except BaseException:
+                if made:
+                    shutil.rmtree(d, ignore_errors=True)
+                elif os.path.exists(dst):
+                    os.remove(dst)
+                raise
         self.jobs[name] = dict(state='queued', done=0, total=0, started=time.time(), message='順番待ち',
                                duration=len(x) / sr)
         threading.Thread(target=self._transcribe, args=(name,), daemon=True).start()

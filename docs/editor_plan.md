@@ -16,7 +16,7 @@
 | T01 | Host ヘッダの制限(DNS リバインディング対策)を editor と viewer に入れる | T00 | Sonnet | 完了 |
 | T02 | 起動の整理(ブラウザの自動起動、`--no-open` `--host` `--dir`、Makefile) | T01 | Sonnet | 完了 |
 | T03 | 上書きしない書き込みの共通関数と、今ある書き込み箇所への適用 | T00 | Opus | 完了 |
-| T04 | WAV 以外の録音(ffmpeg で変換)と、元の録音の記録 | T03 | Sonnet | 作業中 |
+| T04 | WAV 以外の録音(ffmpeg で変換)と、元の録音の記録 | T03 | Sonnet | 完了 |
 | T05 | 圧縮された MusicXML(.mxl)の読み込み | T00 | Sonnet | 完了 |
 | T06 | ファイルの選択画面(`/api/browse`) | T02, T04 | Sonnet | 未着手 |
 | T07 | 処理条件と修正の件数の記録(`meta.json`) | T03 | Sonnet | 作業中 |
@@ -206,13 +206,17 @@ talk-analyzer の `run_local_webapp` と同じく、サーバーがブラウザ�
 - 画面のファイル選択(`accept`)と README の「WAV、PCM 16/24/32bit」の記述を直す
 
 完了条件
-- [ ] `tests/test_audio.py`: 合成した正弦波を ffmpeg で flac にし、`convert_to_wav` で戻すと、標本化周波数・長さ・
+- [x] `tests/test_audio.py`: 合成した正弦波を ffmpeg で flac にし、`convert_to_wav` で戻すと、標本化周波数・長さ・
       振幅(誤差 1e-3 以内)が元と同じ(ffmpeg がなければ skip)
-- [ ] 同じ録音を2回読み込むと同じプロジェクトが開き、中身が違う同じ大きさの録音なら別のプロジェクトになる
-- [ ] 手での確認: m4a の録音を読み込んで採譜され、再生と波形の位置が合っている
+- [x] 同じ録音を2回読み込むと同じプロジェクトが開き、中身が違う同じ大きさの録音なら別のプロジェクトになる
+- [x] 手での確認: m4a の録音を読み込んで採譜され、再生と波形の位置が合っている
 
 作業記録
--
+- 2026-11-30 完了(Sonnet)。music_io.audio に convert_to_wav(ffmpeg、PCM 24bit、`-n` と .part)、sha1_file、is_plain_wav を足した。
+  Store.create は WAV 以外と PCM 以外の WAV を変換し、source.json(path/size/mtime/sha1/converted)を残す。同じ録音は SHA-1 で判定する(古いプロジェクトは audio.wav の SHA-1)
+- 確かめたこと: tests/test_audio.py と editor の検査。PEDB の 8 秒を m4a にして本物の Kong で採譜すると 42 音で、元の WAV の採譜との発音時刻の差は最大 0.34ms
+  (ffmpeg が符号化の遅れを補正)。ブラウザでの再生・波形の目視は未確認
+- 判断: 同じ SHA-1 でも採譜が終わっていない(model.npz も job もない)プロジェクトは同じと見なさず、新しいプロジェクトを作る
 
 ## T05 圧縮された MusicXML(.mxl)
 

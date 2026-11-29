@@ -6,6 +6,7 @@
 """
 import http.client
 import json
+import shutil
 import threading
 import wave
 from http.server import ThreadingHTTPServer
@@ -102,3 +103,74 @@ def test_serve_の_host_が許される(tmp_path):
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def _wav_bytes(path, seconds=0.5, amp=0.3, freq=440, sr=16000):
+    t = np.arange(int(sr * seconds)) / sr
+    pcm = (amp * np.sin(2 * np.pi * freq * t) * 32767).astype('<i2')
+    with wave.open(str(path), 'wb') as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(pcm.tobytes())
+    return path.read_bytes()
+
+
+@pytest.fixture
+def no_transcribe(monkeypatch):
+    """採譜のスレッドが動き出さないようにする(モデルなしで Store.create を検査する)"""
+    monkeypatch.setattr(server.Store, '_transcribe', lambda self, name: None)
+
+
+def test_同じ録音を2回読むと同じプロジェクト_中身が違えば別(editor_server, tmp_path, no_transcribe):
+    import os
+    a = _wav_bytes(tmp_path / 'a.wav', freq=440)
+    b = _wav_bytes(tmp_path / 'b.wav', freq=880)  # 同じ大きさで中身が違う
+    assert len(a) == len(b) and a != b
+    s1, r1 = editor_server.json('POST', '/api/open', dict(path=str(tmp_path / 'a.wav'), name='x'))
+    assert s1 == 200
+    # 採譜の完了とみなす(model.npz を置く)
+    d = os.path.join(editor_server.root, r1['name'])
+    open(os.path.join(d, 'model.npz'), 'wb').close()
+    s2, r2 = editor_server.json('POST', '/api/open', dict(path=str(tmp_path / 'a.wav'), name='y'))
+    assert r2['name'] == r1['name']
+    s3, r3 = editor_server.request('POST', '/api/upload?name=a.wav', a)
+    assert json.loads(r3)['name'] == r1['name']  # アップロードでも同じ
+    s4, r4 = editor_server.json('POST', '/api/open', dict(path=str(tmp_path / 'b.wav'), name='x'))
+    assert r4['name'] != r1['name']
+    src = json.load(open(os.path.join(d, 'source.json'), encoding='utf-8'))
+    import hashlib
+    assert src['sha1'] == hashlib.sha1(a).hexdigest() and src['converted'] is False
+    assert src['size'] == len(a) and src['path'] == str(tmp_path / 'a.wav')
+
+
+def test_source_json_のない古いプロジェクトも_audio_wav_の_SHA1_で同じ録音とみなす(editor_server, tmp_path, no_transcribe):
+    import os
+    d = make_project(editor_server.root, 'old')
+    data = open(os.path.join(d, 'audio.wav'), 'rb').read()
+    status, raw = editor_server.request('POST', '/api/upload?name=whatever.wav', data)
+    assert json.loads(raw)['name'] == 'old'
+
+
+@pytest.mark.skipif(shutil.which('ffmpeg') is None, reason='ffmpeg がない')
+def test_flac_のアップロードは変換されてsource_jsonに残る(editor_server, tmp_path, no_transcribe):
+    import os
+    import subprocess
+    _wav_bytes(tmp_path / 'a.wav')
+    subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-i', str(tmp_path / 'a.wav'), str(tmp_path / 'a.flac')], check=True)
+    status, raw = editor_server.request('POST', '/api/upload?name=a.flac', (tmp_path / 'a.flac').read_bytes())
+    assert status == 200
+    d = os.path.join(editor_server.root, json.loads(raw)['name'])
+    with wave.open(os.path.join(d, 'audio.wav')) as w:
+        assert w.getsampwidth() == 3 and w.getframerate() == 16000
+    src = json.load(open(os.path.join(d, 'source.json'), encoding='utf-8'))
+    assert src['converted'] is True and src['path'] == 'a.flac'
+
+
+def test_対応しない形式と壊れた録音は400でプロジェクトを残さない(editor_server, no_transcribe):
+    import os
+    status, body = editor_server.json('POST', '/api/open', dict(path=__file__, name='x'))
+    assert status == 400
+    status, raw = editor_server.request('POST', '/api/upload?name=bad.wav', b'not a wav')
+    assert status == 400
+    assert os.listdir(editor_server.root) == []

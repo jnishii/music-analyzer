@@ -11,7 +11,7 @@
 src/
   music_io/              共通の入出力(どの部分からも使う。他のパッケージに依存しない)
     midi.py              MIDIの読み書き(音符・ダンパーペダル)。外部ライブラリ不要
-    audio.py             WAVの読み込み、標本化周波数の変換
+    audio.py             WAVの読み込み、標本化周波数の変換、WAV 以外の録音の変換(ffmpeg)、SHA-1
     pedb.py              PEDB の読み込み(fmt3x, match, 演奏名 -> 曲名)
     musicxml.py          MusicXML の読み込み(fmt3x と同じ形。PEDB の全曲で fmt3x と照合済み)、音符に色を付けた書き出し
   alignment/             楽譜と演奏の対応付け(共通の土台)      依存: music_io
@@ -112,7 +112,9 @@ python3 scripts/transcribe/editor.py          # 起動するとブラウザで h
 # 同じポートが使われていれば「ポート 8765 は使用中です」と出て終わる。終了は Ctrl+C
 ```
 
-1. 録音(WAV、PCM 16/24/32bit)のパスと、あれば楽譜(MusicXML)のパスを入れて「読み込む」か、「WAV を選ぶ」。
+1. 録音(WAV、FLAC、MP3、M4A、AAC、OGG、Opus、AIFF。WAV 以外と PCM 以外の WAV は ffmpeg で PCM 24bit の WAV に変換するので
+   `brew install ffmpeg` が要る。標本化周波数・チャンネル数・音量は元のまま)のパスと、あれば楽譜(MusicXML)のパスを入れて「読み込む」か、「録音を選ぶ」。
+   元の録音の情報(パス・大きさ・更新時刻・SHA-1・変換したか)はプロジェクトの source.json に残り、同じ録音(SHA-1 が同じ)を読み込むと既存のプロジェクトが開く。
    採譜モデルが MIDI を作る(初回はモデルの読み込みに約1分、採譜は録音の長さの約1/3の時間)。
    楽譜は後から「楽譜を指定」/「MusicXML を選ぶ」でも指定できる(.musicxml / .xml / 圧縮された .mxl)
 2. スペースで再生。「録音 / MIDI / 両方」を切り替え、音量を調整して聴き比べる
