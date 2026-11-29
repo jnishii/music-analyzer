@@ -18,12 +18,12 @@
 | T03 | 上書きしない書き込みの共通関数と、今ある書き込み箇所への適用 | T00 | Opus | 完了 |
 | T04 | WAV 以外の録音(ffmpeg で変換)と、元の録音の記録 | T03 | Sonnet | 完了 |
 | T05 | 圧縮された MusicXML(.mxl)の読み込み | T00 | Sonnet | 完了 |
-| T06 | ファイルの選択画面(`/api/browse`) | T02, T04 | Sonnet | 未着手 |
+| T06 | ファイルの選択画面(`/api/browse`) | T02, T04 | Sonnet | 作業中 |
 | T07 | 処理条件と修正の件数の記録(`meta.json`) | T03 | Sonnet | 完了 |
-| T08 | 採譜し直す | T03, T07 | Opus | 未着手 |
-| T09 | MIDI の書き出し先の指定(既定は録音の隣) | T03, T04 | Sonnet | 未着手 |
-| T10a | 発音時刻の確認: サーバー側(スペクトログラム・候補時刻) | T00 | Opus | 作業中 |
-| T10b | 発音時刻の確認: 画面(拡大した波形・スペクトログラムで確かめて直す) | T10a | Opus | 未着手 |
+| T08 | 採譜し直す | T03, T07 | Opus | 作業中 |
+| T09 | MIDI の書き出し先の指定(既定は録音の隣) | T03, T04 | Sonnet | 作業中 |
+| T10a | 発音時刻の確認: サーバー側(スペクトログラム・候補時刻) | T00 | Opus | 完了 |
+| T10b | 発音時刻の確認: 画面(拡大した波形・スペクトログラムで確かめて直す) | T10a | Opus | 作業中 |
 | T10c | 発音時刻の確認: 確認結果の記録と、候補の手法の評価スクリプト | T10b | Opus | 未着手 |
 | T11 | ペダルの編集 | T00 | Opus | 作業中 |
 | T12 | project.json の自動保存 | T03 | Sonnet | 未着手 |
@@ -337,13 +337,19 @@ talk-analyzer の `run_local_webapp` と同じく、サーバーがブラウザ�
 - 録音の一部の再生は、画面がすでに録音全体を読み込んでいるので、サーバーからは切り出さない
 
 完了条件
-- [ ] `tests/test_onset_check.py`: 合成した音(倍音つきの減衰音。発音時刻を決めて作る)で、`partial_flux` と
+- [x] `tests/test_onset_check.py`: 合成した音(倍音つきの減衰音。発音時刻を決めて作る)で、`partial_flux` と
       `broadband_flux` の候補が真の時刻から 5ms 以内。2音の和音で、片方の音高の候補がもう片方に引きずられない。
       雑音だけなら None
-- [ ] `tests/test_editor_server.py`: 2つの API が、偽の model.npz と短い合成音の録音で応答する
+- [x] `tests/test_onset_api.py`: 2つの API が、偽の model.npz と短い合成音の録音で応答する
 
 作業記録
--
+- 2026-11-30 完了(Opus)。onset_check.py: 対数周波数のスペクトログラム(36段/オクターブ)と、候補 model / kong_peak / partial_flux / broadband_flux。
+  partial_flux は倍音ごとに周波数に反比例する窓(20 周期、5〜100ms)で帯域の振幅を直接 DFT で求め、ほかの音の倍音と2半音以内の帯域を除く。
+  API: GET spectrogram(生のバイト列。目盛りは X-Fmin・X-Bins-Per-Octave などのヘッダ)、POST onset_candidates
+- 確かめたこと: 合成音で 44.1k/16k(48k/96k も)とも 5ms 以内、和音で引きずられない、雑音だけなら None。
+  実録音(bac-inv001-o-p1 の 100 音、同時記録 MIDI を基準に一定のずれを中央値で除く): partial_flux は候補あり 64%・誤差の中央値 2.2ms・±10ms 以内 88%、
+  broadband_flux は候補あり 95%・中央値 6.9ms・±10ms 以内 66%。手法ごとに一定のずれ(-25ms と -17ms)が違う
+- 残した問題: 合成音で A1 以下は 4〜12ms 遅れる。人の判定との比較は T10c
 
 ## T10b 発音時刻の確認: 画面
 

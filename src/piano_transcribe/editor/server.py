@@ -44,7 +44,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
 
 from music_io import audio, files, midi, webutil
-from piano_transcribe import refine
+from piano_transcribe import onset_check, refine
 from piano_transcribe.editor import edits
 
 STATIC = os.path.abspath(os.path.join(os.path.dirname(__file__), 'static'))
@@ -68,6 +68,7 @@ class Store:
         self.lock = threading.Lock()
         self.transcriber = None
         self.outputs = {}  # 名前 -> フレームごとの出力(最近使った2つ)
+        self.audios = {}  # 名前 -> (録音の標本, 標本化周波数)(最近使った2つ。発音時刻の確認用)
         # verovio は最初に使ったスレッドでしか正しく動かないので、楽譜の描画は1本のスレッドで行う
         self.render_thread = concurrent.futures.ThreadPoolExecutor(max_workers=1)
 
@@ -225,6 +226,14 @@ class Store:
             while len(self.outputs) > 2:
                 self.outputs.pop(next(iter(self.outputs)))
         return self.outputs[name]
+
+    def audio(self, name):
+        name = safe_name(name)
+        if name not in self.audios:
+            self.audios[name] = audio.load_wav(self.path(name, 'audio.wav'))
+            while len(self.audios) > 2:
+                self.audios.pop(next(iter(self.audios)))
+        return self.audios[name]
 
     def load(self, name):
         z = np.load(self.path(name, 'model.npz'))
@@ -422,6 +431,19 @@ def make_handler(store, extra_hosts=()):
                         img = refine.roll_image(store.output(name))
                         return self._send(200, img.tobytes(), 'application/octet-stream',
                                           {'X-Frames': str(img.shape[0]), 'X-Keys': str(img.shape[1]), 'X-Fps': '100'})
+                    if sub == 'spectrogram':
+                        # 濃淡は周波数の段(低い順)ごとに X-Frames バイトずつ。フレーム i の中心は X-Start + i * X-Hop 秒、
+                        # 段 j の中心周波数は X-Fmin * 2 ** (j / X-Bins-Per-Octave) Hz
+                        x, sr = store.audio(name)
+                        num = lambda k, d: float(q.get(k, [d])[0])
+                        sp = onset_check.spectrogram(x, sr, num('start', 0), num('end', 1), num('hop', 0.002))
+                        img = sp['image']
+                        return self._send(200, img.tobytes(), 'application/octet-stream', {
+                            'X-Frames': str(img.shape[1]), 'X-Bins': str(img.shape[0]),
+                            'X-Start': repr(sp['start']), 'X-Hop': repr(sp['hop']),
+                            'X-Fmin': repr(sp['f_min']), 'X-Fmax': repr(sp['f_max']),
+                            'X-Bins-Per-Octave': str(sp['bins_per_octave']), 'X-Window': repr(sp['window']),
+                            'X-Db-Max': repr(sp['db_max']), 'X-Sample-Rate': str(sr)})
                     if sub == 'midi':
                         p = store.path(name, safe_name(name) + '.mid')
                         return self._send(200, open(p, 'rb').read(), 'audio/midi',
@@ -471,6 +493,12 @@ def make_handler(store, extra_hosts=()):
                     if sub == 'refine':
                         res = refine.refine_notes(store.output(name), body['notes'], body['ids'])
                         return self._send(200, res)
+                    if sub == 'onset_candidates':
+                        x, sr = store.audio(name)
+                        res = onset_check.candidates_for_notes(x, sr, store.output(name), body['notes'], body['ids'],
+                                                               float(body.get('search', 0.15)))
+                        return self._send(200, dict(methods=onset_check.METHODS, labels=onset_check.METHOD_LABELS,
+                                                    notes=res))
                     if sub == 'save':
                         return self._send(200, store.save(name, body))
                 self._send(404, {'error': 'not found'})
