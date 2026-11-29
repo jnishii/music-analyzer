@@ -726,9 +726,9 @@ async function openProject(name) {
     $('proj-name').textContent = `${d.name}(${Math.round(d.duration)} 秒)` + (sv ? ` 保存 ${sv.saved_at}` : '');
     $('link-midi').classList.toggle('disabled', !sv);
     $('link-midi').href = `/api/projects/${encodeURIComponent(d.name)}/midi`;
-    S.score = !!d.score; S.judg = (sv && sv.judgments) || {}; S.diffs = []; S.measures = []; S.active = null; S.ghost = null;
+    S.viewer = d; S.score = !!d.score; S.judg = (sv && sv.judgments) || {}; S.diffs = []; S.measures = []; S.active = null; S.ghost = null;
     $('sheet-orig').innerHTML = ''; $('sheet-perf').innerHTML = '';
-    showScorePanel(); renderDiffs();
+    showScorePanel(); renderDiffs(); updateViewerLink();
     updatePanel(); draw();
     await refreshProjects(d.name);
     const [ab, rr] = await Promise.all([api(`/api/projects/${encodeURIComponent(name)}/audio`),
@@ -740,6 +740,16 @@ async function openProject(name) {
            (S.score ? ' 楽譜と照合しています…' : ' 楽譜を指定すると、楽譜との違いを確認できます。'));
     if (S.score) await compareScore();
   } catch (err) { status('開けませんでした: ' + err.message); }
+}
+
+// 「楽譜と比べる」: 楽譜と保存した MIDI のパスを score_viewer に渡す(保存があり楽譜があるときだけ有効)
+function updateViewerLink() {
+  const a = $('link-viewer'), v = S.viewer;
+  if (!v) return;
+  const ok = !!(S.score && v.saved);
+  a.classList.toggle('disabled', !ok);
+  a.title = !S.score ? '楽譜が指定されていないので、楽譜とは比べられません' : !ok ? '保存すると、保存した MIDI を楽譜と比べられます' : '保存した MIDI を score_viewer で楽譜と比べる(新しいタブ)';
+  a.href = ok ? v.viewer_url + '?score=' + encodeURIComponent('file:' + v.score_file) + '&perf=' + encodeURIComponent('file:' + v.midi_file) : '#';
 }
 
 async function save() {
@@ -761,6 +771,7 @@ async function save() {
     S.savedMtime = r.saved_mtime;
     setDirty(false);
     $('link-midi').classList.remove('disabled');
+    S.viewer.saved = true; updateViewerLink();
     status(`保存しました(${r.saved_at}): ${r.midi}`);
   } catch (err) { status('保存に失敗しました: ' + err.message); }
 }
@@ -1069,7 +1080,7 @@ async function setScore(src) {
     { labels: { overwrite: '差し替える', cancel: 'やめる' }, onCancel: () => status('楽譜は差し替えませんでした。') });
     if (!res) return;
     const r = await res.json();
-    S.score = true; showScorePanel();
+    S.score = true; showScorePanel(); updateViewerLink();
     status(`楽譜を指定しました(${r.measures} 小節、${r.notes} 音)。照合します…`);
     await compareScore();
   } catch (err) { status('楽譜を指定できませんでした: ' + err.message); }

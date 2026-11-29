@@ -55,7 +55,8 @@ def safe_name(s):
 class Store:
     """プロジェクトの保存場所と、採譜の実行(裏で1つずつ)"""
 
-    def __init__(self, root, dir=None):
+    def __init__(self, root, dir=None, viewer_url='http://127.0.0.1:8766/'):
+        self.viewer_url = viewer_url  # 楽譜と演奏の比較の画面(URL を組み立てるだけ。import しない)
         self.root = os.path.abspath(root)
         self.dir = os.path.abspath(dir or os.getcwd())  # ファイル選択の起点(画面は別の作業で)
         os.makedirs(self.root, exist_ok=True)
@@ -174,6 +175,7 @@ class Store:
             res['saved_mtime'] = os.path.getmtime(pj)  # 保存のときに base_mtime として送り返す
         sx = self.path(name, 'score.xml')
         res['score'] = os.path.exists(sx)
+        res.update(viewer_url=self.viewer_url, score_file=sx, midi_file=self.path(name, safe_name(name) + '.mid'))
         if res['score'] and os.path.exists(sx + '.name'):
             res['score_name'] = open(sx + '.name', encoding='utf-8').read().strip()
         return res
@@ -382,8 +384,9 @@ def make_handler(store, extra_hosts=()):
     return Handler
 
 
-def serve(port=8765, projects='output/editor', host='127.0.0.1', dir=None, open_browser=True, browser=None):
-    store = Store(projects, dir)
+def serve(port=8765, projects='output/editor', host='127.0.0.1', dir=None, open_browser=True, browser=None,
+          viewer_url='http://127.0.0.1:8766/'):
+    store = Store(projects, dir, viewer_url)
     httpd = webutil.bind_server(ThreadingHTTPServer, host, port, make_handler(store, extra_hosts=(host,)))
     url = f'http://{host}:{port}/'
     print(f'採譜の確認・修正: {url}  (プロジェクト: {store.root})  終了は Ctrl+C', flush=True)

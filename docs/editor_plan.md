@@ -16,21 +16,21 @@
 | T01 | Host ヘッダの制限(DNS リバインディング対策)を editor と viewer に入れる | T00 | Sonnet | 完了 |
 | T02 | 起動の整理(ブラウザの自動起動、`--no-open` `--host` `--dir`、Makefile) | T01 | Sonnet | 完了 |
 | T03 | 上書きしない書き込みの共通関数と、今ある書き込み箇所への適用 | T00 | Opus | 完了 |
-| T04 | WAV 以外の録音(ffmpeg で変換)と、元の録音の記録 | T03 | Sonnet | 未着手 |
+| T04 | WAV 以外の録音(ffmpeg で変換)と、元の録音の記録 | T03 | Sonnet | 作業中 |
 | T05 | 圧縮された MusicXML(.mxl)の読み込み | T00 | Sonnet | 完了 |
 | T06 | ファイルの選択画面(`/api/browse`) | T02, T04 | Sonnet | 未着手 |
-| T07 | 処理条件と修正の件数の記録(`meta.json`) | T03 | Sonnet | 未着手 |
+| T07 | 処理条件と修正の件数の記録(`meta.json`) | T03 | Sonnet | 作業中 |
 | T08 | 採譜し直す | T03, T07 | Opus | 未着手 |
 | T09 | MIDI の書き出し先の指定(既定は録音の隣) | T03, T04 | Sonnet | 未着手 |
 | T10a | 発音時刻の確認: サーバー側(スペクトログラム・候補時刻) | T00 | Opus | 作業中 |
 | T10b | 発音時刻の確認: 画面(拡大した波形・スペクトログラムで確かめて直す) | T10a | Opus | 未着手 |
 | T10c | 発音時刻の確認: 確認結果の記録と、候補の手法の評価スクリプト | T10b | Opus | 未着手 |
-| T11 | ペダルの編集 | T00 | Opus | 未着手 |
+| T11 | ペダルの編集 | T00 | Opus | 作業中 |
 | T12 | project.json の自動保存 | T03 | Sonnet | 未着手 |
 | T13 | 既存の MIDI を出発点として読み込む | T04 | Opus | 未着手 |
 | T14 | 合成音源(録音 + MIDI の合成音)の書き出し | T03 | Sonnet | 未着手 |
 | T15 | 共有用 HTML の書き出し | T03, T10b | Sonnet | 未着手 |
-| T16 | score_viewer への導線を戻す(README との食い違いの解消) | T02 | Sonnet | 作業中 |
+| T16 | score_viewer への導線を戻す(README との食い違いの解消) | T02 | Sonnet | 完了 |
 
 上から順に進める。依存がすべて `完了` のタスクから選ぶ。
 
@@ -487,8 +487,11 @@ README の「楽譜と演奏の比較(GUI)」に「採譜の GUI の『楽譜と
 - 依存の向き: editor は score_viewer のコードを import しない(URL で渡すだけ)
 
 完了条件
-- [ ] 手での確認: 両方のサーバーを起動し、リンクから score_viewer がその楽譜と MIDI で開く
-- [ ] README の記述と動作が一致する
+- [x] 手での確認: 両方のサーバーを起動し、リンクから score_viewer がその楽譜と MIDI で開く
+- [x] README の記述と動作が一致する
 
 作業記録
--
+- 2026-11-30 完了(Sonnet)。ツールバーに「楽譜と比べる」(新しいタブ。保存済みで楽譜があるときだけ有効)、`--viewer-url`(既定 http://127.0.0.1:8766/)。
+  楽譜と MIDI は `?score=file:<絶対パス>&perf=file:<絶対パス>` で渡す(両サーバーが同じ projects を見ていなくても動く)。editor は performance_analysis を import しない
+- viewer 側の不具合も直した: URL で `perf=file:<MIDI>` を渡すと選択欄に入らず読み込まれなかった
+- 確かめたこと: ヘッドレス Chrome で、保存前は無効・保存後に有効、リンクの URL を viewer で開くと両方の楽譜が描画され例外なし。楽譜なしのときの無効の表示は画面では未確認

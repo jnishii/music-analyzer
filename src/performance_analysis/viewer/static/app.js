@@ -21,12 +21,15 @@ async function init() {
   ps.innerHTML = '<option value="match">PEDB: 人手の対応付け</option><option value="midi">PEDB: 同時記録MIDI</option>' +
                  '<option value="kong">PEDB: 採譜モデルの出力</option>' + ed;
   const q = new URLSearchParams(location.search);
-  if (q.get('perf')) ps.value = q.get('perf');
+  const pf = q.get('perf');
+  // 演奏が MIDI のパス(採譜の GUI の「楽譜と比べる」など)なら、パスの欄に入れる
+  if (pf && pf.startsWith('file:')) $('perf-path').value = pf.replace(/^file:/, '');
+  else if (pf) ps.value = pf;
   let sc = q.get('score');
   // 採譜の GUI のプロジェクト名が PEDB の演奏名なら、その楽譜を選ぶ
   if (!sc && ps.value.startsWith('editor:') && o.pedb.includes(ps.value.slice(7))) sc = 'pedb:' + ps.value.slice(7);
   if (sc) { if (sc.startsWith('pedb:')) ss.value = sc; else $('score-path').value = sc.replace(/^file:/, ''); }
-  if (sc && ps.value) show();
+  if (sc && (ps.value || $('perf-path').value)) show();
 }
 
 function params() {
