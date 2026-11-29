@@ -15,7 +15,7 @@
 | T00 | uv への移行の変更をコミットする(人が行う) | — | 人 | 完了 |
 | T01 | Host ヘッダの制限(DNS リバインディング対策)を editor と viewer に入れる | T00 | Sonnet | 完了 |
 | T02 | 起動の整理(ブラウザの自動起動、`--no-open` `--host` `--dir`、Makefile) | T01 | Sonnet | 完了 |
-| T03 | 上書きしない書き込みの共通関数と、今ある書き込み箇所への適用 | T00 | Opus | 作業中 |
+| T03 | 上書きしない書き込みの共通関数と、今ある書き込み箇所への適用 | T00 | Opus | 完了 |
 | T04 | WAV 以外の録音(ffmpeg で変換)と、元の録音の記録 | T03 | Sonnet | 未着手 |
 | T05 | 圧縮された MusicXML(.mxl)の読み込み | T00 | Sonnet | 未着手 |
 | T06 | ファイルの選択画面(`/api/browse`) | T02, T04 | Sonnet | 未着手 |
@@ -176,14 +176,20 @@ talk-analyzer の `run_local_webapp` と同じく、サーバーがブラウザ�
 - 画面(app.js)に、409 を受けたときの確認ダイアログを共通の関数として作る(以後のタスクでも使う)
 
 完了条件
-- [ ] `tests/test_files.py`: `free_name` の連番、`overwrite=False` で既存のファイルが変わらないこと、
+- [x] `tests/test_files.py`: `free_name` の連番、`overwrite=False` で既存のファイルが変わらないこと、
       `overwrite=True` で置き換わること、書き込みの途中で例外が起きても元のファイルが残ること
-- [ ] `tests/test_editor_server.py`: 2回目の保存で `project.json.bak` ができる。古い `saved_mtime` で保存すると 409。
+- [x] `tests/test_editor_server.py`: 2回目の保存で `project.json.bak` ができる。古い `saved_mtime` で保存すると 409。
       楽譜を2回指定すると2回目は 409、`overwrite` 付きなら置き換わる
-- [ ] 手での確認: 2つのタブで同じプロジェクトを開き、片方で保存したあと他方で保存すると確認が出る
+- [x] 手での確認: 2つのタブで同じプロジェクトを開き、片方で保存したあと他方で保存すると確認が出る
 
 作業記録
--
+- 2026-11-30 完了(Opus)。music_io/files.py(free_name / write_bytes / write_text / copy_file / writing / backup、例外 FileExists → 409)を作り、
+  project.json(saved_mtime と base_mtime の照合、.bak)、score.xml(差し替えの確認。中身が同じなら確かめない)、録音の複製、MIDI の保存に当てはめた
+- 後のタスクの使い方: サーバーは FileExists を投げるだけ(409 への変換は do_GET / do_POST の except 節)。上書きの指定は JSON なら "overwrite": true、
+  生のバイト列なら ?overwrite=1。画面は app.js の `sendChecked(send, {title, labels, onCancel})` で確認して送り直す
+- 確かめたこと: tests/test_files.py、tests/test_editor_files.py、ヘッドレス Chrome での 409 のダイアログ(保存の衝突、楽譜の差し替え、3択の見た目)。
+  2つのタブでの確認は、API に古い base_mtime を送る検査で代えた
+- 残した問題: 楽譜を差し替えても project.json の判定は前の楽譜のまま。「やめて読み直す」で未保存の確認がもう一度出る
 
 ## T04 WAV 以外の録音
 

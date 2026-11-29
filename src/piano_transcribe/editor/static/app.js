@@ -22,6 +22,7 @@ const S = {
   showRoll: true, showCand: false,
   // 楽譜との照合
   score: false, diffs: [], judg: {}, measures: [], active: null, ghost: null, peaks: null,
+  savedMtime: null,  // 読み込んだ(保存した)ときの project.json の更新時刻。保存のときに送り返す
 };
 
 const canvas = $('roll');
@@ -32,13 +33,74 @@ function status(msg) { $('status').textContent = msg; }
 function setDirty(v) { S.dirty = v; $('dirty').classList.toggle('on', v); }
 
 async function api(path, opts = {}) {
-  const r = await fetch(path, opts);
+  return ensureOk(await fetch(path, opts));
+}
+
+async function ensureOk(r) {
   if (!r.ok) {
     let msg = r.statusText;
     try { msg = (await r.json()).error || msg; } catch (e) { /* 本文なし */ }
     throw new Error(msg);
   }
   return r;
+}
+
+// ---- 書き出し先にファイルがあるとき(409)の確認
+// サーバーは、書き出し先にファイルがある・別の画面で保存されているとき 409 と
+// {error, exists: {path, size, mtime}, suggestion} を返す。sendChecked はそれを確かめて送り直す。
+//   send(o): 要求を送って fetch の Response を返す関数。o は {}(最初)、{overwrite: true}(上書き)、
+//            {rename: 別名のパス}(別名で保存)のどれか。上書きは JSON の本文なら "overwrite": true、
+//            生のバイト列なら ?overwrite=1 を付けて送る
+//   labels:  出す選択肢と文言。既定は 別名で保存 / 上書き / やめる(suggestion がなければ別名は出さない)
+//   onCancel(info): やめたときに呼ぶ(info は 409 の本文)
+// 戻り値: 成功した Response(409 以外の失敗は例外)。やめたら null
+// 例: const r = await sendChecked((o) => fetch(url, { method: 'POST', body: JSON.stringify({ ...body, ...o }) }));
+async function sendChecked(send, { title, labels, onCancel } = {}) {
+  let r = await send({});
+  while (r.status === 409) {
+    const info = await r.json();
+    const choice = await askConflict(info, title, labels);
+    if (choice === 'cancel') { if (onCancel) await onCancel(info); return null; }
+    r = await send(choice === 'overwrite' ? { overwrite: true } : { rename: info.suggestion });
+  }
+  return ensureOk(r);
+}
+
+const fmtSize = (n) => n == null ? '' : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+const fmtDate = (t) => t == null ? '' : new Date(t * 1000).toLocaleString('ja-JP');
+
+// 確認の小さな画面。選んだもの('rename' / 'overwrite' / 'cancel')で解決する。Esc はやめる
+function askConflict(info, title, labels) {
+  labels = labels || { rename: '別名で保存', overwrite: '上書き', cancel: 'やめる' };
+  const dlg = $('confirm');
+  $('confirm-msg').textContent = title || info.error || 'ファイルがすでにあります';
+  const ex = info.exists || {};
+  const lines = [];
+  if (title && info.error) lines.push(info.error);
+  if (ex.path) lines.push(`${ex.path}(${fmtSize(ex.size)}、更新 ${fmtDate(ex.mtime)})`);
+  if (info.suggestion && labels.rename) lines.push(`別名: ${info.suggestion}`);
+  $('confirm-detail').textContent = lines.join('\n');
+  const btns = $('confirm-buttons');
+  btns.innerHTML = '';
+  return new Promise((resolve) => {
+    const done = (c) => { dlg.hidden = true; window.removeEventListener('keydown', onKey, true); resolve(c); };
+    const onKey = (e) => {
+      e.stopPropagation();   // 確認中は再生などの操作を受けない
+      if (e.key === 'Escape') { e.preventDefault(); done('cancel'); }
+    };
+    for (const c of ['rename', 'overwrite', 'cancel']) {
+      if (!labels[c] || (c === 'rename' && !info.suggestion)) continue;
+      const b = document.createElement('button');
+      b.textContent = labels[c];
+      b.dataset.choice = c;
+      if (c === 'cancel') b.className = 'primary';
+      b.onclick = () => done(c);
+      btns.appendChild(b);
+    }
+    window.addEventListener('keydown', onKey, true);
+    dlg.hidden = false;
+    btns.lastChild.focus();
+  });
 }
 
 // ---- 座標
@@ -646,7 +708,7 @@ async function openProject(name) {
     await waitReady(name);
     status(`${name} を読み込み中…`);
     const d = await (await api(`/api/projects/${encodeURIComponent(name)}`)).json();
-    S.name = d.name; S.duration = d.duration;
+    S.name = d.name; S.duration = d.duration; S.savedMtime = d.saved_mtime;
     const sv = d.saved;
     S.notes = sv ? sv.notes : d.model_notes;
     S.candidates = sv ? sv.candidates : d.candidates;
@@ -686,9 +748,17 @@ async function save() {
   const body = { notes: S.notes, candidates: S.candidates, deleted: S.deleted, pedal: S.pedal, judgments: S.judg,
                  diffs: S.diffs.map((d) => ({ key: d.key, kind: d.kind, measure: d.measure, beat: d.beat, desc: d.desc,
                                               reason: d.reason, judgment: (S.judg[d.key] || {}).status || null })) };
+  const name = S.name;
   try {
-    const r = await (await api(`/api/projects/${encodeURIComponent(S.name)}/save`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+    // 別の画面で先に保存されていたら(409)、上書きするか、やめて読み直すかを選ばせる
+    const res = await sendChecked((o) => fetch(`/api/projects/${encodeURIComponent(name)}/save`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...body, base_mtime: S.savedMtime, overwrite: !!o.overwrite }) }),
+    { labels: { overwrite: '上書き', cancel: 'やめて読み直す' },
+      onCancel: () => { status('保存をやめました。'); return openProject(name); } });
+    if (!res) return;
+    const r = await res.json();
+    S.savedMtime = r.saved_mtime;
     setDirty(false);
     $('link-midi').classList.remove('disabled');
     status(`保存しました(${r.saved_at}): ${r.midi}`);
@@ -988,11 +1058,17 @@ for (const id of ['sheet-orig', 'sheet-perf']) {
   });
 }
 
-async function setScore(body, label) {
+// 楽譜を指定する。src は {path}(サーバーの側のパス)か File。すでに楽譜があれば差し替えるかを確かめる
+async function setScore(src) {
   if (!S.name) { status('先にプロジェクトを開いてください。'); return; }
   try {
-    const url = `/api/projects/${encodeURIComponent(S.name)}/score` + (label ? `?name=${encodeURIComponent(label)}` : '');
-    const r = await (await api(url, { method: 'POST', body })).json();
+    const url = `/api/projects/${encodeURIComponent(S.name)}/score`;
+    const res = await sendChecked((o) => src instanceof Blob
+      ? fetch(`${url}?name=${encodeURIComponent(src.name)}${o.overwrite ? '&overwrite=1' : ''}`, { method: 'POST', body: src })
+      : fetch(url, { method: 'POST', body: JSON.stringify({ path: src.path, overwrite: !!o.overwrite }) }),
+    { labels: { overwrite: '差し替える', cancel: 'やめる' }, onCancel: () => status('楽譜は差し替えませんでした。') });
+    if (!res) return;
+    const r = await res.json();
     S.score = true; showScorePanel();
     status(`楽譜を指定しました(${r.measures} 小節、${r.notes} 音)。照合します…`);
     await compareScore();
@@ -1021,17 +1097,20 @@ $('wave-gain').onchange = draw;
 $('diff-status').onchange = renderDiffs;
 $('diff-sort').onchange = renderDiffs;
 $('btn-apply-shown').onclick = applyShown;
-$('btn-score-path').onclick = () => { const p = $('score-path').value.trim(); if (p) setScore(JSON.stringify({ path: p })); };
-$('score-file').onchange = (e) => { const f = e.target.files[0]; if (f) setScore(f, f.name); e.target.value = ''; };
+$('btn-score-path').onclick = () => { const p = $('score-path').value.trim(); if (p) setScore({ path: p }); };
+$('score-file').onchange = (e) => { const f = e.target.files[0]; if (f) setScore(f); e.target.value = ''; };
 $('btn-open-project').onclick = () => { const n = $('projects').value; if (n) openProject(n); };
 $('btn-open-path').onclick = async () => {
   const path = $('wav-path').value.trim();
   if (!path) return;
   try {
     const score = $('score-path-new').value.trim() || undefined;
-    const r = await (await api('/api/open', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                              body: JSON.stringify({ path, score }) })).json();
-    await refreshProjects(r.name); openProject(r.name);
+    let name = null;
+    const res = await sendChecked((o) => fetch('/api/open', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                               body: JSON.stringify({ path, score, overwrite: !!o.overwrite }) }),
+    { labels: { overwrite: '差し替える', cancel: 'やめる' }, onCancel: (info) => { name = info.name; } });
+    if (res) name = (await res.json()).name;
+    if (name) { await refreshProjects(name); await openProject(name); }
   } catch (err) { status('読み込めませんでした: ' + err.message); }
 };
 $('wav-file').onchange = async (e) => {

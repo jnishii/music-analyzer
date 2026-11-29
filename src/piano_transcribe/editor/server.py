@@ -16,6 +16,13 @@ MIDI から書き起こした楽譜を並べて表示する。違いごとの判
   project.json  修正後の音符・ペダル・削除した音・違いごとの判定・保存時刻
   <名前>.mid    保存した MIDI
 標準ライブラリの http.server だけで動く。外部に公開しない(127.0.0.1 で待ち受ける)前提。
+
+ファイルの書き込みは music_io.files を使い、元からあるファイルを確かめずに上書きしない。
+  - 書き出し先にファイルがあれば files.FileExists を投げる。do_GET / do_POST の except 節で
+    409 と {error, exists: {path, size, mtime}, suggestion, ...} に変える(変換はそこだけ)
+  - 上書きの指定: JSON の本文なら "overwrite": true、生のバイト列の本文なら ?overwrite=1(_overwrite)
+  - project.json: load の応答の saved_mtime(なければ null)を、save の要求に base_mtime として送り返す。
+    今の更新時刻と違えば 409(別の画面で保存されている)。保存の前に project.json.bak に1世代前を残す
 """
 import concurrent.futures
 import contextlib
@@ -33,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
 
-from music_io import audio, midi, webutil
+from music_io import audio, files, midi, webutil
 from piano_transcribe import refine
 
 STATIC = os.path.abspath(os.path.join(os.path.dirname(__file__), 'static'))
@@ -91,12 +98,11 @@ class Store:
             name = f'{base}-{k}'
         d = self.path(name)
         os.makedirs(d, exist_ok=True)
-        dst = os.path.join(d, 'audio.wav')
+        dst = os.path.join(d, 'audio.wav')  # 新しいフォルダ(または audio.wav のないフォルダ)にだけ書く
         if data is not None:
-            with open(dst, 'wb') as f:
-                f.write(data)
+            files.write_bytes(dst, data)
         else:
-            shutil.copyfile(wav_src, dst)
+            files.copy_file(wav_src, dst)
         try:
             x, sr = audio.load_wav(dst)  # 読めるかを先に確かめる
         except Exception as e:
@@ -162,16 +168,19 @@ class Store:
                    candidates=to_notes(z['cand'], 'c', 'cand'),
                    model_pedal=[[float(a), float(b)] for a, b in z['pedal']])
         pj = self.path(name, 'project.json')
+        res['saved_mtime'] = None
         if os.path.exists(pj):
             res['saved'] = json.load(open(pj, encoding='utf-8'))
+            res['saved_mtime'] = os.path.getmtime(pj)  # 保存のときに base_mtime として送り返す
         sx = self.path(name, 'score.xml')
         res['score'] = os.path.exists(sx)
         if res['score'] and os.path.exists(sx + '.name'):
             res['score_name'] = open(sx + '.name', encoding='utf-8').read().strip()
         return res
 
-    def set_score(self, name, data=None, path=None, label=None):
-        """楽譜(MusicXML)をプロジェクトに登録する。読めるかを先に確かめる"""
+    def set_score(self, name, data=None, path=None, label=None, overwrite=False):
+        """楽譜(MusicXML)をプロジェクトに登録する。読めるかを先に確かめる。
+        score.xml がすでにあれば、中身が同じなら名前だけ更新し、違えば overwrite=True でなければ FileExists"""
         from music_io import musicxml
         if path is not None:
             path = os.path.expanduser(path)
@@ -181,17 +190,19 @@ class Store:
         if data and data[:2] == b'PK':
             raise ValueError('圧縮された MusicXML(.mxl)には未対応です。非圧縮の .musicxml / .xml を使ってください')
         dst = self.path(name, 'score.xml')
-        tmp = dst + '.tmp'
-        with open(tmp, 'wb') as f:
-            f.write(data)
-        try:
-            _, notes, _, measures = musicxml.read(tmp)
-        except Exception as e:
-            os.remove(tmp)
-            raise ValueError(f'MusicXML として読めません: {e}')
-        os.replace(tmp, dst)
-        with open(dst + '.name', 'w', encoding='utf-8') as f:
-            f.write(label or os.path.basename(path or 'score.xml'))
+        if os.path.exists(dst) and open(dst, 'rb').read() == data:
+            overwrite = True  # 同じ楽譜を指定し直しただけ
+        if not overwrite and os.path.exists(dst):
+            old = open(dst + '.name', encoding='utf-8').read().strip() if os.path.exists(dst + '.name') else 'score.xml'
+            raise files.FileExists(dst, f'楽譜がすでに指定されています({old})', suggestion=None)
+        with files.writing(dst, overwrite=overwrite) as tmp:
+            with open(tmp, 'wb') as f:
+                f.write(data)
+            try:
+                _, notes, _, measures = musicxml.read(tmp)
+            except Exception as e:
+                raise ValueError(f'MusicXML として読めません: {e}')
+        files.write_text(dst + '.name', label or os.path.basename(path or 'score.xml'), overwrite=True)
         return dict(notes=len(notes), measures=len(measures))
 
     def compare(self, name, notes):
@@ -208,14 +219,26 @@ class Store:
         return res
 
     def save(self, name, body):
-        body = dict(body, saved_at=time.strftime('%Y-%m-%d %H:%M:%S'))
-        with open(self.path(name, 'project.json'), 'w', encoding='utf-8') as f:
-            json.dump(body, f, ensure_ascii=False)
+        """project.json と MIDI を保存する。body の base_mtime(読み込んだときの saved_mtime)が
+        今の project.json の更新時刻と違えば FileExists(overwrite が真なら確かめずに保存する)"""
+        body = dict(body)
+        base, overwrite = body.pop('base_mtime', None), bool(body.pop('overwrite', False))
+        pj = self.path(name, 'project.json')
+        if os.path.exists(pj) and not overwrite:
+            now = os.path.getmtime(pj)
+            if base is None or abs(float(base) - now) > 1e-6:
+                saved_at = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(now))
+                raise files.FileExists(pj, f'別の画面で保存されています({saved_at})', suggestion=None)
+        body['saved_at'] = time.strftime('%Y-%m-%d %H:%M:%S')
+        files.backup(pj)
+        files.write_text(pj, json.dumps(body, ensure_ascii=False), overwrite=True)
         notes = [(n['on'], n['off'], n['pitch'], n['vel']) for n in body['notes']]
         mid = self.path(name, safe_name(name) + '.mid')
-        midi.write_midi(mid, notes, body.get('pedal', []))
+        with files.writing(mid, overwrite=True) as tmp:  # editor 自身が作る MIDI なので更新してよい
+            midi.write_midi(tmp, notes, body.get('pedal', []))
         rel = os.path.relpath(mid)
-        return dict(saved_at=body['saved_at'], midi=mid if rel.startswith('..') else rel)
+        return dict(saved_at=body['saved_at'], saved_mtime=os.path.getmtime(pj),
+                    midi=mid if rel.startswith('..') else rel)
 
 
 def _new_candidates(cand, notes, tol=0.05):
@@ -248,6 +271,12 @@ def make_handler(store, extra_hosts=()):
         def _body(self):
             n = int(self.headers.get('Content-Length') or 0)
             return self.rfile.read(n) if n else b''
+
+        def _overwrite(self, q, body=None):
+            """上書きの指定。JSON の本文なら "overwrite": true、生のバイト列の本文なら ?overwrite=1"""
+            if isinstance(body, dict):
+                return bool(body.get('overwrite'))
+            return q.get('overwrite', [''])[0] in ('1', 'true')
 
         def _route(self):
             u = urllib.parse.urlparse(self.path)
@@ -294,6 +323,8 @@ def make_handler(store, extra_hosts=()):
                         return self._send(200, open(p, 'rb').read(), 'audio/midi',
                                           {'Content-Disposition': f'attachment; filename="{safe_name(name)}.mid"'})
                 self._send(404, {'error': 'not found'})
+            except files.FileExists as e:
+                self._send(409, e.to_json())
             except FileNotFoundError as e:
                 self._send(404, {'error': str(e)})
             except Exception as e:
@@ -315,14 +346,19 @@ def make_handler(store, extra_hosts=()):
                         return self._send(400, {'error': f'ファイルがありません: {path}'})
                     name = store.create(body.get('name') or path, wav_src=path)
                     if body.get('score'):
-                        store.set_score(name, path=body['score'])
+                        try:
+                            store.set_score(name, path=body['score'], overwrite=self._overwrite(q, body))
+                        except files.FileExists as e:
+                            e.extra['name'] = name  # やめたときも、楽譜はそのままでプロジェクトを開けるように
+                            raise
                     return self._send(200, {'name': name})
                 if len(parts) == 4 and parts[1] == 'projects' and parts[3] == 'score':
                     raw = self._body()
                     if raw[:1] == b'{':
                         b = json.loads(raw)
-                        return self._send(200, store.set_score(parts[2], path=b['path']))
-                    return self._send(200, store.set_score(parts[2], data=raw, label=q.get('name', [None])[0]))
+                        return self._send(200, store.set_score(parts[2], path=b['path'], overwrite=self._overwrite(q, b)))
+                    return self._send(200, store.set_score(parts[2], data=raw, label=q.get('name', [None])[0],
+                                                           overwrite=self._overwrite(q)))
                 if len(parts) == 4 and parts[1] == 'projects':
                     name, sub = parts[2], parts[3]
                     body = json.loads(self._body() or b'{}')
@@ -334,6 +370,8 @@ def make_handler(store, extra_hosts=()):
                     if sub == 'save':
                         return self._send(200, store.save(name, body))
                 self._send(404, {'error': 'not found'})
+            except files.FileExists as e:
+                self._send(409, e.to_json())
             except ValueError as e:
                 self._send(400, {'error': str(e)})
             except ImportError as e:
