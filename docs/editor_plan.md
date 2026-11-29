@@ -14,7 +14,7 @@
 |---|---|---|---|---|
 | T00 | uv への移行の変更をコミットする(人が行う) | — | 人 | 完了 |
 | T01 | Host ヘッダの制限(DNS リバインディング対策)を editor と viewer に入れる | T00 | Sonnet | 完了 |
-| T02 | 起動の整理(ブラウザの自動起動、`--no-open` `--host` `--dir`、Makefile) | T01 | Sonnet | 未着手 |
+| T02 | 起動の整理(ブラウザの自動起動、`--no-open` `--host` `--dir`、Makefile) | T01 | Sonnet | 完了 |
 | T03 | 上書きしない書き込みの共通関数と、今ある書き込み箇所への適用 | T00 | Opus | 作業中 |
 | T04 | WAV 以外の録音(ffmpeg で変換)と、元の録音の記録 | T03 | Sonnet | 未着手 |
 | T05 | 圧縮された MusicXML(.mxl)の読み込み | T00 | Sonnet | 未着手 |
@@ -148,12 +148,15 @@ talk-analyzer の `run_local_webapp` と同じく、サーバーがブラウザ�
 - Makefile の `editor` / `viewer` は、それぞれのスクリプトを前面で `--browser safari` 付きで実行するだけにする(`&` と `open` を消す。今の Makefile は Safari で開いているため)
 
 完了条件
-- [ ] `--no-open` で起動するとブラウザが開かず、Ctrl+C で終わる
-- [ ] 使用中のポートを指定すると、上の文言で終わる(Traceback を出さない)
-- [ ] README の起動方法を直す
+- [x] `--no-open` で起動するとブラウザが開かず、Ctrl+C で終わる
+- [x] 使用中のポートを指定すると、上の文言で終わる(Traceback を出さない)
+- [x] README の起動方法を直す
 
 作業記録
--
+- 2026-11-30 完了(Sonnet)。music_io/webutil.py に bind_server(使用中のポートの案内)と open_browser_later を足し、editor と viewer の serve() で使う。
+  `--host` `--no-open` `--browser` を両スクリプトに、`--dir`(存在を確かめ Store.dir に保持)を editor に足した。Makefile は前面で `--browser safari`
+- 確かめたこと: SIGINT で終了コード 0・Traceback なし、使用中のポートで仕様の文言(終了コード 1)、未知の `--browser` で警告のうえ既定のブラウザ。実際にブラウザが開くことは未確認
+- 統合のとき T01 と webutil.py が衝突したので手でまとめた(作業ツリーが T01 の前の状態から作られていたため)
 
 ## T03 上書きしない書き込み
 
