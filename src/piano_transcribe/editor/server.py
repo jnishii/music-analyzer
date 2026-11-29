@@ -15,6 +15,7 @@ MIDI から書き起こした楽譜を並べて表示する。違いごとの判
   model.npz     採譜モデルの結果(音符・ペダル・見落としの候補・フレームごとの出力)
   score.xml     楽譜(MusicXML の複製。指定したときだけ)
   project.json  修正後の音符・ペダル・削除した音・違いごとの判定・保存時刻
+  meta.json     処理条件と修正の件数: "transcription"(採譜のとき)・"edits"(保存のとき)。互いに消さない
   <名前>.mid    保存した MIDI
 標準ライブラリの http.server だけで動く。外部に公開しない(127.0.0.1 で待ち受ける)前提。
 
@@ -44,6 +45,7 @@ import numpy as np
 
 from music_io import audio, files, midi, webutil
 from piano_transcribe import refine
+from piano_transcribe.editor import edits
 
 STATIC = os.path.abspath(os.path.join(os.path.dirname(__file__), 'static'))
 CAND_THRESHOLD = 0.1  # 見落としの候補を取り出す発音のしきい値(モデルの既定は 0.3)
@@ -176,6 +178,7 @@ class Store:
                     with contextlib.redirect_stdout(Progress()):
                         self.transcriber = kong.Transcriber()
                 job.update(state='running', message='採譜中', started=time.time())
+                t0 = time.time()
                 x, sr = audio.load_wav(self.path(name, 'audio.wav'))
                 with contextlib.redirect_stdout(Progress()):
                     notes, pedal, out = self.transcriber.transcribe(x, sr, keep_output=True)
@@ -183,10 +186,28 @@ class Store:
                 cand = _new_candidates(cand, notes)
                 np.savez_compressed(self.path(name, 'model.npz'), notes=notes, pedal=pedal, cand=cand,
                                     duration=len(x) / sr, **{k: v.astype(np.float16) for k, v in out.items()})
+                self.update_meta(name, 'transcription', _transcription_info(
+                    self.transcriber, len(x) / sr, time.time() - t0))
                 job.update(state='ready', message='完了')
             except Exception as e:  # 画面に理由を出す
                 traceback.print_exc()
                 job.update(state='error', message=f'{type(e).__name__}: {e}')
+
+    def read_meta(self, name):
+        p = self.path(name, 'meta.json')
+        if not os.path.exists(p):
+            return {}
+        try:
+            return json.load(open(p, encoding='utf-8'))
+        except ValueError:
+            return {}
+
+    def update_meta(self, name, key, value):
+        """meta.json の項目 key だけを置き換える(ほかの項目は残す)。meta.json は editor 自身のファイル"""
+        meta = self.read_meta(name)
+        meta[key] = value
+        files.write_text(self.path(name, 'meta.json'), json.dumps(meta, ensure_ascii=False, indent=1), overwrite=True)
+        return meta
 
     def status(self, name):
         name = safe_name(name)
@@ -221,6 +242,7 @@ class Store:
         sx = self.path(name, 'score.xml')
         res['score'] = os.path.exists(sx)
         res.update(viewer_url=self.viewer_url, score_file=sx, midi_file=self.path(name, safe_name(name) + '.mid'))
+        res['meta'] = self.read_meta(name)
         if res['score'] and os.path.exists(sx + '.name'):
             res['score_name'] = open(sx + '.name', encoding='utf-8').read().strip()
         return res
@@ -284,8 +306,43 @@ class Store:
         with files.writing(mid, overwrite=True) as tmp:  # editor 自身が作る MIDI なので更新してよい
             midi.write_midi(tmp, notes, body.get('pedal', []))
         rel = os.path.relpath(mid)
-        return dict(saved_at=body['saved_at'], saved_mtime=os.path.getmtime(pj),
+        counts = None
+        try:  # 件数の記録に失敗しても、保存は成功させる
+            z = np.load(self.path(name, 'model.npz'))
+            counts = edits.count_edits(body['notes'], body.get('candidates', []), z['notes'], z['cand'],
+                                       body.get('judgments'), body.get('onset_checks'))
+            counts['saved_at'] = body['saved_at']
+            self.update_meta(name, 'edits', counts)
+        except Exception:
+            traceback.print_exc()
+        return dict(edits=counts, saved_at=body['saved_at'], saved_mtime=os.path.getmtime(pj),
                     midi=mid if rel.startswith('..') else rel)
+
+
+def _transcription_info(transcriber, seconds, elapsed):
+    """meta.json の "transcription"(採譜のときの条件)。版や重みが分からないものは None"""
+    import platform
+    info = dict(at=time.strftime('%Y-%m-%d %H:%M:%S'), audio_seconds=round(seconds, 2),
+                elapsed_seconds=round(elapsed, 2), cand_threshold=CAND_THRESHOLD,
+                model_threshold=0.3,  # kong.events_from_output の既定(モデル本来の発音のしきい値)
+                python=platform.python_version(), numpy=np.__version__,
+                torch=None, device=None, checkpoint=None, checkpoint_bytes=None)
+    try:
+        import torch
+        info['torch'] = torch.__version__
+    except Exception:
+        pass
+    try:
+        info['device'] = str(next(transcriber.pt.model.parameters()).device)
+    except Exception:
+        pass
+    try:
+        from piano_transcribe import kong
+        ck = kong.checkpoint_path()
+        info.update(checkpoint=os.path.basename(ck), checkpoint_bytes=os.path.getsize(ck))
+    except Exception:
+        pass
+    return info
 
 
 def _new_candidates(cand, notes, tol=0.05):

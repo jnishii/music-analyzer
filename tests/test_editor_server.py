@@ -174,3 +174,31 @@ def test_対応しない形式と壊れた録音は400でプロジェクトを�
     status, raw = editor_server.request('POST', '/api/upload?name=bad.wav', b'not a wav')
     assert status == 400
     assert os.listdir(editor_server.root) == []
+
+
+def test_meta_json_採譜の情報は保存で消えず_修正の件数が足される(editor_server):
+    import os
+    d = make_project(editor_server.root, 'm')
+    notes = np.array([[0.1, 0.5, 60, 50], [0.6, 0.9, 62, 50], [0.7, 0.9, 64, 50]], float)
+    np.savez_compressed(os.path.join(d, 'model.npz'), notes=notes, pedal=np.zeros((0, 2)),
+                        cand=np.zeros((0, 4)), duration=1.0)
+    meta_path = os.path.join(d, 'meta.json')
+    json.dump({'transcription': {'torch': None, 'elapsed_seconds': 1.5}}, open(meta_path, 'w'))
+    saved = [dict(id='m0', on=0.1, off=0.5, pitch=60, vel=50),       # そのまま
+             dict(id='m1', on=0.6, off=0.9, pitch=63, vel=50),       # 音高の変更
+             dict(id='u1', on=0.8, off=0.9, pitch=70, vel=50, edited=True, refined=True)]  # 追加(m2 は削除)
+    st, r = editor_server.json('POST', '/api/projects/m/save',
+                               dict(notes=saved, candidates=[], deleted=[], overwrite=True))
+    assert st == 200 and r['edits']['added'] == 1 and r['edits']['deleted'] == 1 and r['edits']['pitch_changed'] == 1
+    meta = json.load(open(meta_path))
+    assert meta['transcription']['elapsed_seconds'] == 1.5  # 採譜の情報は残る
+    assert meta['edits']['moved'] == 0 and meta['edits']['refined'] == 1
+    st, d2 = editor_server.json('GET', '/api/projects/m')
+    assert d2['meta']['edits']['added'] == 1
+
+
+def test_transcription_info_は版が分からなくても書ける():
+    info = server._transcription_info(object(), 3.0, 1.234)
+    assert info['audio_seconds'] == 3.0 and info['elapsed_seconds'] == 1.23
+    assert info['cand_threshold'] == server.CAND_THRESHOLD and info['python'] and info['numpy']
+    assert info['device'] is None

@@ -656,7 +656,14 @@ function updatePanel() {
     '再調整が未': S.notes.filter((n) => n.edited && !n.refined).length,
     '手がかりなし': S.notes.filter((n) => n.weak).length,
   };
-  $('counts').innerHTML = Object.entries(c).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+  // 保存したときの、モデルの出力との比較(meta.json の edits。保存するたびに数え直される)
+  const e = (S.meta || {}).edits;
+  if (e) {
+    Object.assign(c, { '--': `保存時(${e.saved_at})`, 'モデルの音を削除': e.deleted, '移動': e.moved, '音高の変更': e.pitch_changed,
+      '長さの変更': e.length_changed, '却下した候補': e.rejected_candidates, '違いの判定': e.judgment_total,
+      '発音時刻の確認': e.onset_checks });
+  }
+  $('counts').innerHTML = Object.entries(c).map(([k, v]) => k === '--' ? `<dt class="sub">${v}</dt><dd></dd>` : `<dt>${k}</dt><dd>${v}</dd>`).join('');
   $('btn-refine-all').disabled = !c['再調整が未'];
   $('btn-refine-sel').disabled = !ns.length;
   $('btn-undo').disabled = !S.undo.length;
@@ -708,7 +715,7 @@ async function openProject(name) {
     await waitReady(name);
     status(`${name} を読み込み中…`);
     const d = await (await api(`/api/projects/${encodeURIComponent(name)}`)).json();
-    S.name = d.name; S.duration = d.duration; S.savedMtime = d.saved_mtime;
+    S.name = d.name; S.duration = d.duration; S.savedMtime = d.saved_mtime; S.meta = d.meta || {};
     const sv = d.saved;
     S.notes = sv ? sv.notes : d.model_notes;
     S.candidates = sv ? sv.candidates : d.candidates;
@@ -769,7 +776,8 @@ async function save() {
     if (!res) return;
     const r = await res.json();
     S.savedMtime = r.saved_mtime;
-    setDirty(false);
+    S.meta = { ...S.meta, edits: r.edits || undefined };
+    setDirty(false); updatePanel();
     $('link-midi').classList.remove('disabled');
     S.viewer.saved = true; updateViewerLink();
     status(`保存しました(${r.saved_at}): ${r.midi}`);

@@ -131,6 +131,15 @@ python3 scripts/transcribe/editor.py          # 起動するとブラウザで h
    1世代前の project.json は project.json.bak に残る。別の画面(タブ)で先に保存されていたら、上書きするか、
    やめて読み直すかを確かめる。楽譜を指定し直すときも、前の楽譜と違えば差し替えるかを確かめる
 
+プロジェクトの meta.json は処理条件と修正の件数の記録(項目ごとに更新し、互いを消さない)。
+- `transcription`(採譜のとき): 日時、録音の長さ、採譜にかかった時間、採譜モデルの重みのファイル名と大きさ、
+  デバイス、発音のしきい値(モデル本来 0.3、見落としの候補 `CAND_THRESHOLD` 0.1)、Python・numpy・torch の版(分からなければ null)
+- `edits`(保存のとき。保存するたびに数え直す): 保存する音符とモデルの出力(model.npz)を比べた件数。
+  notes(音の数)、added(追加)、deleted(モデルの音の削除)、moved(発音が 1ms 超動いた)、pitch_changed、
+  length_changed(長さが 1ms 超変わった)、accepted/rejected/remaining_candidates、refined(再調整した音)、
+  no_evidence(手がかりのなかった音)、judgments(違いの種類 × 判定の件数)、onset_checks(発音時刻の確認の件数)。
+  数え方は `src/piano_transcribe/editor/edits.py`。画面右の「音の数」の欄に主なものが出る
+
 再生の MIDI の音は簡単な合成音(確認用)。ペダルは表示のみで、編集はできない。楽譜の機能には music21 と verovio が必要。
 
 ### 楽譜を手がかりにした補正を自動で当てはめない理由
