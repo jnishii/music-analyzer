@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
 
-from music_io import midi, musicxml, pedb
+from music_io import midi, musicxml, pedb, webutil
 from alignment import align, notation
 
 STATIC = os.path.abspath(os.path.join(os.path.dirname(__file__), 'static'))
@@ -121,7 +121,7 @@ class Viewer:
         return res
 
 
-def make_handler(viewer):
+def make_handler(viewer, extra_hosts=()):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
             pass
@@ -136,7 +136,16 @@ def make_handler(viewer):
             self.end_headers()
             self.wfile.write(body)
 
+        def _host_ok(self):
+            # DNS リバインディング対策: Host ヘッダが localhost・IP・--host の名前以外なら 403
+            if webutil.host_allowed(self.headers.get('Host', ''), extra_hosts):
+                return True
+            self._send(403, {'error': webutil.HOST_ERROR})
+            return False
+
         def do_GET(self):
+            if not self._host_ok():
+                return
             try:
                 u = urllib.parse.urlparse(self.path)
                 q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
@@ -161,7 +170,7 @@ def make_handler(viewer):
 
 def serve(port=8766, data=None, editor='output/editor', trans='output/transcription', host='127.0.0.1'):
     v = Viewer(data, editor, trans)
-    httpd = ThreadingHTTPServer((host, port), make_handler(v))
+    httpd = ThreadingHTTPServer((host, port), make_handler(v, extra_hosts=(host,)))
     print(f'楽譜の比較: http://{host}:{port}/  終了は Ctrl+C', flush=True)
     try:
         httpd.serve_forever()

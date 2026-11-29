@@ -10,29 +10,33 @@
 
 状態: `未着手` / `作業中` / `完了` / `保留`(理由を各タスクの「作業記録」に書く)
 
-| ID | 内容 | 依存 | 状態 |
-|---|---|---|---|
-| T00 | uv への移行の変更をコミットする(人が行う) | — | 完了 |
-| T01 | Host ヘッダの制限(DNS リバインディング対策)を editor と viewer に入れる | T00 | 未着手 |
-| T02 | 起動の整理(ブラウザの自動起動、`--no-open` `--host` `--dir`、Makefile) | T01 | 未着手 |
-| T03 | 上書きしない書き込みの共通関数と、今ある書き込み箇所への適用 | T00 | 未着手 |
-| T04 | WAV 以外の録音(ffmpeg で変換)と、元の録音の記録 | T03 | 未着手 |
-| T05 | 圧縮された MusicXML(.mxl)の読み込み | T00 | 未着手 |
-| T06 | ファイルの選択画面(`/api/browse`) | T02, T04 | 未着手 |
-| T07 | 処理条件と修正の件数の記録(`meta.json`) | T03 | 未着手 |
-| T08 | 採譜し直す | T03, T07 | 未着手 |
-| T09 | MIDI の書き出し先の指定(既定は録音の隣) | T03, T04 | 未着手 |
-| T10a | 発音時刻の確認: サーバー側(スペクトログラム・候補時刻) | T00 | 未着手 |
-| T10b | 発音時刻の確認: 画面(拡大した波形・スペクトログラムで確かめて直す) | T10a | 未着手 |
-| T10c | 発音時刻の確認: 確認結果の記録と、候補の手法の評価スクリプト | T10b | 未着手 |
-| T11 | ペダルの編集 | T00 | 未着手 |
-| T12 | project.json の自動保存 | T03 | 未着手 |
-| T13 | 既存の MIDI を出発点として読み込む | T04 | 未着手 |
-| T14 | 合成音源(録音 + MIDI の合成音)の書き出し | T03 | 未着手 |
-| T15 | 共有用 HTML の書き出し | T03, T10b | 未着手 |
-| T16 | score_viewer への導線を戻す(README との食い違いの解消) | T02 | 未着手 |
+| ID | 内容 | 依存 | 担当 | 状態 |
+|---|---|---|---|---|
+| T00 | uv への移行の変更をコミットする(人が行う) | — | 人 | 完了 |
+| T01 | Host ヘッダの制限(DNS リバインディング対策)を editor と viewer に入れる | T00 | Sonnet | 完了 |
+| T02 | 起動の整理(ブラウザの自動起動、`--no-open` `--host` `--dir`、Makefile) | T01 | Sonnet | 未着手 |
+| T03 | 上書きしない書き込みの共通関数と、今ある書き込み箇所への適用 | T00 | Opus | 作業中 |
+| T04 | WAV 以外の録音(ffmpeg で変換)と、元の録音の記録 | T03 | Sonnet | 未着手 |
+| T05 | 圧縮された MusicXML(.mxl)の読み込み | T00 | Sonnet | 未着手 |
+| T06 | ファイルの選択画面(`/api/browse`) | T02, T04 | Sonnet | 未着手 |
+| T07 | 処理条件と修正の件数の記録(`meta.json`) | T03 | Sonnet | 未着手 |
+| T08 | 採譜し直す | T03, T07 | Opus | 未着手 |
+| T09 | MIDI の書き出し先の指定(既定は録音の隣) | T03, T04 | Sonnet | 未着手 |
+| T10a | 発音時刻の確認: サーバー側(スペクトログラム・候補時刻) | T00 | Opus | 作業中 |
+| T10b | 発音時刻の確認: 画面(拡大した波形・スペクトログラムで確かめて直す) | T10a | Opus | 未着手 |
+| T10c | 発音時刻の確認: 確認結果の記録と、候補の手法の評価スクリプト | T10b | Opus | 未着手 |
+| T11 | ペダルの編集 | T00 | Opus | 未着手 |
+| T12 | project.json の自動保存 | T03 | Sonnet | 未着手 |
+| T13 | 既存の MIDI を出発点として読み込む | T04 | Opus | 未着手 |
+| T14 | 合成音源(録音 + MIDI の合成音)の書き出し | T03 | Sonnet | 未着手 |
+| T15 | 共有用 HTML の書き出し | T03, T10b | Sonnet | 未着手 |
+| T16 | score_viewer への導線を戻す(README との食い違いの解消) | T02 | Sonnet | 未着手 |
 
 上から順に進める。依存がすべて `完了` のタスクから選ぶ。
+
+担当のモデルの目安: **Opus** は、設計の判断や信号処理があるもの、後のタスクの土台になるもの、既存の画面の操作の仕組み
+(選択・元に戻す)に深く入り込むもの。**Sonnet** は、仕様がほぼ決まっていて、その通りに作ればよいもの。
+Sonnet のタスクでも、仕様にない判断が要るときは止まって聞く。
 
 ## 作業の進め方(Sonnet で作業するとき)
 
@@ -120,13 +124,15 @@ viewer の `file:` 指定)。127.0.0.1 で待ち受けていても、DNS リバ�
 - 両方の `serve()` に渡した `host` を `extra_hosts` に入れる(`--host mymac.local` で開けるように)
 
 完了条件
-- [ ] `tests/test_webutil.py`: `localhost:8765`、`127.0.0.1`、`[::1]:8765`、`192.168.1.20:8765` を許し、
+- [x] `tests/test_webutil.py`: `localhost:8765`、`127.0.0.1`、`[::1]:8765`、`192.168.1.20:8765` を許し、
       `evil.example`、`evil.example:8765`、空、`::1`(角括弧なし)、`localhost:abc` を許さない
-- [ ] `tests/test_editor_server.py`: Host が `evil.example` の要求に 403 を返す
-- [ ] `python -m pytest tests` が通る
+- [x] `tests/test_editor_server.py`: Host が `evil.example` の要求に 403 を返す
+- [x] `python -m pytest tests` が通る
 
 作業記録
--
+- 2026-11-30 完了(Sonnet)。music_io/webutil.py の host_allowed を editor と viewer の do_GET / do_POST の先頭で検査(403 + JSON)。serve() の host は extra_hosts に入る
+- tests/test_editor_server.py に editor_server fixture(ポート 0)と make_project(偽の model.npz + 合成音の audio.wav)を置いた。以降のタスクはこれを使い回せる
+- viewer は専用の検査なし(一時スクリプトで 403 / 200 を確認)。serve() 経由の extra_hosts は未確認
 
 ## T02 起動の整理
 
@@ -137,8 +143,9 @@ talk-analyzer の `run_local_webapp` と同じく、サーバーがブラウザ�
 - `scripts/transcribe/editor.py` に `--host`(既定 127.0.0.1)、`--no-open`、`--dir`(T06 のファイル選択の起点。
   既定は起動したフォルダ)を足す。`--dir` のフォルダがなければエラーで終わる
 - 起動して1秒後に `webbrowser.open` で開く(`--no-open` なら開かない)。`score_viewer.py` も同じにする
+- `--browser NAME` で開くブラウザを選べる(`webbrowser.get(NAME)`。例: `safari`、`chrome`。既定は OS の既定のブラウザ)
 - 既に同じポートが使われていたら、「ポート 8765 は使用中です。--port で別のポートを指定してください」と出して終わる
-- Makefile の `editor` / `viewer` は、それぞれのスクリプトを前面で実行するだけにする(`&` と `open` を消す)
+- Makefile の `editor` / `viewer` は、それぞれのスクリプトを前面で `--browser safari` 付きで実行するだけにする(`&` と `open` を消す。今の Makefile は Safari で開いているため)
 
 完了条件
 - [ ] `--no-open` で起動するとブラウザが開かず、Ctrl+C で終わる

@@ -33,7 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
 
-from music_io import audio, midi
+from music_io import audio, midi, webutil
 from piano_transcribe import refine
 
 STATIC = os.path.abspath(os.path.join(os.path.dirname(__file__), 'static'))
@@ -227,7 +227,7 @@ def _new_candidates(cand, notes, tol=0.05):
     return np.array(keep).reshape(-1, 4)
 
 
-def make_handler(store):
+def make_handler(store, extra_hosts=()):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
             pass
@@ -253,7 +253,16 @@ def make_handler(store):
             parts = [urllib.parse.unquote(p) for p in u.path.strip('/').split('/') if p]
             return parts, urllib.parse.parse_qs(u.query)
 
+        def _host_ok(self):
+            # DNS リバインディング対策: Host ヘッダが localhost・IP・--host の名前以外なら 403
+            if webutil.host_allowed(self.headers.get('Host', ''), extra_hosts):
+                return True
+            self._send(403, {'error': webutil.HOST_ERROR})
+            return False
+
         def do_GET(self):
+            if not self._host_ok():
+                return
             try:
                 parts, q = self._route()
                 if not parts or parts[0] != 'api':
@@ -291,6 +300,8 @@ def make_handler(store):
                 self._send(500, {'error': f'{type(e).__name__}: {e}'})
 
         def do_POST(self):
+            if not self._host_ok():
+                return
             try:
                 parts, q = self._route()
                 if parts == ['api', 'upload']:
@@ -334,7 +345,7 @@ def make_handler(store):
 
 def serve(port=8765, projects='output/editor', host='127.0.0.1'):
     store = Store(projects)
-    httpd = ThreadingHTTPServer((host, port), make_handler(store))
+    httpd = ThreadingHTTPServer((host, port), make_handler(store, extra_hosts=(host,)))
     print(f'採譜の確認・修正: http://{host}:{port}/  (プロジェクト: {store.root})  終了は Ctrl+C', flush=True)
     try:
         httpd.serve_forever()
