@@ -7,8 +7,10 @@ PEDB の全演奏で、fmt3x と ID・楽譜時刻・音高が一致すること
 
 扱わないもの: 繰り返し記号・D.C. などの展開(楽譜に書かれた順のまま読む)、パート間で異なる divisions の細かい扱い以外の拡張。
 """
+import io
 import math
 import xml.etree.ElementTree as ET
+import zipfile
 
 STEP = {'C': 0, 'D': 2, 'E': 4, 'F': 5, 'G': 7, 'A': 9, 'B': 11}
 STEPS = 'CDEFGAB'
@@ -48,10 +50,44 @@ def _measure_number(m, k):
     return n
 
 
+def extract_mxl(data):
+    """圧縮された MusicXML(.mxl、zip)のバイト列から、楽譜の MusicXML のバイト列を取り出す。
+    META-INF/container.xml の rootfile が指すファイルを使い、なければ zip の中の最初の .xml / .musicxml を使う"""
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        raise ValueError('.mxl として開けません(zip が壊れています)')
+    with z:
+        names = z.namelist()
+        target = None
+        if 'META-INF/container.xml' in names:
+            try:
+                for rf in ET.fromstring(z.read('META-INF/container.xml')).iter('rootfile'):
+                    if rf.get('full-path') in names:
+                        target = rf.get('full-path')
+                        break
+            except ET.ParseError:
+                pass
+        if target is None:
+            target = next((n for n in names if not n.startswith('META-INF/') and n.lower().endswith(('.xml', '.musicxml'))), None)
+        if target is None:
+            raise ValueError('.mxl の中に楽譜(.xml / .musicxml)がありません')
+        return z.read(target)
+
+
+def _root(path):
+    """MusicXML のファイル(圧縮された .mxl でもよい)の根の要素。zip かどうかは先頭の PK で見分ける"""
+    with open(path, 'rb') as f:
+        data = f.read()
+    if data[:2] == b'PK':
+        data = extract_mxl(data)
+    return ET.fromstring(data)
+
+
 def read(path):
-    """MusicXML を読み、(TPQN, 音符の辞書, 共有音の組, 小節のリスト) を返す。
+    """MusicXML(.mxl も可)を読み、(TPQN, 音符の辞書, 共有音の組, 小節のリスト) を返す。
     小節: dict(number, start(tick), length(tick), beats, beat_type, fifths)"""
-    root = ET.parse(path).getroot()
+    root = _root(path)
     if root.tag != 'score-partwise':
         raise ValueError('score-partwise 形式の MusicXML のみ対応')
     parts = root.findall('part')
@@ -183,8 +219,7 @@ def load_musicxml(path, grace=True):
 
 def colored(path, colors):
     """音符ID -> 色(#RRGGBB)の辞書に従って note 要素に color 属性を付けた MusicXML の文字列"""
-    tree = ET.parse(path)
-    root = tree.getroot()
+    root = _root(path)
     for pi, part in enumerate(root.findall('part'), 1):
         for mk, m in enumerate(part.findall('measure'), 1):
             mnum = _measure_number(m, mk)

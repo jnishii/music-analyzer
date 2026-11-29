@@ -188,7 +188,7 @@ class Store:
                 raise ValueError(f'楽譜のファイルがありません: {path}')
             data = open(path, 'rb').read()
         if data and data[:2] == b'PK':
-            raise ValueError('圧縮された MusicXML(.mxl)には未対応です。非圧縮の .musicxml / .xml を使ってください')
+            data = musicxml.extract_mxl(data)
         dst = self.path(name, 'score.xml')
         if os.path.exists(dst) and open(dst, 'rb').read() == data:
             overwrite = True  # 同じ楽譜を指定し直しただけ

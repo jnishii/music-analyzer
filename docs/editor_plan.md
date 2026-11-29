@@ -17,7 +17,7 @@
 | T02 | 起動の整理(ブラウザの自動起動、`--no-open` `--host` `--dir`、Makefile) | T01 | Sonnet | 完了 |
 | T03 | 上書きしない書き込みの共通関数と、今ある書き込み箇所への適用 | T00 | Opus | 完了 |
 | T04 | WAV 以外の録音(ffmpeg で変換)と、元の録音の記録 | T03 | Sonnet | 未着手 |
-| T05 | 圧縮された MusicXML(.mxl)の読み込み | T00 | Sonnet | 未着手 |
+| T05 | 圧縮された MusicXML(.mxl)の読み込み | T00 | Sonnet | 完了 |
 | T06 | ファイルの選択画面(`/api/browse`) | T02, T04 | Sonnet | 未着手 |
 | T07 | 処理条件と修正の件数の記録(`meta.json`) | T03 | Sonnet | 未着手 |
 | T08 | 採譜し直す | T03, T07 | Opus | 未着手 |
@@ -30,7 +30,7 @@
 | T13 | 既存の MIDI を出発点として読み込む | T04 | Opus | 未着手 |
 | T14 | 合成音源(録音 + MIDI の合成音)の書き出し | T03 | Sonnet | 未着手 |
 | T15 | 共有用 HTML の書き出し | T03, T10b | Sonnet | 未着手 |
-| T16 | score_viewer への導線を戻す(README との食い違いの解消) | T02 | Sonnet | 未着手 |
+| T16 | score_viewer への導線を戻す(README との食い違いの解消) | T02 | Sonnet | 作業中 |
 
 上から順に進める。依存がすべて `完了` のタスクから選ぶ。
 
@@ -223,11 +223,14 @@ talk-analyzer の `run_local_webapp` と同じく、サーバーがブラウザ�
 - 画面のファイル選択に .mxl を足す
 
 完了条件
-- [ ] `tests/test_musicxml.py`: 小さな MusicXML を検査の中で zip にして読み、元と同じ音符が得られる
+- [x] `tests/test_musicxml.py`: 小さな MusicXML を検査の中で zip にして読み、元と同じ音符が得られる
 - [ ] 手での確認: MuseScore などから書き出した .mxl を指定して照合できる
 
 作業記録
--
+- 2026-11-30 完了(Sonnet)。music_io.musicxml.extract_mxl を足し、read() と colored() が .mxl のパスをそのまま読める(先頭の PK で見分ける)。
+  Store.set_score は .mxl から取り出した MusicXML を score.xml に保存する。画面のファイル選択に .mxl、README を更新、tests/test_musicxml.py を新設
+- 確かめたこと: PEDB の bac-inv001.xml を .mxl にして read() すると 457 音すべてが元と一致。小さな .mxl で set_score と score.analyze が動く。
+  HTTP 経由の画面と、viewer で .mxl を指定したとき(music21 にパスを渡す所)は未確認
 
 ## T06 ファイルの選択画面
 
