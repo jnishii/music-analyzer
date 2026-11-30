@@ -3,6 +3,8 @@
 保存する音符と、モデルの出力(model.npz の notes・cand)を比べて数える。画面の操作の記録には頼らない。
 音符の id: モデルの音は m<番号>(model.npz の notes の行)、見落としの候補は c<番号>(cand の行)、
 人が足した音は u<番号>、楽譜の提案で足した音は s<番号>。
+既存の MIDI を出発点にしたプロジェクト(start.py)では、比べる相手は出発点の音(i<番号>、ずれの補正の後)で、
+候補はモデルの音符(m<番号>)と見落としの候補(c<番号>)のうち出発点の音と重ならないもの(cand_ids で渡す)。
 """
 
 # 移動・長さの変更とみなす差(秒)。ベロシティは数えない
@@ -18,20 +20,23 @@ def _index(id_, prefix):
     return None
 
 
-def count_edits(notes, candidates, model_notes, model_cands, judgments=None, onset_checks=None):
+def count_edits(notes, candidates, model_notes, model_cands, judgments=None, onset_checks=None,
+                base_prefix='m', cand_ids=None):
     """修正の件数。
     notes: 保存する音符(dict: id, on, off, pitch, edited, refined, weak ...)
     candidates: 保存時に残っている未確認の候補
     model_notes, model_cands: model.npz の notes・cand(行が [発音, 離鍵, 音高, ベロシティ])
     judgments: 違いごとの判定(project.json の judgments: キー -> {status, kind, ...})
     onset_checks: T10 の発音時刻の確認の記録(なければ 0 件)
+    base_prefix: 比べる相手の音の id の頭文字(モデルの出力なら 'm'、出発点の MIDI なら 'i')
+    cand_ids: 示した候補の id(省略時は model_cands の行の c<番号>)
     戻り値は JSON にそのまま書ける dict"""
     saved_ids = {n['id'] for n in notes}
     remain_ids = {c['id'] for c in candidates}
     kept_model = set()
     moved = pitch = length = 0
     for n in notes:
-        k = _index(n['id'], 'm')
+        k = _index(n['id'], base_prefix)
         if k is None or k >= len(model_notes):
             continue
         kept_model.add(k)
@@ -42,10 +47,10 @@ def count_edits(notes, candidates, model_notes, model_cands, judgments=None, ons
             pitch += 1
         if abs((n['off'] - n['on']) - (off - on)) > LENGTH_TOL:
             length += 1
-    accepted = sum(1 for n in notes if _index(n['id'], 'c') is not None)
-    rejected = sum(1 for i in range(len(model_cands))
-                   if f'c{i}' not in saved_ids and f'c{i}' not in remain_ids)
-    added = sum(1 for n in notes if _index(n['id'], 'm') is None and _index(n['id'], 'c') is None)
+    offered = set(cand_ids) if cand_ids is not None else {f'c{i}' for i in range(len(model_cands))}
+    accepted = sum(1 for n in notes if n['id'] in offered)
+    rejected = sum(1 for i in offered if i not in saved_ids and i not in remain_ids)
+    added = sum(1 for n in notes if _index(n['id'], base_prefix) is None and n['id'] not in offered)
     by_judgment = {}
     for j in (judgments or {}).values():
         kind, status = j.get('kind') or '不明', j.get('status') or '不明'

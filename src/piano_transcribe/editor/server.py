@@ -14,9 +14,10 @@ MIDI から書き起こした楽譜を並べて表示する。違いごとの判
   source.json   元の録音の記録(元のパス・大きさ・更新時刻・SHA-1・変換したか。同じ録音の判定に使う)
   model.npz     採譜モデルの結果(音符・ペダル・見落としの候補・フレームごとの出力)。採譜し直すと前のものは model.npz.bak
   score.xml     楽譜(MusicXML の複製。指定したときだけ)
+  start.mid     出発点の MIDI の複製(作るときに MIDI を指定したときだけ。start.py)。画面の最初の音符・ペダルはこれ
   project.json  修正後の音符・ペダル・削除した音・違いごとの判定・保存時刻
   meta.json     処理条件と修正の件数: "transcription"(採譜のとき)・"edits"(保存のとき)・"exports"(MIDI の書き出し)・
-                "mix_exports"(合成音源の書き出し)。互いに消さない。
+                "mix_exports"(合成音源の書き出し)・"start"(出発点の MIDI の元のパス・ずれの推定と補正)。互いに消さない。
                 採譜し直すと、前の "transcription" を "transcription_history" に積む
   <名前>.mid    保存した MIDI
 標準ライブラリの http.server だけで動く。外部に公開しない(127.0.0.1 で待ち受ける)前提。
@@ -49,7 +50,7 @@ import numpy as np
 
 from music_io import audio, files, midi, webutil
 from piano_transcribe import onset_check, refine
-from piano_transcribe.editor import edits
+from piano_transcribe.editor import edits, start
 
 STATIC = os.path.abspath(os.path.join(os.path.dirname(__file__), 'static'))
 SCORE_EXTS = ('.xml', '.musicxml', '.mxl')
@@ -96,12 +97,15 @@ class Store:
             out.append(info)
         return out
 
-    def find_by_sha1(self, sha1, size):
+    def find_by_sha1(self, sha1, size, midi_sha1=None):
         """同じ録音(SHA-1 が同じ)のプロジェクトの名前。なければ None。
         source.json のあるものはその sha1 と、ないもの(古いプロジェクト)は audio.wav の SHA-1 と比べる
-        (元の録音が WAV なら一致する。大きさが違えば計算しない)"""
+        (元の録音が WAV なら一致する。大きさが違えば計算しない)。
+        midi_sha1 を指定したら、同じ MIDI を出発点にしたプロジェクト(meta.json の start.sha1)だけを探す"""
         for name in sorted(os.listdir(self.root)):
             d = os.path.join(self.root, name)
+            if midi_sha1 is not None and (self.read_meta(name).get('start') or {}).get('sha1') != midi_sha1:
+                continue
             sj = os.path.join(d, 'source.json')
             try:
                 if os.path.exists(sj):
@@ -167,13 +171,29 @@ class Store:
         parent = os.path.dirname(d)
         return dict(dir=d, parent=parent if parent != d else None, dirs=dirs, files=items)
 
-    def create(self, name, wav_src=None, data=None):
+    def create(self, name, wav_src=None, data=None, midi_src=None):
         """録音(WAV のほか ffmpeg で読める形式)からプロジェクトを作り、採譜を始める。
         同じ録音(SHA-1 が同じ)のプロジェクトがあればそれを開く。元の録音の情報は source.json に残す。
-        data(アップロード)の拡張子は name のものを使う"""
+        data(アップロード)の拡張子は name のものを使う。
+        midi_src(任意): 出発点にする MIDI。start.mid に複製し(元は書き換えない)、元のパスなどを meta.json の
+        "start" に残す。このときは、同じ録音で同じ MIDI を出発点にしたプロジェクトだけを開き直す"""
         ext = os.path.splitext(wav_src if data is None else name)[1].lower() or '.wav'
         if ext not in audio.AUDIO_EXTS:
             raise audio.ConvertError(f'対応していない録音の形式です({ext})。対応: ' + ' '.join(audio.AUDIO_EXTS))
+        midi_info = None
+        if midi_src is not None:
+            midi_src = os.path.abspath(os.path.expanduser(midi_src))
+            if not os.path.isfile(midi_src):
+                raise ValueError(f'MIDI のファイルがありません: {midi_src}')
+            try:
+                sn, sp = start.read_start(midi_src)
+            except Exception as e:
+                raise ValueError(f'MIDI として読めません: {e}')
+            if not len(sn):
+                raise ValueError(f'MIDI に音符がありません: {midi_src}')
+            st = os.stat(midi_src)
+            midi_info = dict(path=midi_src, size=st.st_size, mtime=st.st_mtime, sha1=audio.sha1_file(midi_src),
+                             n_notes=int(len(sn)), n_pedal=int(len(sp)))
         with tempfile.TemporaryDirectory() as tmpdir:
             if data is not None:
                 src = os.path.join(tmpdir, 'upload' + ext)  # ffmpeg が形式を見分けられるよう拡張子を付ける
@@ -185,7 +205,7 @@ class Store:
                 st = os.stat(src)
                 info = dict(path=os.path.abspath(src), size=st.st_size, mtime=st.st_mtime)
             sha1 = audio.sha1_file(src)
-            found = self.find_by_sha1(sha1, info['size'])
+            found = self.find_by_sha1(sha1, info['size'], midi_info and midi_info['sha1'])
             if found:
                 return found
             base, k = safe_name(name), 1
@@ -209,11 +229,16 @@ class Store:
                     raise ValueError(f'WAV として読めません(PCM 16/24/32bit のみ対応): {e}')
                 files.write_text(os.path.join(d, 'source.json'), json.dumps(
                     dict(info, sha1=sha1, converted=converted), ensure_ascii=False, indent=1))
+                if midi_info:
+                    files.copy_file(midi_src, os.path.join(d, 'start.mid'))
+                    self.update_meta(name, 'start', midi_info)
             except BaseException:
                 if made:
                     shutil.rmtree(d, ignore_errors=True)
-                elif os.path.exists(dst):
-                    os.remove(dst)
+                else:
+                    for p in (dst, os.path.join(d, 'start.mid')) if midi_info else (dst,):
+                        if os.path.exists(p):
+                            os.remove(p)
                 raise
         self.jobs[name] = dict(state='queued', done=0, total=0, started=time.time(), message='順番待ち',
                                duration=len(x) / sr)
@@ -285,6 +310,9 @@ class Store:
                     meta = self.read_meta(name)
                     self.update_meta(name, 'transcription_history', meta.get('transcription_history', []) + [prev])
                 self.update_meta(name, 'transcription', info)
+                if os.path.exists(self.path(name, 'start.mid')):
+                    job.update(message='出発点の MIDI と録音のずれを推定中')
+                    self.estimate_start_lag(name, notes)   # 採譜し直したときも推定し直す(補正の選択は選び直す)
                 job.update(state='ready', message='完了')
             except Exception as e:  # 画面に理由を出す
                 traceback.print_exc()
@@ -359,6 +387,44 @@ class Store:
                          kwargs=dict(onset_threshold=onset, cand_threshold=cand, device=device,
                                      reuse_output=reuse, merge=merge)).start()
         return dict(name=name, reuse_output=reuse)
+
+    def estimate_start_lag(self, name, model_notes):
+        """出発点の MIDI と録音のずれを推定して meta.json の start.estimate に書く(失敗しても採譜は成功させる)。
+        補正するかの選択(start.applied_lag)は、推定し直したら選び直す"""
+        try:
+            sn, _ = start.read_start(self.path(name, 'start.mid'))
+            est = start.estimate_lag(sn, model_notes)
+        except Exception as e:
+            traceback.print_exc()
+            est = dict(lag=None, error=f'{type(e).__name__}: {e}')
+        info = dict(self.read_meta(name).get('start') or {}, estimate=est, applied_lag=None)
+        self.update_meta(name, 'start', info)
+        return info
+
+    def start_base(self, name, z):
+        """出発点の MIDI のプロジェクトなら (音符, ペダル, 候補 [(id, 行)], meta の start)。でなければ None。
+        音符とペダルは、補正すると選んだずれ(applied_lag)を引いたもの"""
+        p = self.path(name, 'start.mid')
+        if not os.path.exists(p):
+            return None
+        info = self.read_meta(name).get('start') or {}
+        sn, sp = start.shifted(*start.read_start(p), info.get('applied_lag') or 0.0)
+        return sn, sp, start.candidates(sn, z['notes'], z['cand']), info
+
+    def set_start_lag(self, name, apply):
+        """推定したずれで補正するか(apply)を meta.json の start.applied_lag に残す(補正しないなら 0)。
+        project.json を保存した後は変えない(保存した音符はすでにどちらかの時刻になっている)"""
+        if not os.path.exists(self.path(name, 'start.mid')):
+            raise ValueError('このプロジェクトは MIDI を出発点にしていません')
+        if os.path.exists(self.path(name, 'project.json')):
+            raise ValueError('保存した後は、ずれの補正を変えられません')
+        info = self.read_meta(name).get('start') or {}
+        lag = (info.get('estimate') or {}).get('lag')
+        if apply and lag is None:
+            raise ValueError('ずれを推定できなかったので、補正できません')
+        info['applied_lag'] = float(lag) if apply else 0.0
+        self.update_meta(name, 'start', info)
+        return info
 
     def read_meta(self, name):
         p = self.path(name, 'meta.json')
@@ -479,6 +545,11 @@ class Store:
                    model_notes=to_notes(z['notes'], 'm', 'model'),
                    candidates=to_notes(z['cand'], 'c', 'cand'),
                    model_pedal=[[float(a), float(b)] for a, b in z['pedal']])
+        base = self.start_base(name, z)
+        if base is not None:  # 出発点の MIDI: 画面の最初の音符・ペダル・候補はこちら
+            sn, sp, cands, info = base
+            res['start'] = dict(info, notes=to_notes(sn, 'i', 'start'), pedal=[[float(a), float(b)] for a, b in sp],
+                                candidates=[dict(to_notes([r], '', 'cand')[0], id=i) for i, r in cands])
         pj = self.path(name, 'project.json')
         res['saved_mtime'] = None
         if os.path.exists(pj):
@@ -559,8 +630,15 @@ class Store:
         counts = None
         try:  # 件数の記録に失敗しても、保存は成功させる
             z = np.load(self.path(name, 'model.npz'))
-            counts = edits.count_edits(body['notes'], body.get('candidates', []), z['notes'], z['cand'],
-                                       body.get('judgments'), body.get('onset_checks'))
+            base = self.start_base(name, z)
+            if base is None:  # モデルの出力と比べる
+                counts = edits.count_edits(body['notes'], body.get('candidates', []), z['notes'], z['cand'],
+                                           body.get('judgments'), body.get('onset_checks'))
+            else:  # 出発点の MIDI(ずれの補正の後)と比べる
+                counts = edits.count_edits(body['notes'], body.get('candidates', []), base[0], [],
+                                           body.get('judgments'), body.get('onset_checks'),
+                                           base_prefix='i', cand_ids=[i for i, _ in base[2]])
+                counts['base'] = 'start'
             counts['saved_at'] = body['saved_at']
             self.update_meta(name, 'edits', counts)
         except Exception:
@@ -719,7 +797,8 @@ def make_handler(store, extra_hosts=()):
                     path = os.path.expanduser(body['path'])
                     if not os.path.isfile(path):
                         return self._send(400, {'error': f'ファイルがありません: {path}'})
-                    name = store.create(body.get('name') or path, wav_src=path)
+                    midi_path = (body.get('midi') or '').strip() or None
+                    name = store.create(body.get('name') or path, wav_src=path, midi_src=midi_path)
                     if body.get('score'):
                         try:
                             store.set_score(name, path=body['score'], overwrite=self._overwrite(q, body))
@@ -759,6 +838,8 @@ def make_handler(store, extra_hosts=()):
                         return self._send(200, refine.refine_pedal(out, body['spans']))
                     if sub == 'save':
                         return self._send(200, store.save(name, body))
+                    if sub == 'start_lag':  # 出発点の MIDI のずれを補正するか({apply: true/false})
+                        return self._send(200, store.set_start_lag(name, bool(body.get('apply'))))
                     if sub == 'export':
                         if body.get('rename'):  # 画面の「別名で書き出す」(409 の suggestion)
                             body['path'] = body['rename']

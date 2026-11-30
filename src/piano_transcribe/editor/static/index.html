@@ -15,6 +15,7 @@
   <div class="group">
     <input id="wav-path" type="text" placeholder="録音のパス(WAV, FLAC, MP3, M4A など)" size="24">
     <input id="score-path-new" type="text" placeholder="楽譜(MusicXML)のパス(任意)" size="22">
+    <input id="midi-path-new" type="text" placeholder="MIDI(任意)" size="14" title="指定すると、採譜モデルの音符の代わりにこの MIDI の音符・ペダルを出発点にする(MIDI は書き換えない)">
     <button id="btn-open-path">読み込む</button>
     <button id="btn-browse" title="フォルダを開いて、録音・楽譜を選ぶ">ファイルを選ぶ…</button>
   </div>
@@ -166,7 +167,7 @@
     <div id="browse-error"></div>
     <ul id="browse-list"></ul>
     <div id="browse-foot">
-      <span class="note">録音(青)と楽譜(緑)を選べます。MIDI は印だけです。</span>
+      <span class="note">録音・楽譜・MIDI を選ぶと、読み込みの欄に入ります。MIDI は出発点にする音符(任意)です。</span>
       <button id="browse-close" class="primary">閉じる</button>
     </div>
   </div>

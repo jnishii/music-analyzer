@@ -196,18 +196,19 @@ async function browseTo(dir) {
   for (const f of d.files) {
     const extra = [['meta', `${fmtSize(f.size)}  ${fmtDate(f.mtime)}`]];
     if (f.project) extra.unshift(['proj', 'プロジェクト: ' + f.project]);
-    add(f.kind, TAG[f.kind], f.name, extra, f.kind === 'midi' ? null : () => pickFile(f.kind, joinPath(d.dir, f.name)));
+    add(f.kind, TAG[f.kind], f.name, extra, () => pickFile(f.kind, joinPath(d.dir, f.name)));
   }
   if (!ul.children.length) add('', '', '(録音・楽譜・MIDI・フォルダはありません)', [], null);
   ul.scrollTop = 0;
 }
 
 function pickFile(kind, path) {
-  // 録音は録音の欄へ。楽譜は、プロジェクトを開いていれば「楽譜を指定」の欄、なければ読み込み用の欄へ
-  const id = kind === 'audio' ? 'wav-path' : S.name ? 'score-path' : 'score-path-new';
+  // 録音は録音の欄へ。楽譜は、プロジェクトを開いていれば「楽譜を指定」の欄、なければ読み込み用の欄へ。
+  // MIDI は読み込み用の「MIDI(任意)」の欄へ(新しいプロジェクトを作るときの出発点)
+  const id = kind === 'audio' ? 'wav-path' : kind === 'midi' ? 'midi-path-new' : S.name ? 'score-path' : 'score-path-new';
   $(id).value = path;
   closeBrowse();
-  status(`${path} を入力欄に入れました。` + (kind === 'audio' ? '「読み込む」で開きます。' : S.name ? '「楽譜を指定」で指定します。' : '「読み込む」で録音と一緒に開きます。'));
+  status(`${path} を入力欄に入れました。` + (kind === 'audio' ? '「読み込む」で開きます。' : kind === 'midi' ? '「読み込む」で録音と一緒に開くと、この MIDI の音符を出発点にします。' : S.name ? '「楽譜を指定」で指定します。' : '「読み込む」で録音と一緒に開きます。'));
 }
 
 function closeBrowse() {
@@ -725,7 +726,7 @@ window.addEventListener('keydown', (e) => {
 function deleteSelected() {
   if (!S.sel.size) return;
   pushUndo();
-  for (const n of S.notes) if (S.sel.has(n.id) && n.src === 'model') S.deleted.push({ id: n.id, on: n.on, off: n.off, pitch: n.pitch, vel: n.vel });
+  for (const n of S.notes) if (S.sel.has(n.id) && isBase(n)) S.deleted.push({ id: n.id, on: n.on, off: n.off, pitch: n.pitch, vel: n.vel });
   const nd = S.notes.length, nc = S.candidates.length;
   S.notes = S.notes.filter((n) => !S.sel.has(n.id));
   S.candidates = S.candidates.filter((n) => !S.sel.has(n.id));
@@ -892,7 +893,7 @@ function updatePanel() {
   const ns = S.notes.filter((n) => S.sel.has(n.id));
   const cs = S.candidates.filter((n) => S.sel.has(n.id));
   const info = $('sel-info'), vel = $('sel-vel');
-  const srcName = { model: 'モデルの出力', user: '人が追加', cand: '受け入れた候補', score: '楽譜の提案で追加' };
+  const srcName = { model: 'モデルの出力', start: '出発点の MIDI', user: '人が追加', cand: '受け入れた候補', score: '楽譜の提案で追加' };
   $('btn-refine-pedal').hidden = !S.pedalRefine;
   $('btn-refine-pedal').disabled = S.pedalSel === null;
   if (S.pedalSel !== null) {
@@ -907,7 +908,7 @@ function updatePanel() {
     info.innerHTML = '';
     const rows = [['音名', `${pitchName(n.pitch)}(${n.pitch})`], ['発音', `${n.on.toFixed(3)} 秒`],
                   ['離鍵', `${n.off.toFixed(3)} 秒`], ['長さ', `${((n.off - n.on) * 1000).toFixed(0)} ms`],
-                  ['由来', srcName[n.src] + (n.src === 'model' && n.edited ? '(修正)' : '')],
+                  ['由来', srcName[n.src] + (isBase(n) && n.edited ? '(修正)' : '')],
                   ['再調整', n.refined ? (n.weak ? '手がかりなし' : `済み(手がかり ${n.evidence.toFixed(2)})`) : '未']];
     for (const [k, v] of rows) { info.insertAdjacentHTML('beforeend', `<dt>${k}</dt><dd></dd>`); info.lastElementChild.textContent = v; }
     vel.disabled = false; vel.value = n.vel;
@@ -920,7 +921,7 @@ function updatePanel() {
     '人が追加': S.notes.filter((n) => n.src === 'user').length,
     '受け入れた候補': S.notes.filter((n) => n.src === 'cand').length,
     '楽譜の提案で追加': S.notes.filter((n) => n.src === 'score').length,
-    '修正したモデルの音': S.notes.filter((n) => n.src === 'model' && n.edited).length,
+    [S.start ? '修正した出発点の音' : '修正したモデルの音']: S.notes.filter((n) => isBase(n) && n.edited).length,
     '削除': S.deleted.length,
     '未確認の候補': S.candidates.length,
     '再調整が未': S.notes.filter((n) => n.edited && !n.refined).length,
@@ -984,13 +985,15 @@ async function openProject(name) {
     player.stop();
     await waitReady(name);
     status(`${name} を読み込み中…`);
-    const d = await (await api(`/api/projects/${encodeURIComponent(name)}`)).json();
+    let d = await (await api(`/api/projects/${encodeURIComponent(name)}`)).json();
+    if (d.start && !d.saved && d.start.applied_lag == null) d = await askStartLag(d);
+    S.start = d.start || null;
     S.name = d.name; S.exportPath = d.export_default; S.mixPath = d.mix_default; S.duration = d.duration; S.savedMtime = d.saved_mtime; S.meta = d.meta || {};
-    const sv = d.saved;
-    S.notes = sv ? sv.notes : d.model_notes;
-    S.candidates = sv ? sv.candidates : d.candidates;
+    const sv = d.saved, base = d.start || { notes: d.model_notes, candidates: d.candidates, pedal: d.model_pedal };
+    S.notes = sv ? sv.notes : base.notes;
+    S.candidates = sv ? sv.candidates : base.candidates;
     S.deleted = sv ? sv.deleted : [];
-    S.pedal = sv ? sv.pedal : d.model_pedal;
+    S.pedal = sv ? sv.pedal : base.pedal;
     S.nextId = 1 + Math.max(0, ...S.notes.filter((n) => n.id.startsWith('u')).map((n) => +n.id.slice(1)));
     S.sel.clear(); S.pedalSel = null; S.undo = []; S.redo = []; S.cursor = 0; S.view.t0 = 0;
     // モデルのペダルの出力があれば「ペダルを再調整」を出す
@@ -1005,7 +1008,7 @@ async function openProject(name) {
     S.autoStopped = false; S.autoAt = null; S.midiStale = false; clearTimeout(autosaveTimer);
     clampView(); setDirty(false);
     history.replaceState(null, '', `?p=${encodeURIComponent(d.name)}`);
-    $('proj-name').textContent = `${d.name}(${Math.round(d.duration)} 秒)` + (sv ? ` 保存 ${sv.saved_at}` : '');
+    $('proj-name').textContent = `${d.name}(${Math.round(d.duration)} 秒)` + (sv ? ` 保存 ${sv.saved_at}` : '') + startLabel(d.start);
     $('link-midi').classList.toggle('disabled', !sv);
     $('link-midi').href = `/api/projects/${encodeURIComponent(d.name)}/midi`;
     S.viewer = d; S.score = !!d.score; S.judg = (sv && sv.judgments) || {}; S.diffs = []; S.measures = []; S.active = null; S.ghost = null;
@@ -1022,6 +1025,62 @@ async function openProject(name) {
            (S.score ? ' 楽譜と照合しています…' : ' 楽譜を指定すると、楽譜との違いを確認できます。'));
     if (S.score) await compareScore();
   } catch (err) { status('開けませんでした: ' + err.message); }
+}
+
+// ---- 既存の MIDI を出発点にしたプロジェクト(start.mid)。音の由来は 'start'(id は i<番号>)
+const isBase = (n) => n.src === 'model' || n.src === 'start';   // 消すと「削除」に数える元の音
+const fmtLag = (s) => `${s >= 0 ? '+' : ''}${Math.round(s * 1000)}ms`;
+
+function startLabel(st) {
+  if (!st) return '';
+  const name = (st.path || 'MIDI').split(/[\\/]/).pop();
+  return `  出発点: ${name}` + (st.applied_lag ? `(ずれ ${fmtLag(st.applied_lag)} を補正)` : st.applied_lag === 0 ? '(ずれは補正せず)' : '');
+}
+
+// 推定したずれ(MIDI の時刻 - 録音の時刻)を見せて、補正するかを選ばせる。選んだら読み直したものを返す
+async function askStartLag(d) {
+  const est = (d.start && d.start.estimate) || {};
+  const ok = est.lag != null;
+  const lines = [];
+  if (ok) {
+    lines.push(`MIDI の時刻が録音より ${fmtLag(est.lag)} ずれています(MIDI の時刻 - 録音の時刻。補正すると、音符とペダルを ${Math.round(Math.abs(est.lag) * 1000)}ms ${est.lag >= 0 ? '早め' : '遅らせ'}ます)。`);
+    lines.push(`確からしさ: モデルの音と対応の取れた音 ${Math.round(est.matched * 100)}%(${est.n_matched}/${est.n_notes} 音。ずらさないときは ${Math.round(est.matched_at_zero * 100)}%)、対応の差の四分位範囲 ${est.spread_ms}ms`);
+    lines.push(`推定の方法: ${est.method}`);
+  } else {
+    lines.push('ずれを推定できませんでした' + (est.error ? `(${est.error})` : '(モデルの音と対応の取れる音がありません)') + '。');
+  }
+  lines.push('MIDI のファイルは書き換えません(プロジェクトの中の複製の時刻を、画面でずらすだけです)。保存した後は変えられません。');
+  const choice = await askChoice('出発点の MIDI と録音の時刻のずれ', lines.join('\n'),
+    ok ? [['apply', 'ずれを補正する', true], ['keep', '補正しない']] : [['keep', '補正しない', true]]);
+  await api(`/api/projects/${encodeURIComponent(d.name)}/start_lag`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ apply: choice === 'apply' }) });
+  return (await api(`/api/projects/${encodeURIComponent(d.name)}`)).json();
+}
+
+// 選択肢の小さな画面(#confirm を使う)。choices: [[値, 文言, 主なものか]]。Esc は最後の選択肢
+function askChoice(title, detail, choices) {
+  const dlg = $('confirm');
+  $('confirm-msg').textContent = title;
+  $('confirm-detail').textContent = detail;
+  const btns = $('confirm-buttons');
+  btns.innerHTML = '';
+  return new Promise((resolve) => {
+    const done = (c) => { dlg.hidden = true; window.removeEventListener('keydown', onKey, true); resolve(c); };
+    const onKey = (e) => {
+      e.stopPropagation();
+      if (e.key === 'Escape') { e.preventDefault(); done(choices[choices.length - 1][0]); }
+    };
+    for (const [c, label, primary] of choices) {
+      const b = document.createElement('button');
+      b.textContent = label; b.dataset.choice = c;
+      if (primary) b.className = 'primary';
+      b.onclick = () => done(c);
+      btns.appendChild(b);
+    }
+    window.addEventListener('keydown', onKey, true);
+    dlg.hidden = false;
+    (btns.querySelector('.primary') || btns.lastChild).focus();
+  });
 }
 
 // 「楽譜と比べる」: 楽譜と保存した MIDI のパスを score_viewer に渡す(保存があり楽譜があるときだけ有効)
@@ -1399,7 +1458,7 @@ async function applySuggestion(d, quiet = false) {
     S.notes.push(n);
   } else if (sg.action === 'delete') {
     const n = S.notes.find((x) => x.id === d.note_id);
-    if (n && n.src === 'model') S.deleted.push({ id: n.id, on: n.on, off: n.off, pitch: n.pitch, vel: n.vel, from_diff: d.key });
+    if (n && isBase(n)) S.deleted.push({ id: n.id, on: n.on, off: n.off, pitch: n.pitch, vel: n.vel, from_diff: d.key });
     S.notes = S.notes.filter((x) => x.id !== d.note_id);
   } else if (sg.action === 'set_pitch') {
     const n = S.notes.find((x) => x.id === d.note_id);
@@ -1661,9 +1720,10 @@ $('btn-open-path').onclick = async () => {
   if (!path) return;
   try {
     const score = $('score-path-new').value.trim() || undefined;
+    const midi = $('midi-path-new').value.trim() || undefined;
     let name = null;
     const res = await sendChecked((o) => fetch('/api/open', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                                               body: JSON.stringify({ path, score, overwrite: !!o.overwrite }) }),
+                                                               body: JSON.stringify({ path, score, midi, overwrite: !!o.overwrite }) }),
     { labels: { overwrite: '差し替える', cancel: 'やめる' }, onCancel: (info) => { name = info.name; } });
     if (res) name = (await res.json()).name;
     if (name) { await refreshProjects(name); await openProject(name); }
