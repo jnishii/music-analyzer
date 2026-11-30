@@ -48,6 +48,8 @@ from piano_transcribe import onset_check, refine
 from piano_transcribe.editor import edits
 
 STATIC = os.path.abspath(os.path.join(os.path.dirname(__file__), 'static'))
+SCORE_EXTS = ('.xml', '.musicxml', '.mxl')
+MIDI_EXTS = ('.mid', '.midi')
 CAND_THRESHOLD = 0.1  # 見落としの候補を取り出す発音のしきい値(モデルの既定は 0.3)
 
 
@@ -108,6 +110,58 @@ class Store:
             if same and (os.path.exists(os.path.join(d, 'model.npz')) or name in self.jobs):
                 return name
         return None
+
+    def _source_index(self):
+        """元の録音のパス -> [(大きさ, 更新時刻, プロジェクト名)](source.json から。SHA-1 は使わない)"""
+        idx = {}
+        for name in sorted(os.listdir(self.root)):
+            d = os.path.join(self.root, name)
+            try:
+                src = json.load(open(os.path.join(d, 'source.json'), encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            if src.get('path') and (os.path.exists(os.path.join(d, 'model.npz')) or name in self.jobs):
+                idx.setdefault(src['path'], []).append((src.get('size'), src.get('mtime'), name))
+        return idx
+
+    def browse(self, dir=None):
+        """フォルダの中身: フォルダ・録音・楽譜・MIDI(隠しファイルは除く)。
+        録音には、パス・大きさ・更新時刻が source.json と一致するプロジェクトの名前を付ける(一致しなければ SHA-1 は計算しない)"""
+        d = os.path.abspath(os.path.expanduser(dir)) if dir else self.dir
+        if not os.path.isdir(d):
+            raise ValueError(f'フォルダがありません: {d}')
+        try:
+            children = sorted(os.scandir(d), key=lambda e: e.name.lower())
+        except PermissionError:
+            raise ValueError(f'このフォルダは読めません: {d}')
+        idx = self._source_index()
+        dirs, items = [], []
+        for e in children:
+            if e.name.startswith('.'):
+                continue
+            try:
+                if e.is_dir():
+                    dirs.append(e.name)
+                    continue
+                if not e.is_file():
+                    continue
+                ext = os.path.splitext(e.name)[1].lower()
+                kind = ('audio' if ext in audio.AUDIO_EXTS else 'score' if ext in SCORE_EXTS
+                        else 'midi' if ext in MIDI_EXTS else None)
+                if kind is None:
+                    continue
+                st = e.stat()
+            except OSError:
+                continue
+            item = dict(name=e.name, kind=kind, size=st.st_size, mtime=st.st_mtime)
+            if kind == 'audio':
+                for size, mtime, pname in idx.get(os.path.join(d, e.name), []):
+                    if size == st.st_size and mtime is not None and abs(mtime - st.st_mtime) < 1e-3:
+                        item['project'] = pname
+                        break
+            items.append(item)
+        parent = os.path.dirname(d)
+        return dict(dir=d, parent=parent if parent != d else None, dirs=dirs, files=items)
 
     def create(self, name, wav_src=None, data=None):
         """録音(WAV のほか ffmpeg で読める形式)からプロジェクトを作り、採譜を始める。
@@ -457,6 +511,8 @@ def make_handler(store, extra_hosts=()):
                     if ctype.startswith('text/') or ctype.endswith('javascript'):
                         ctype += '; charset=utf-8'
                     return self._send(200, open(f, 'rb').read(), ctype)
+                if parts == ['api', 'browse']:
+                    return self._send(200, store.browse(q.get('dir', [''])[0].strip() or None))
                 if parts == ['api', 'projects']:
                     return self._send(200, store.list())
                 if len(parts) >= 3 and parts[1] == 'projects':
@@ -494,6 +550,8 @@ def make_handler(store, extra_hosts=()):
                 self._send(404, {'error': 'not found'})
             except files.FileExists as e:
                 self._send(409, e.to_json())
+            except ValueError as e:
+                self._send(400, {'error': str(e)})
             except FileNotFoundError as e:
                 self._send(404, {'error': str(e)})
             except Exception as e:

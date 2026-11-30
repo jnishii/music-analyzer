@@ -139,3 +139,30 @@ footer { padding: 5px 12px; border-top: 1px solid var(--border); color: var(--te
 #export-detail { color: var(--text-2); font-size: 12px; margin: 8px 0 10px; white-space: pre-wrap; word-break: break-all; }
 #export-path { width: 100%; box-sizing: border-box; margin-bottom: 14px; }
 #export-buttons { display: flex; gap: 8px; justify-content: flex-end; }
+
+/* ファイルの選択(#confirm と同じ作り。確認より奥に出す) */
+#browse {
+  position: fixed; inset: 0; background: rgba(252, 252, 251, .85); display: flex;
+  align-items: center; justify-content: center; z-index: 15;
+}
+#browse[hidden] { display: none; }
+#browse .box {
+  background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; width: 560px;
+  max-width: 94vw; display: flex; flex-direction: column;
+}
+#browse-head { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+#browse-head button { white-space: nowrap; flex: none; }
+#browse-dir { font-size: 12px; color: var(--text-2); word-break: break-all; }
+#browse-error { color: #b3261e; font-size: 12px; }
+#browse-list { list-style: none; margin: 0; padding: 0; height: 340px; overflow-y: auto; border: 1px solid var(--border); border-radius: 6px; }
+#browse-list li { display: flex; gap: 8px; align-items: baseline; padding: 4px 8px; cursor: pointer; }
+#browse-list li:hover { background: #f1f1ee; }
+#browse-list li.dim { color: var(--text-2); cursor: default; }
+#browse-list li.dim:hover { background: none; }
+#browse-list .tag { font-size: 11px; border-radius: 3px; padding: 0 5px; border: 1px solid var(--border); flex: none; }
+#browse-list .tag.audio { color: #1b5fa8; border-color: #1b5fa8; }
+#browse-list .tag.score { color: #1e7a3c; border-color: #1e7a3c; }
+#browse-list .fname { flex: 1; word-break: break-all; }
+#browse-list .meta { font-size: 11px; color: var(--text-2); flex: none; }
+#browse-list .proj { font-size: 11px; color: #1b5fa8; flex: none; }
+#browse-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; }

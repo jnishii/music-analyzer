@@ -8,6 +8,7 @@ import http.client
 import json
 import shutil
 import threading
+import urllib.parse
 import wave
 from http.server import ThreadingHTTPServer
 
@@ -253,3 +254,36 @@ def test_MIDI_の書き出し先の既定は元の録音の隣_アップロー�
     json.dump(dict(path='upl.wav'), open(os.path.join(editor_server.root, 'q', 'source.json'), 'w'))
     assert editor_server.json('GET', '/api/projects/p')[1]['export_default'] == str(src / 'song.mid')
     assert editor_server.json('GET', '/api/projects/q')[1]['export_default'] == os.path.join(editor_server.root, 'q', 'q-export.mid')
+
+def test_browse_録音と楽譜とMIDIを振り分け_隠しファイルとほかは出さない(editor_server, tmp_path):
+    base = tmp_path / 'music'
+    (base / 'sub').mkdir(parents=True)
+    for n in ('a.wav', 'b.FLAC', 'c.xml', 'd.mxl', 'e.mid', 'f.txt', '.hidden.wav'):
+        (base / n).write_bytes(b'x')
+    s, r = editor_server.json('GET', '/api/browse?dir=' + urllib.parse.quote(str(base)))
+    assert s == 200 and r['dir'] == str(base) and r['parent'] == str(tmp_path)
+    assert r['dirs'] == ['sub']
+    kinds = {f['name']: f['kind'] for f in r['files']}
+    assert kinds == {'a.wav': 'audio', 'b.FLAC': 'audio', 'c.xml': 'score', 'd.mxl': 'score', 'e.mid': 'midi'}
+    s, r = editor_server.json('GET', '/api/browse?dir=' + urllib.parse.quote(str(base / 'nothing')))
+    assert s == 400 and 'error' in r
+
+
+def test_browse_プロジェクトの印はパスと大きさと更新時刻が合うときだけ_既定は_Store_dir(editor_server, tmp_path, no_transcribe):
+    import os
+    rec = tmp_path / 'rec'
+    rec.mkdir()
+    _wav_bytes(rec / 'a.wav', freq=440)
+    _wav_bytes(rec / 'b.wav', freq=880)
+    s, r = editor_server.json('POST', '/api/open', dict(path=str(rec / 'a.wav'), name='x'))
+    name = r['name']
+    open(os.path.join(editor_server.root, name, 'model.npz'), 'wb').close()
+    s, r = editor_server.json('GET', '/api/browse?dir=' + urllib.parse.quote(str(rec)))
+    assert {f['name']: f.get('project') for f in r['files']} == {'a.wav': name, 'b.wav': None}
+    # 更新時刻が変われば印は付かない(SHA-1 は計算しない)
+    st = os.stat(rec / 'a.wav')
+    os.utime(rec / 'a.wav', (st.st_atime, st.st_mtime + 100))
+    s, r = editor_server.json('GET', '/api/browse?dir=' + urllib.parse.quote(str(rec)))
+    assert all(f.get('project') is None for f in r['files'])
+    s, r = editor_server.json('GET', '/api/browse')   # dir を省くと Store.dir(既定は今のフォルダ)
+    assert s == 200 and r['dir'] == os.getcwd()

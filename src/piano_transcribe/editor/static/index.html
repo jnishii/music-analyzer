@@ -16,6 +16,7 @@
     <input id="wav-path" type="text" placeholder="録音のパス(WAV, FLAC, MP3, M4A など)" size="24">
     <input id="score-path-new" type="text" placeholder="楽譜(MusicXML)のパス(任意)" size="22">
     <button id="btn-open-path">読み込む</button>
+    <button id="btn-browse" title="フォルダを開いて、録音・楽譜を選ぶ">ファイルを選ぶ…</button>
   </div>
   <div class="group">
     <label class="file-btn">録音を選ぶ<input id="wav-file" type="file" accept=".wav,.aif,.aiff,.flac,.mp3,.m4a,.aac,.ogg,.opus,audio/*"></label>
@@ -150,6 +151,20 @@
     <div id="overlay-msg">採譜中</div>
     <progress id="overlay-progress" max="1" value="0"></progress>
     <div id="overlay-detail"></div>
+  </div>
+</div>
+<div id="browse" class="dialog" hidden role="dialog" aria-modal="true" aria-labelledby="browse-dir">
+  <div class="box">
+    <div id="browse-head">
+      <button id="browse-up" title="1つ上のフォルダ">↑ 上へ</button>
+      <span id="browse-dir"></span>
+    </div>
+    <div id="browse-error"></div>
+    <ul id="browse-list"></ul>
+    <div id="browse-foot">
+      <span class="note">録音(青)と楽譜(緑)を選べます。MIDI は印だけです。</span>
+      <button id="browse-close" class="primary">閉じる</button>
+    </div>
   </div>
 </div>
 <div id="confirm" class="dialog" hidden role="dialog" aria-modal="true" aria-labelledby="confirm-msg">

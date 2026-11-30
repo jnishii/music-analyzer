@@ -106,6 +106,69 @@ function askConflict(info, title, labels) {
   });
 }
 
+// ---- ファイルの選択(/api/browse)。録音・楽譜を選ぶと入力欄にパスが入る(読み込みは今のボタンで)
+const BROWSE_KEY = 'editor.browseDir';
+const joinPath = (dir, name) => dir.replace(/[\\/]$/, '') + (dir.includes('\\') && !dir.includes('/') ? '\\' : '/') + name;
+let browseOnKey = null;
+
+async function browseTo(dir) {
+  const err = $('browse-error');
+  err.textContent = '';
+  let d;
+  try {
+    d = await (await api('/api/browse' + (dir ? '?dir=' + encodeURIComponent(dir) : ''))).json();
+  } catch (e) { err.textContent = e.message; return; }
+  localStorage.setItem(BROWSE_KEY, d.dir);
+  $('browse-dir').textContent = d.dir;
+  $('browse-up').disabled = !d.parent;
+  $('browse-up').onclick = () => browseTo(d.parent);
+  const ul = $('browse-list');
+  ul.innerHTML = '';
+  const add = (cls, tag, name, extra, onclick) => {
+    const li = document.createElement('li');
+    if (!onclick) li.className = 'dim';
+    else li.onclick = onclick;
+    const t = document.createElement('span'); t.className = 'tag ' + cls; t.textContent = tag;
+    const n = document.createElement('span'); n.className = 'fname'; n.textContent = name;
+    li.append(t, n);
+    for (const [c, txt] of extra) { const e = document.createElement('span'); e.className = c; e.textContent = txt; li.appendChild(e); }
+    ul.appendChild(li);
+  };
+  for (const n of d.dirs) add('dir', 'フォルダ', n + '/', [], () => browseTo(joinPath(d.dir, n)));
+  const TAG = { audio: '録音', score: '楽譜', midi: 'MIDI' };
+  for (const f of d.files) {
+    const extra = [['meta', `${fmtSize(f.size)}  ${fmtDate(f.mtime)}`]];
+    if (f.project) extra.unshift(['proj', 'プロジェクト: ' + f.project]);
+    add(f.kind, TAG[f.kind], f.name, extra, f.kind === 'midi' ? null : () => pickFile(f.kind, joinPath(d.dir, f.name)));
+  }
+  if (!ul.children.length) add('', '', '(録音・楽譜・MIDI・フォルダはありません)', [], null);
+  ul.scrollTop = 0;
+}
+
+function pickFile(kind, path) {
+  // 録音は録音の欄へ。楽譜は、プロジェクトを開いていれば「楽譜を指定」の欄、なければ読み込み用の欄へ
+  const id = kind === 'audio' ? 'wav-path' : S.name ? 'score-path' : 'score-path-new';
+  $(id).value = path;
+  closeBrowse();
+  status(`${path} を入力欄に入れました。` + (kind === 'audio' ? '「読み込む」で開きます。' : S.name ? '「楽譜を指定」で指定します。' : '「読み込む」で録音と一緒に開きます。'));
+}
+
+function closeBrowse() {
+  $('browse').hidden = true;
+  if (browseOnKey) { window.removeEventListener('keydown', browseOnKey, true); browseOnKey = null; }
+}
+
+async function openBrowse() {
+  browseOnKey = (e) => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); closeBrowse(); } };
+  window.addEventListener('keydown', browseOnKey, true);
+  $('browse').hidden = false;
+  await browseTo(localStorage.getItem(BROWSE_KEY) || '');
+  if ($('browse-error').textContent && localStorage.getItem(BROWSE_KEY)) {   // 覚えていたフォルダが消えていたら起点へ
+    localStorage.removeItem(BROWSE_KEY);
+    await browseTo('');
+  }
+}
+
 // ---- 座標
 const xOf = (t) => KEYW + (t - S.view.t0) * S.view.pps;
 const tOf = (x) => S.view.t0 + (x - KEYW) / S.view.pps;
@@ -1310,6 +1373,8 @@ $('diff-sort').onchange = renderDiffs;
 $('btn-apply-shown').onclick = applyShown;
 $('btn-score-path').onclick = () => { const p = $('score-path').value.trim(); if (p) setScore({ path: p }); };
 $('score-file').onchange = (e) => { const f = e.target.files[0]; if (f) setScore(f); e.target.value = ''; };
+$('btn-browse').onclick = openBrowse;
+$('browse-close').onclick = closeBrowse;
 $('btn-open-project').onclick = () => { const n = $('projects').value; if (n) openProject(n); };
 $('btn-open-path').onclick = async () => {
   const path = $('wav-path').value.trim();
