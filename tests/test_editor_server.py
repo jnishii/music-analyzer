@@ -316,3 +316,59 @@ def test_自動保存は_project_json_だけ書き_bak_も_MIDI_も作らず_古
     st, _ = editor_server.json('POST', '/api/projects/a/save', dict(
         notes=notes, candidates=[], deleted=[], base_mtime=r2['saved_mtime']))
     assert st == 200 and os.path.exists(os.path.join(d, 'project.json.bak'))
+
+def _mix_wav_bytes(seconds=0.5, sr=22050):
+    import io
+    import wave
+    buf = io.BytesIO()
+    with wave.open(buf, 'wb') as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes((np.sin(np.arange(int(sr * seconds)) / 10) * 8000).astype('<i2').tobytes())
+    return buf.getvalue()
+
+
+def test_合成音源の書き出し_409_overwrite_別名_拡張子_フォルダなし_記録(editor_server, tmp_path):
+    import os
+    import urllib.parse
+    make_project(editor_server.root, 'm')
+    out = tmp_path / 'out'
+    out.mkdir()
+    dst = str(out / 'a_mix.wav')
+    url = lambda **kw: '/api/projects/m/export_mix?' + urllib.parse.urlencode(kw)
+    wav = _mix_wav_bytes()
+    st, raw = editor_server.request('POST', url(path=dst), wav)
+    r = json.loads(raw)
+    assert st == 200 and r['path'] == dst and r['sr'] == 22050 and abs(r['seconds'] - 0.5) < 1e-3
+    assert open(dst, 'rb').read() == wav
+    other = _mix_wav_bytes(0.2)
+    st, raw = editor_server.request('POST', url(path=dst), other)
+    r = json.loads(raw)
+    assert st == 409 and r['suggestion'].endswith('a_mix-2.wav') and open(dst, 'rb').read() == wav
+    st, raw = editor_server.request('POST', url(path=dst, overwrite=1), other)
+    assert st == 200 and open(dst, 'rb').read() == other
+    st, raw = editor_server.request('POST', url(path=dst, rename=str(out / 'a_mix-2.wav')), wav)
+    assert st == 200 and os.path.exists(out / 'a_mix-2.wav')
+    st, raw = editor_server.request('POST', url(path=str(out / 'b')), wav)  # 拡張子を補う
+    assert st == 200 and json.loads(raw)['path'] == str(out / 'b.wav')
+    st, raw = editor_server.request('POST', url(path=str(tmp_path / 'none' / 'c.wav')), wav)
+    assert st == 400 and not os.path.exists(tmp_path / 'none')
+    assert editor_server.request('POST', url(path=str(out / 'd.wav')), b'not a wav')[0] == 400
+    assert not os.path.exists(out / 'd.wav')
+    meta = json.load(open(os.path.join(editor_server.root, 'm', 'meta.json')))
+    assert [e['path'] for e in meta['mix_exports']] == [dst, dst, str(out / 'a_mix-2.wav'), str(out / 'b.wav')]
+    assert 'exports' not in meta  # MIDI の書き出しの記録とは別
+    assert editor_server.json('GET', '/api/projects/m')[1]['mix_default'] == str(out / 'b.wav')
+
+
+def test_合成音源の書き出し先の既定は録音の隣の_mix_wav(editor_server, tmp_path):
+    import os
+    make_project(editor_server.root, 'p')
+    make_project(editor_server.root, 'q')
+    src = tmp_path / 'rec'
+    src.mkdir()
+    json.dump(dict(path=str(src / 'song.flac')), open(os.path.join(editor_server.root, 'p', 'source.json'), 'w'))
+    d = editor_server.json('GET', '/api/projects/p')[1]
+    assert d['mix_default'] == str(src / 'song_mix.wav') and d['export_default'] == str(src / 'song.mid')
+    assert editor_server.json('GET', '/api/projects/q')[1]['mix_default'] == os.path.join(editor_server.root, 'q', 'q-mix.wav')

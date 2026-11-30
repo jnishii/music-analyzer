@@ -147,6 +147,12 @@ python3 scripts/transcribe/editor.py          # 起動するとブラウザで h
    (アップロードで読んだ録音は元の場所が分からないので、プロジェクトのフォルダの `<名前>-export.mid`)。
    フォルダがなければ作らずにエラー(400)、拡張子が .mid / .midi でなければ .mid を付け、同名のファイルがあれば
    別名で書き出す / 上書き / 選び直すを確かめる(API: `POST /api/projects/<名前>/export` {path, notes, pedal, overwrite|rename})
+8. 「合成音源を書き出す…」で、録音と MIDI の合成音(画面の再生と同じ音。今の画面の音符、録音・MIDI の音量のつまみの比のまま)を
+   重ねた WAV(16bit、長さと標本化周波数は録音と同じ)を書き出す。合成はブラウザの中(OfflineAudioContext)で行い、進み具合を出す
+   (10分の録音で約1分。画面は固まらない)。重ねて振幅が 1 を超えるときは全体を小さくする。既定の書き出し先は、前回の書き出し先、
+   なければ元の録音と同じフォルダの `<録音の名前>_mix.wav`(元の場所が分からないときはプロジェクトのフォルダの `<名前>-mix.wav`)。
+   フォルダがなければ 400、拡張子が .wav でなければ付け、同名のファイルがあれば MIDI と同じ確認が出る
+   (API: `POST /api/projects/<名前>/export_mix?path=<パス>[&overwrite=1|&rename=<別名>]`、本文は WAV のバイト列)
 
 プロジェクトの meta.json は処理条件と修正の件数の記録(項目ごとに更新し、互いを消さない)。
 - `transcription`(採譜のとき): 日時、録音の長さ、採譜にかかった時間、採譜モデルの重みのファイル名と大きさ、
@@ -156,6 +162,7 @@ python3 scripts/transcribe/editor.py          # 起動するとブラウザで h
   length_changed(長さが 1ms 超変わった)、accepted/rejected/remaining_candidates、refined(再調整した音)、
   no_evidence(手がかりのなかった音)、judgments(違いの種類 × 判定の件数)、onset_checks(発音時刻の確認の件数)。
 - `exports`(MIDI を書き出すたびに足す配列): `{path, at, notes}`(書き出したパス・日時・音の数)。最後のものが次の既定の書き出し先。
+- `mix_exports`(合成音源を書き出すたびに足す配列): `{path, at, seconds, sr}`。最後のものが次の既定の書き出し先(`exports` とは別)。
   数え方は `src/piano_transcribe/editor/edits.py`。画面右の「音の数」の欄に主なものが出る
 
 再生の MIDI の音は簡単な合成音(確認用。ペダルは再生に反映しない)。楽譜の機能には music21 と verovio が必要。

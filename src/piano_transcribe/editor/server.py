@@ -15,7 +15,8 @@ MIDI から書き起こした楽譜を並べて表示する。違いごとの判
   model.npz     採譜モデルの結果(音符・ペダル・見落としの候補・フレームごとの出力)
   score.xml     楽譜(MusicXML の複製。指定したときだけ)
   project.json  修正後の音符・ペダル・削除した音・違いごとの判定・保存時刻
-  meta.json     処理条件と修正の件数: "transcription"(採譜のとき)・"edits"(保存のとき)・"exports"(MIDI の書き出し)。互いに消さない
+  meta.json     処理条件と修正の件数: "transcription"(採譜のとき)・"edits"(保存のとき)・"exports"(MIDI の書き出し)・
+                "mix_exports"(合成音源の書き出し)。互いに消さない
   <名前>.mid    保存した MIDI
 標準ライブラリの http.server だけで動く。外部に公開しない(127.0.0.1 で待ち受ける)前提。
 
@@ -40,6 +41,7 @@ import threading
 import time
 import traceback
 import urllib.parse
+import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
@@ -265,11 +267,16 @@ class Store:
         files.write_text(self.path(name, 'meta.json'), json.dumps(meta, ensure_ascii=False, indent=1), overwrite=True)
         return meta
 
-    def export_default(self, name):
-        """MIDI の書き出し先の既定。前回の書き出し先 > 元の録音の隣の <録音の名前>.mid >
-        (元の場所が分からない・なくなったときは)プロジェクトのフォルダの <名前>-export.mid。
+    # 書き出しの種類ごとの設定: (meta.json の項目, 録音の隣の名前の末尾, 拡張子, 録音の場所が分からないときの名前の末尾)
+    EXPORTS = dict(midi=('exports', '', ('.mid', '.midi'), '-export.mid'),
+                   mix=('mix_exports', '_mix', ('.wav',), '-mix.wav'))
+
+    def export_default(self, name, kind='midi'):
+        """書き出し先の既定。前回の書き出し先 > 元の録音の隣の <録音の名前>.mid(合成音源は <録音の名前>_mix.wav) >
+        (元の場所が分からない・なくなったときは)プロジェクトのフォルダの <名前>-export.mid(合成音源は <名前>-mix.wav)。
         プロジェクトのフォルダの <名前>.mid は「保存」の MIDI なので使わない"""
-        exports = self.read_meta(name).get('exports') or []
+        key, tail, exts, fallback = self.EXPORTS[kind]
+        exports = self.read_meta(name).get(key) or []
         if exports and exports[-1].get('path'):
             return exports[-1]['path']
         try:
@@ -277,32 +284,57 @@ class Store:
         except (OSError, ValueError):
             src = ''
         if os.path.isabs(src) and os.path.isdir(os.path.dirname(src)):  # アップロードはファイル名だけ
-            return os.path.splitext(src)[0] + '.mid'
-        return self.path(name, safe_name(name) + '-export.mid')
+            return os.path.splitext(src)[0] + tail + exts[0]
+        return self.path(name, safe_name(name) + fallback)
+
+    def export_target(self, raw, kind='midi'):
+        """書き出し先のパスの確かめ(絶対パス・拡張子を補う・フォルダがあるか)。問題があれば ValueError(フォルダは作らない)"""
+        exts = self.EXPORTS[kind][2]
+        path = os.path.expanduser(str(raw or '').strip())
+        if not path:
+            raise ValueError('書き出し先のパスがありません')
+        if not os.path.isabs(path):
+            raise ValueError(f'書き出し先は絶対パスで指定してください: {path}')
+        if os.path.splitext(path)[1].lower() not in exts:
+            path += exts[0]
+        if not os.path.isdir(os.path.dirname(path)):
+            raise ValueError(f'書き出し先のフォルダがありません: {os.path.dirname(path)}')
+        if os.path.isdir(path):
+            raise ValueError(f'書き出し先がフォルダです: {path}')
+        return path
+
+    def record_export(self, name, kind, rec):
+        """書き出したパスを meta.json に足す。記録に失敗しても、書き出しは成功させる"""
+        key = self.EXPORTS[kind][0]
+        try:
+            self.update_meta(name, key, (self.read_meta(name).get(key) or []) + [rec])
+        except Exception:
+            traceback.print_exc()
 
     def export_midi(self, name, body):
         """画面の今の音符とペダル(保存していない変更も含む)を、指定のパスに MIDI として書き出す。
         project.json は触らない。フォルダがなければ ValueError(作らない)。拡張子が .mid/.midi でなければ .mid を付ける。
         すでにファイルがあれば FileExists(overwrite が真なら置き換える)。書き出したパスは meta.json の "exports" に足す"""
-        path = os.path.expanduser(str(body.get('path') or '').strip())
-        if not path:
-            raise ValueError('書き出し先のパスがありません')
-        if not os.path.isabs(path):
-            raise ValueError(f'書き出し先は絶対パスで指定してください: {path}')
-        if os.path.splitext(path)[1].lower() not in ('.mid', '.midi'):
-            path += '.mid'
-        if not os.path.isdir(os.path.dirname(path)):
-            raise ValueError(f'書き出し先のフォルダがありません: {os.path.dirname(path)}')
-        if os.path.isdir(path):
-            raise ValueError(f'書き出し先がフォルダです: {path}')
+        path = self.export_target(body.get('path'))
         notes = [(n['on'], n['off'], n['pitch'], n['vel']) for n in body.get('notes', [])]
         with files.writing(path, overwrite=bool(body.get('overwrite'))) as tmp:
             midi.write_midi(tmp, notes, body.get('pedal', []))
         rec = dict(path=path, at=time.strftime('%Y-%m-%d %H:%M:%S'), notes=len(notes))
-        try:  # 記録に失敗しても、書き出しは成功させる
-            self.update_meta(name, 'exports', (self.read_meta(name).get('exports') or []) + [rec])
-        except Exception:
-            traceback.print_exc()
+        self.record_export(name, 'midi', rec)
+        return rec
+
+    def export_mix(self, name, raw, path, overwrite=False):
+        """ブラウザで合成した合成音源(録音 + MIDI の合成音。WAV のバイト列)を、指定のパスに書く。
+        WAV として読めなければ ValueError。拡張子が .wav でなければ .wav を付ける。書き出したパスは meta.json の "mix_exports" に足す"""
+        path = self.export_target(path, 'mix')
+        try:
+            with wave.open(io.BytesIO(raw)) as w:
+                sr, frames = w.getframerate(), w.getnframes()
+        except (wave.Error, EOFError):
+            raise ValueError('WAV として読めません')
+        files.write_bytes(path, raw, overwrite=overwrite)
+        rec = dict(path=path, at=time.strftime('%Y-%m-%d %H:%M:%S'), seconds=round(frames / sr, 3), sr=sr)
+        self.record_export(name, 'mix', rec)
         return rec
 
     def status(self, name):
@@ -348,6 +380,7 @@ class Store:
         res.update(viewer_url=self.viewer_url, score_file=sx, midi_file=self.path(name, safe_name(name) + '.mid'))
         res['meta'] = self.read_meta(name)
         res['export_default'] = self.export_default(name)
+        res['mix_default'] = self.export_default(name, 'mix')
         if res['score'] and os.path.exists(sx + '.name'):
             res['score_name'] = open(sx + '.name', encoding='utf-8').read().strip()
         return res
@@ -590,6 +623,10 @@ def make_handler(store, extra_hosts=()):
                         return self._send(200, store.set_score(parts[2], path=b['path'], overwrite=self._overwrite(q, b)))
                     return self._send(200, store.set_score(parts[2], data=raw, label=q.get('name', [None])[0],
                                                            overwrite=self._overwrite(q)))
+                if len(parts) == 4 and parts[1] == 'projects' and parts[3] == 'export_mix':
+                    # 本文は合成した WAV の生のバイト列。書き出し先は ?path=、別名は ?rename=、上書きは ?overwrite=1
+                    path = q.get('rename', q.get('path', ['']))[0]
+                    return self._send(200, store.export_mix(parts[2], self._body(), path, self._overwrite(q)))
                 if len(parts) == 4 and parts[1] == 'projects':
                     name, sub = parts[2], parts[3]
                     body = json.loads(self._body() or b'{}')

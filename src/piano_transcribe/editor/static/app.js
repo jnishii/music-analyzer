@@ -788,19 +788,31 @@ function ensureAudio() {
 
 // 復号は音を出さない OfflineAudioContext で行う(再生用の AudioContext はユーザーの操作まで作れないため、
 // 開いた直後に波形を出せない)。AudioBuffer は再生用のコンテキストでもそのまま使える
+// 標本化周波数は録音(WAV)のものにそろえる(合成音源の書き出しが録音と同じ周波数になる)。読めなければ 44100
+function wavRate(buf) {
+  const v = new DataView(buf);
+  if (buf.byteLength < 28 || v.getUint32(0) !== 0x52494646 || v.getUint32(8) !== 0x57415645) return 44100;
+  for (let o = 12; o + 16 <= buf.byteLength;) {
+    const sz = v.getUint32(o + 4, true);
+    if (v.getUint32(o) === 0x666d7420) return v.getUint32(o + 12, true) || 44100;   // 'fmt '
+    o += 8 + sz + (sz & 1);
+  }
+  return 44100;
+}
 async function decodeAudio(buf) {
-  S.audioBuf = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(buf);
+  const sr = Math.min(96000, Math.max(8000, wavRate(buf)));
+  S.audioBuf = await new OfflineAudioContext(1, 1, sr).decodeAudioData(buf);
   buildPeaks();
   draw();
 }
 
-function voice(when, dur, pitch, vel, dest) {
+function voice(when, dur, pitch, vel, dest, ctx = actx) {  // ctx: 書き出しでは OfflineAudioContext
   const f = 440 * Math.pow(2, (pitch - 69) / 12);
   const peak = 0.22 * Math.pow(vel / 127, 1.5);
   const tau = 0.4 + 2.2 * (HI - pitch) / (HI - LO);   // 低い音ほど長く響く
-  const g = actx.createGain(), lp = actx.createBiquadFilter();
+  const g = ctx.createGain(), lp = ctx.createBiquadFilter();
   lp.type = 'lowpass'; lp.frequency.value = Math.min(9000, f * 8);
-  const o1 = actx.createOscillator(), o2 = actx.createOscillator(), g2 = actx.createGain();
+  const o1 = ctx.createOscillator(), o2 = ctx.createOscillator(), g2 = ctx.createGain();
   o1.type = 'triangle'; o1.frequency.value = f; o2.type = 'sine'; o2.frequency.value = 2 * f; g2.gain.value = 0.3;
   o1.connect(g); o2.connect(g2); g2.connect(g); g.connect(lp); lp.connect(dest);
   g.gain.setValueAtTime(0, when);
@@ -973,7 +985,7 @@ async function openProject(name) {
     await waitReady(name);
     status(`${name} を読み込み中…`);
     const d = await (await api(`/api/projects/${encodeURIComponent(name)}`)).json();
-    S.name = d.name; S.exportPath = d.export_default; S.duration = d.duration; S.savedMtime = d.saved_mtime; S.meta = d.meta || {};
+    S.name = d.name; S.exportPath = d.export_default; S.mixPath = d.mix_default; S.duration = d.duration; S.savedMtime = d.saved_mtime; S.meta = d.meta || {};
     const sv = d.saved;
     S.notes = sv ? sv.notes : d.model_notes;
     S.candidates = sv ? sv.candidates : d.candidates;
@@ -1049,10 +1061,13 @@ async function save() {
 
 // ---- MIDI の書き出し(今の画面の音符とペダルを、好きな場所に。project.json は保存しない)
 // 既定の書き出し先: 前回の書き出し先 > 元の録音の隣(サーバーが S.exportPath に入れる)
-function askExportPath(path, dirty) {
-  const dlg = $('export'), inp = $('export-path');
-  $('export-detail').textContent = '今の画面の音符とペダルを書き出します。project.json は保存しません' +
-    (dirty ? '(保存していない変更を含みます)' : '') + '。拡張子がなければ .mid を付けます。';
+function askExportPath(path, dirty, kind = 'midi') {
+  const dlg = $('export'), inp = $('export-path'), mix = kind === 'mix';
+  $('export-msg').textContent = mix ? '合成音源を書き出す' : 'MIDI を書き出す';
+  $('export-detail').textContent = (mix
+    ? '録音と、今の画面の音符の合成音を、今の音量の比で重ねた WAV を書き出します(長さは録音と同じ)。project.json は保存しません'
+    : '今の画面の音符とペダルを書き出します。project.json は保存しません') +
+    (dirty ? '(保存していない変更を含みます)' : '') + (mix ? '。拡張子がなければ .wav を付けます。' : '。拡張子がなければ .mid を付けます。');
   inp.value = path;
   return new Promise((resolve) => {
     const done = (v) => { dlg.hidden = true; window.removeEventListener('keydown', onKey, true); resolve(v); };
@@ -1088,6 +1103,95 @@ async function exportMidi() {
       S.exportPath = r.path;
       S.meta = { ...S.meta, exports: [...((S.meta || {}).exports || []), r] };
       status(`書き出しました(${r.notes} 音${S.dirty ? '、保存していない変更を含む' : ''}): ${r.path}`);
+      return;
+    } catch (err) { status('書き出せませんでした: ' + err.message); }
+  }
+}
+
+// ---- 合成音源の書き出し(録音 + 今の画面の音符の合成音 -> 16bit の WAV)
+// 合成はブラウザの OfflineAudioContext で行い(再生と同じ voice() と音量の比)、サーバーは WAV を受け取って書くだけ。
+// 録音の長さ・標本化周波数のまま。長い録音で固まらないよう、MIDI の音は一定の区間ごとに予定入れし、その区切りで進み具合を出す
+const MIX_CHUNK = 10;   // 秒
+
+async function renderMix(notes, onProgress) {
+  const buf = S.audioBuf, sr = buf.sampleRate, ch = Math.min(2, buf.numberOfChannels), len = buf.length;
+  const ctx = new OfflineAudioContext(ch, len, sr);
+  const comp = ctx.createDynamicsCompressor(); comp.connect(ctx.destination);
+  const synth = ctx.createGain(); synth.gain.value = +$('vol-midi').value; synth.connect(comp);
+  const rec = ctx.createGain(); rec.gain.value = +$('vol-audio').value; rec.connect(ctx.destination);
+  const src = ctx.createBufferSource(); src.buffer = buf; src.connect(rec); src.start(0);
+  const sorted = notes.filter((n) => n.on < buf.duration).sort((a, b) => a.on - b.on);
+  let qi = 0;
+  const schedule = (until) => {
+    while (qi < sorted.length && sorted[qi].on < until) {
+      const n = sorted[qi++];
+      voice(Math.max(0, n.on), n.off - n.on, n.pitch, n.vel, synth, ctx);
+    }
+  };
+  schedule(MIX_CHUNK);
+  const total = buf.duration;
+  for (let t = MIX_CHUNK; t < total - 0.1; t += MIX_CHUNK) {
+    ctx.suspend(t).then(() => { schedule(t + MIX_CHUNK); onProgress(t / total); ctx.resume(); });
+  }
+  const out = await ctx.startRendering();
+  onProgress(1);
+  return out;
+}
+
+// 16bit の WAV にする。振幅が 1 を超えるときは、全体を 1 に収まるように小さくする(戻り値の scale)
+function encodeWav16(ab) {
+  const ch = ab.numberOfChannels, n = ab.length, data = [];
+  let peak = 0;
+  for (let c = 0; c < ch; c++) {
+    const x = ab.getChannelData(c); data.push(x);
+    for (let i = 0; i < n; i++) { const a = Math.abs(x[i]); if (a > peak) peak = a; }
+  }
+  const scale = peak > 1 ? 1 / peak : 1;
+  const out = new DataView(new ArrayBuffer(44 + n * ch * 2));
+  const str = (o, t) => { for (let i = 0; i < t.length; i++) out.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, 'RIFF'); out.setUint32(4, 36 + n * ch * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+  out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, ch, true);
+  out.setUint32(24, ab.sampleRate, true); out.setUint32(28, ab.sampleRate * ch * 2, true);
+  out.setUint16(32, ch * 2, true); out.setUint16(34, 16, true); str(36, 'data'); out.setUint32(40, n * ch * 2, true);
+  let o = 44;
+  for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++) {
+    out.setInt16(o, Math.max(-32768, Math.min(32767, Math.round(data[c][i] * scale * 32767))), true); o += 2;
+  }
+  return { blob: new Blob([out.buffer], { type: 'audio/wav' }), scale };
+}
+
+async function exportMix() {
+  if (!S.name) return;
+  if (!S.audioBuf) { status('録音が読み込まれていません。'); return; }
+  if (player.playing) player.stop();
+  const name = S.name;
+  let path = S.mixPath, wav = null;
+  while (true) {
+    path = await askExportPath(path, S.dirty, 'mix');
+    if (!path) return;
+    if (!wav) {
+      const ov = $('overlay');
+      ov.hidden = false;
+      try {
+        $('overlay-msg').textContent = '合成音源を作っています';
+        $('overlay-detail').textContent = `録音 ${Math.round(S.audioBuf.duration)} 秒、MIDI ${S.notes.length} 音。ブラウザの中で合成します。`;
+        $('overlay-progress').value = 0;
+        wav = encodeWav16(await renderMix(S.notes, (p) => { $('overlay-progress').value = p; }));
+      } catch (err) { status('合成できませんでした: ' + err.message); return; } finally { ov.hidden = true; }
+    }
+    let again = false;
+    try {
+      const url = `/api/projects/${encodeURIComponent(name)}/export_mix?path=`;
+      const res = await sendChecked((o) => fetch(url + encodeURIComponent(path) +
+        (o.rename ? '&rename=' + encodeURIComponent(o.rename) : '') + (o.overwrite ? '&overwrite=1' : ''),
+      { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav.blob }),
+      { labels: { rename: '別名で書き出す', overwrite: '上書き', cancel: '書き出し先を選び直す' },
+        onCancel: () => { again = true; } });
+      if (!res) { if (again) continue; return; }
+      const r = await res.json();
+      S.mixPath = r.path;
+      S.meta = { ...S.meta, mix_exports: [...((S.meta || {}).mix_exports || []), r] };
+      status(`合成音源を書き出しました(${r.seconds} 秒、${r.sr} Hz${wav.scale < 1 ? `、音が大きすぎたので ${wav.scale.toFixed(2)} 倍に` : ''}${S.dirty ? '、保存していない変更を含む' : ''}): ${r.path}`);
       return;
     } catch (err) { status('書き出せませんでした: ' + err.message); }
   }
@@ -1421,6 +1525,7 @@ $('btn-undo').onclick = undo;
 $('btn-redo').onclick = redoAct;
 $('btn-save').onclick = save;
 $('btn-export').onclick = exportMidi;
+$('btn-export-mix').onclick = exportMix;
 $('btn-compare').onclick = compareScore;
 $('auto-compare').onchange = (e) => { if (e.target.checked) scheduleCompare(); };
 $('score-height').onchange = showScorePanel;
