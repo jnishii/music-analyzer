@@ -25,6 +25,7 @@ MIDI から書き起こした楽譜を並べて表示する。違いごとの判
   - 上書きの指定: JSON の本文なら "overwrite": true、生のバイト列の本文なら ?overwrite=1(_overwrite)
   - project.json: load の応答の saved_mtime(なければ null)を、save の要求に base_mtime として送り返す。
     今の更新時刻と違えば 409(別の画面で保存されている)。保存の前に project.json.bak に1世代前を残す
+    (自動保存 auto は照合だけ行い、.bak も MIDI も作らない)
 """
 import concurrent.futures
 import contextlib
@@ -393,8 +394,10 @@ class Store:
 
     def save(self, name, body):
         """project.json と MIDI を保存する。body の base_mtime(読み込んだときの saved_mtime)が
-        今の project.json の更新時刻と違えば FileExists(overwrite が真なら確かめずに保存する)"""
+        今の project.json の更新時刻と違えば FileExists(overwrite が真なら確かめずに保存する)。
+        body の auto が真なら自動保存: project.json だけを書く(.bak も MIDI も作らない)。meta.json の edits は更新する"""
         body = dict(body)
+        auto = bool(body.pop('auto', False))
         base, overwrite = body.pop('base_mtime', None), bool(body.pop('overwrite', False))
         pj = self.path(name, 'project.json')
         if os.path.exists(pj) and not overwrite:
@@ -403,13 +406,14 @@ class Store:
                 saved_at = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(now))
                 raise files.FileExists(pj, f'別の画面で保存されています({saved_at})', suggestion=None)
         body['saved_at'] = time.strftime('%Y-%m-%d %H:%M:%S')
-        files.backup(pj)
+        if not auto:
+            files.backup(pj)
         files.write_text(pj, json.dumps(body, ensure_ascii=False), overwrite=True)
-        notes = [(n['on'], n['off'], n['pitch'], n['vel']) for n in body['notes']]
         mid = self.path(name, safe_name(name) + '.mid')
-        with files.writing(mid, overwrite=True) as tmp:  # editor 自身が作る MIDI なので更新してよい
-            midi.write_midi(tmp, notes, body.get('pedal', []))
-        rel = os.path.relpath(mid)
+        if not auto:
+            notes = [(n['on'], n['off'], n['pitch'], n['vel']) for n in body['notes']]
+            with files.writing(mid, overwrite=True) as tmp:  # editor 自身が作る MIDI なので更新してよい
+                midi.write_midi(tmp, notes, body.get('pedal', []))
         counts = None
         try:  # 件数の記録に失敗しても、保存は成功させる
             z = np.load(self.path(name, 'model.npz'))
@@ -420,7 +424,7 @@ class Store:
         except Exception:
             traceback.print_exc()
         return dict(edits=counts, saved_at=body['saved_at'], saved_mtime=os.path.getmtime(pj),
-                    midi=mid if rel.startswith('..') else rel)
+                    midi=None if auto else (mid if os.path.relpath(mid).startswith('..') else os.path.relpath(mid)))
 
 
 def _transcription_info(transcriber, seconds, elapsed):

@@ -33,7 +33,64 @@ const ctx2 = canvas.getContext('2d');
 let W = 0, H = 0;
 
 function status(msg) { $('status').textContent = msg; }
-function setDirty(v) { S.dirty = v; $('dirty').classList.toggle('on', v); }
+// 保存の状態: S.dirty = project.json に書いていない変更、S.midiStale = 最後に明示保存した MIDI より新しい変更
+//   S.autoAt = 自動保存した時刻、S.autoStopped = 自動保存を止めている(別の画面で保存されていたとき。明示の保存で再開)
+function setDirty(v) {
+  S.dirty = v;
+  if (v) { S.midiStale = true; S.editSeq = (S.editSeq || 0) + 1; scheduleAutosave(); }
+  updateSaveState();
+}
+function updateSaveState() {
+  const el = $('dirty');
+  const t = S.autoStopped ? '自動保存を止めています(別の画面で保存されています。⌘S で保存)'
+    : S.dirty ? '保存していない変更'
+    : S.autoAt && S.midiStale ? `自動保存済み ${S.autoAt}(MIDI は未保存)`
+    : S.autoAt ? `自動保存済み ${S.autoAt}` : '';
+  el.textContent = t ? ' ' + t : '';
+  el.classList.toggle('on', S.dirty || S.autoStopped);
+  updateViewerLink();
+  el.title = S.midiStale ? 'project.json の自動保存では MIDI は書き出されません。⌘S で MIDI も保存します' : '';
+}
+// 編集の後、操作がなければ project.json だけを保存する(MIDI と .bak は作らない)。待ち時間は
+// localStorage の autosaveMs(ミリ秒)で変えられる(検査用)。0 以下なら自動保存しない
+const autosaveMs = () => { const v = parseInt(localStorage.getItem('autosaveMs'), 10); return Number.isFinite(v) ? v : 5000; };
+let autosaveTimer = null, saving = false;
+function scheduleAutosave() {
+  clearTimeout(autosaveTimer);
+  if (!S.name || S.autoStopped || autosaveMs() <= 0) return;
+  autosaveTimer = setTimeout(autosave, autosaveMs());
+}
+function projectBody() {
+  // 違いごとの判定と、そのときの違いの一覧も残す(採譜の誤りか演奏の違いかの記録)
+  return { notes: S.notes, candidates: S.candidates, deleted: S.deleted, pedal: S.pedal, judgments: S.judg,
+           diffs: S.diffs.map((d) => ({ key: d.key, kind: d.kind, measure: d.measure, beat: d.beat, desc: d.desc,
+                                        reason: d.reason, judgment: (S.judg[d.key] || {}).status || null })) };
+}
+async function autosave() {
+  if (!S.name || !S.dirty || S.autoStopped) return;
+  if (saving) { scheduleAutosave(); return; }
+  saving = true;
+  const name = S.name, seq = S.editSeq;
+  try {
+    const r = await fetch(`/api/projects/${encodeURIComponent(name)}/save`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...projectBody(), auto: true, base_mtime: S.savedMtime }) });
+    if (name !== S.name) return;   // 保存の間に別のプロジェクトへ移った
+    if (r.status === 409) {
+      S.autoStopped = true; updateSaveState();
+      status('別の画面で保存されているため、自動保存を止めました。⌘S で保存すると再開します。');
+      return;
+    }
+    const j = await (await ensureOk(r)).json();
+    S.savedMtime = j.saved_mtime;
+    S.meta = { ...S.meta, edits: j.edits || undefined };
+    S.autoAt = j.saved_at.slice(11, 16);
+    if (S.editSeq === seq) S.dirty = false;   // 送っている間に編集が増えていれば、まだ保存していない変更がある
+    updateSaveState(); updatePanel();
+    if (S.dirty) scheduleAutosave();
+  } catch (err) { status('自動保存に失敗しました: ' + err.message); }
+  finally { saving = false; }
+}
 
 async function api(path, opts = {}) {
   return ensureOk(await fetch(path, opts));
@@ -933,6 +990,7 @@ async function openProject(name) {
       const mid = S.notes.map((n) => n.pitch).sort((a, b) => a - b)[Math.floor(S.notes.length / 2)];
       S.view.y0 = (HI - mid) * S.view.rowH - (rollBottom() - TOP) / 2;
     }
+    S.autoStopped = false; S.autoAt = null; S.midiStale = false; clearTimeout(autosaveTimer);
     clampView(); setDirty(false);
     history.replaceState(null, '', `?p=${encodeURIComponent(d.name)}`);
     $('proj-name').textContent = `${d.name}(${Math.round(d.duration)} 秒)` + (sv ? ` 保存 ${sv.saved_at}` : '');
@@ -960,16 +1018,14 @@ function updateViewerLink() {
   if (!v) return;
   const ok = !!(S.score && v.saved);
   a.classList.toggle('disabled', !ok);
-  a.title = !S.score ? '楽譜が指定されていないので、楽譜とは比べられません' : !ok ? '保存すると、保存した MIDI を楽譜と比べられます' : '保存した MIDI を score_viewer で楽譜と比べる(新しいタブ)';
+  a.title = !S.score ? '楽譜が指定されていないので、楽譜とは比べられません' : !ok ? '保存すると、保存した MIDI を楽譜と比べられます' : '最後に保存(⌘S)した MIDI を score_viewer で楽譜と比べる(新しいタブ)' + (S.midiStale ? '。自動保存した後の変更は含まれません' : '');
   a.href = ok ? v.viewer_url + '?score=' + encodeURIComponent('file:' + v.score_file) + '&perf=' + encodeURIComponent('file:' + v.midi_file) : '#';
 }
 
 async function save() {
   if (!S.name) return;
-  // 違いごとの判定と、そのときの違いの一覧も残す(採譜の誤りか演奏の違いかの記録)
-  const body = { notes: S.notes, candidates: S.candidates, deleted: S.deleted, pedal: S.pedal, judgments: S.judg,
-                 diffs: S.diffs.map((d) => ({ key: d.key, kind: d.kind, measure: d.measure, beat: d.beat, desc: d.desc,
-                                              reason: d.reason, judgment: (S.judg[d.key] || {}).status || null })) };
+  clearTimeout(autosaveTimer);
+  const body = projectBody();
   const name = S.name;
   try {
     // 別の画面で先に保存されていたら(409)、上書きするか、やめて読み直すかを選ばせる
@@ -982,11 +1038,12 @@ async function save() {
     const r = await res.json();
     S.savedMtime = r.saved_mtime;
     S.meta = { ...S.meta, edits: r.edits || undefined };
+    S.autoStopped = false; S.autoAt = null; S.midiStale = false;
     setDirty(false); updatePanel();
     $('link-midi').classList.remove('disabled');
     S.viewer.saved = true; updateViewerLink();
     status(`保存しました(${r.saved_at}): ${r.midi}`);
-  } catch (err) { status('保存に失敗しました: ' + err.message); }
+  } catch (err) { status('保存に失敗しました: ' + err.message); if (S.dirty) scheduleAutosave(); }
 }
 
 

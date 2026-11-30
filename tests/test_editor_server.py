@@ -287,3 +287,32 @@ def test_browse_プロジェクトの印はパスと大きさと更新時刻が�
     assert all(f.get('project') is None for f in r['files'])
     s, r = editor_server.json('GET', '/api/browse')   # dir を省くと Store.dir(既定は今のフォルダ)
     assert s == 200 and r['dir'] == os.getcwd()
+
+
+def test_自動保存は_project_json_だけ書き_bak_も_MIDI_も作らず_古い_base_mtime_は409(editor_server):
+    import os
+    d = make_project(editor_server.root, 'a')
+    notes = [dict(id='m0', on=0.1, off=0.5, pitch=60, vel=50)]
+    # 最初の保存(明示): project.json と MIDI ができる
+    st, r = editor_server.json('POST', '/api/projects/a/save', dict(notes=notes, candidates=[], deleted=[]))
+    assert st == 200 and r['midi']
+    mid = [f for f in os.listdir(d) if f.endswith('.mid')]
+    assert len(mid) == 1
+    mid_bytes = open(os.path.join(d, mid[0]), 'rb').read()
+    # 自動保存: 編集を project.json に書くが、MIDI と .bak は作らない・変えない
+    notes2 = notes + [dict(id='u1', on=0.6, off=0.9, pitch=64, vel=70)]
+    st, r2 = editor_server.json('POST', '/api/projects/a/save', dict(
+        notes=notes2, candidates=[], deleted=[], auto=True, base_mtime=r['saved_mtime']))
+    assert st == 200 and r2['midi'] is None and r2['saved_mtime']
+    assert not os.path.exists(os.path.join(d, 'project.json.bak'))
+    assert open(os.path.join(d, mid[0]), 'rb').read() == mid_bytes
+    assert len(json.load(open(os.path.join(d, 'project.json')))['notes']) == 2
+    # 古い base_mtime なら 409 で、書き込まない
+    st, r3 = editor_server.json('POST', '/api/projects/a/save', dict(
+        notes=notes, candidates=[], deleted=[], auto=True, base_mtime=r['saved_mtime'] - 10))
+    assert st == 409
+    assert len(json.load(open(os.path.join(d, 'project.json')))['notes']) == 2
+    # 明示の保存は .bak を作る
+    st, _ = editor_server.json('POST', '/api/projects/a/save', dict(
+        notes=notes, candidates=[], deleted=[], base_mtime=r2['saved_mtime']))
+    assert st == 200 and os.path.exists(os.path.join(d, 'project.json.bak'))
