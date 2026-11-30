@@ -444,6 +444,8 @@ def make_handler(store, extra_hosts=()):
                             'X-Fmin': repr(sp['f_min']), 'X-Fmax': repr(sp['f_max']),
                             'X-Bins-Per-Octave': str(sp['bins_per_octave']), 'X-Window': repr(sp['window']),
                             'X-Db-Max': repr(sp['db_max']), 'X-Sample-Rate': str(sr)})
+                    if sub == 'refine_pedal':  # ペダルの再調整ができるか(モデルのペダルの出力があるか)
+                        return self._send(200, {'available': refine.has_pedal_output(store.output(name))})
                     if sub == 'midi':
                         p = store.path(name, safe_name(name) + '.mid')
                         return self._send(200, open(p, 'rb').read(), 'audio/midi',
@@ -499,6 +501,11 @@ def make_handler(store, extra_hosts=()):
                                                                float(body.get('search', 0.15)))
                         return self._send(200, dict(methods=onset_check.METHODS, labels=onset_check.METHOD_LABELS,
                                                     notes=res))
+                    if sub == 'refine_pedal':
+                        out = store.output(name)
+                        if not refine.has_pedal_output(out):
+                            raise ValueError('モデルのペダルの出力がありません')
+                        return self._send(200, refine.refine_pedal(out, body['spans']))
                     if sub == 'save':
                         return self._send(200, store.save(name, body))
                 self._send(404, {'error': 'not found'})

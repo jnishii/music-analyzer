@@ -6,6 +6,7 @@
 離鍵(frame_output が下がる時刻)を決め直す。モデルのしきい値を下回る弱い音も、位置を指定すれば拾える。
 
 出力の形: kong.Transcriber.transcribe(..., keep_output=True) の3つ目(100フレーム/秒 × 88鍵)。
+ペダルの区間も、pedal_frame_output(100フレーム/秒 × 1)の変わり目に合わせ直せる(refine_pedal)。
 """
 import numpy as np
 
@@ -95,6 +96,47 @@ def refine_notes(out, notes, ids, window=0.08, weak=0.02):
             off = find_offset(out, p, t, min(nxt) if nxt else None)
             r['off'] = off if off is not None and not is_weak else max(float(n['off']), t + 0.05)
         res[n['id']] = r
+    return res
+
+
+PEDAL_KEY = 'pedal_frame_output'
+
+
+def has_pedal_output(out):
+    return PEDAL_KEY in out
+
+
+def _pedal_crossings(out, threshold=0.5):
+    """ペダルのフレームごとの出力が threshold を上に / 下に横切る時刻(前後のフレームの間を線形補間)"""
+    y = np.asarray(out[PEDAL_KEY], np.float64).reshape(len(out[PEDAL_KEY]), -1)[:, 0]
+    a, b = y[:-1], y[1:]
+    up = np.where((a < threshold) & (b >= threshold))[0]
+    down = np.where((a >= threshold) & (b < threshold))[0]
+    at = lambda i: (i + (threshold - a[i]) / (b[i] - a[i])) / FPS
+    return at(up), at(down)
+
+
+def _nearest(ts, t, window):
+    if not len(ts):
+        return None
+    i = int(np.argmin(np.abs(ts - t)))
+    return float(ts[i]) if abs(ts[i] - t) <= window else None
+
+
+def refine_pedal(out, spans, window=0.15, threshold=0.5, min_len=0.02):
+    """ペダルの区間 spans([[踏んだ秒, 離した秒], ...])の両端を、モデルのペダルの出力(pedal_frame_output)の
+    変わり目(threshold を横切る時刻)のうち ±window 秒で最も近いものに合わせる。近くに変わり目がなければその端は動かさない。
+    戻り値: [{on, off, on_found, off_found}]。踏む端は上への変わり目、離す端は下への変わり目に合わせる"""
+    up, down = _pedal_crossings(out, threshold)
+    res = []
+    for a, b in spans:
+        a, b = float(a), float(b)
+        na, nb = _nearest(up, a, window), _nearest(down, b, window)
+        on = na if na is not None else a
+        off = nb if nb is not None else b
+        if off < on + min_len:  # 合わせると区間がつぶれるなら、元のまま
+            on, off, na, nb = a, b, None, None
+        res.append(dict(on=on, off=off, on_found=na is not None, off_found=nb is not None))
     return res
 
 

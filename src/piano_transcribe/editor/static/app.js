@@ -4,7 +4,8 @@
 
 const $ = (id) => document.getElementById(id);
 const LO = 21, HI = 108;            // ピアノの音域
-const KEYW = 46, RULER = 22, WAVE = 56, TOP = RULER + WAVE, PEDAL = 26;   // TOP より上が目盛りと波形の帯
+const KEYW = 46, RULER = 22, WAVE = 56, PEDAL = 26;
+const PEDAL_Y = RULER + WAVE, TOP = PEDAL_Y + PEDAL;   // TOP より上が目盛り・波形・ペダルの帯
 const COLOR = { model: '#2a78d6', user: '#eb6834', cand: '#1baf7a', score: '#6250d6', muted: '#8a8983', weak: '#e34948',
                 text: '#0b0b0b', text2: '#52514e', grid: '#e9e8e4', black: '#f1f0ec', surface: '#fcfcfb' };
 const NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'G#', 'A', 'Bb', 'B'];
@@ -16,6 +17,8 @@ const S = {
   name: null, duration: 0,
   notes: [], candidates: [], deleted: [], pedal: [],
   sel: new Set(), cursor: 0,
+  pedalSel: null,      // 選んだペダルの区間(S.pedal の添字)。音の選択(sel)と同時には持たない
+  pedalRefine: false,  // モデルのペダルの出力があり、ペダルを再調整できるか
   view: { t0: 0, pps: 120, y0: 0, rowH: 10 },
   undo: [], redo: [], dirty: false, nextId: 1,
   roll: null, audioBuf: null,
@@ -108,7 +111,7 @@ const xOf = (t) => KEYW + (t - S.view.t0) * S.view.pps;
 const tOf = (x) => S.view.t0 + (x - KEYW) / S.view.pps;
 const yOf = (p) => TOP + (HI - p) * S.view.rowH - S.view.y0;
 const pOf = (y) => Math.round(HI - (y + S.view.y0 - TOP) / S.view.rowH + 0.5);
-const rollBottom = () => H - PEDAL;
+const rollBottom = () => H;
 
 function resize() {
   const r = canvas.getBoundingClientRect();
@@ -260,17 +263,25 @@ function drawKeys() {
 }
 
 function drawPedal() {
-  const y = rollBottom();
+  const y = PEDAL_Y;
   ctx2.fillStyle = '#fff'; ctx2.fillRect(0, y, W, PEDAL);
-  ctx2.fillStyle = COLOR.grid; ctx2.fillRect(0, y, W, 1);
+  ctx2.fillStyle = COLOR.grid; ctx2.fillRect(KEYW, y + PEDAL - 1, W - KEYW, 1);
   ctx2.fillStyle = COLOR.text2; ctx2.font = '10px "Hiragino Sans", sans-serif'; ctx2.textBaseline = 'middle';
   ctx2.fillText('ペダル', 6, y + PEDAL / 2);
   ctx2.save(); ctx2.beginPath(); ctx2.rect(KEYW, y, W - KEYW, PEDAL); ctx2.clip();
-  ctx2.fillStyle = COLOR.model; ctx2.globalAlpha = 0.45;
-  for (const [a, b] of S.pedal) {
-    if (b < S.view.t0 || a > tOf(W)) continue;
-    roundRect(xOf(a), y + 6, Math.max(2, (b - a) * S.view.pps), PEDAL - 12, 2); ctx2.fill();
-  }
+  S.pedal.forEach(([a, b], i) => {
+    if (b < S.view.t0 || a > tOf(W)) return;
+    const x = xOf(a), w = Math.max(2, (b - a) * S.view.pps);
+    ctx2.fillStyle = COLOR.model; ctx2.globalAlpha = 0.45;
+    roundRect(x, y + 6, w, PEDAL - 12, 2); ctx2.fill();
+    ctx2.globalAlpha = 1;
+    if (i === S.pedalSel) {
+      ctx2.strokeStyle = COLOR.text; ctx2.lineWidth = 2;
+      roundRect(x, y + 6, w, PEDAL - 12, 2); ctx2.stroke();
+      ctx2.fillStyle = COLOR.text;   // 両端のつまみ
+      ctx2.fillRect(x - 1, y + 3, 3, PEDAL - 6); ctx2.fillRect(x + w - 2, y + 3, 3, PEDAL - 6);
+    }
+  });
   ctx2.restore(); ctx2.globalAlpha = 1;
 }
 
@@ -307,7 +318,7 @@ function drawRoll() {
 }
 
 // ---- 編集の履歴
-const snapshot = () => JSON.stringify({ notes: S.notes, candidates: S.candidates, deleted: S.deleted, judg: S.judg });
+const snapshot = () => JSON.stringify({ notes: S.notes, candidates: S.candidates, deleted: S.deleted, judg: S.judg, pedal: S.pedal });
 // recompare: 音を変える操作なら楽譜との照合を予約する(判定だけの操作では不要)
 function pushUndo(recompare = true) {
   S.undo.push(snapshot()); if (S.undo.length > 200) S.undo.shift(); S.redo = []; setDirty(true);
@@ -316,6 +327,8 @@ function pushUndo(recompare = true) {
 function restore(js) {
   const o = JSON.parse(js);
   S.notes = o.notes; S.candidates = o.candidates; S.deleted = o.deleted; S.judg = o.judg || {};
+  if (o.pedal) S.pedal = o.pedal;
+  if (S.pedalSel !== null && S.pedalSel >= S.pedal.length) S.pedalSel = null;
   S.sel = new Set([...S.sel].filter((id) => S.notes.some((n) => n.id === id) || S.candidates.some((n) => n.id === id)));
   setDirty(true); updatePanel(); renderDiffs(); scheduleCompare(); draw();
 }
@@ -335,12 +348,88 @@ function hit(x, y) {
   return null;
 }
 
+// ---- ペダルの区間
+// 区間は [踏んだ秒, 離した秒]。編集の後は開始順に並べ、重なった(接した)区間を1つにまとめる
+const PEDAL_MIN = 0.02;
+function normalizePedal() {
+  let sel = S.pedalSel !== null ? S.pedal[S.pedalSel] : null;
+  const out = [];
+  for (const sp of S.pedal.slice().sort((p, q) => p[0] - q[0])) {
+    const last = out[out.length - 1];
+    if (last && sp[0] <= last[1]) {
+      last[1] = Math.max(last[1], sp[1]);
+      if (sp === sel) sel = last;
+    } else out.push(sp);
+  }
+  S.pedal = out;
+  const i = sel ? out.indexOf(sel) : -1;
+  S.pedalSel = i < 0 ? null : i;
+}
+
+// x の位置のペダルの区間。part は 'a'(踏む端)/ 'b'(離す端)/ 'move'
+function pedalHit(x) {
+  const t = tOf(x), tol = 4 / S.view.pps;
+  const order = S.pedal.map((_, i) => i);
+  if (S.pedalSel !== null) order.unshift(S.pedalSel);   // 選んだ区間を優先
+  for (const i of order) {
+    const [a, b] = S.pedal[i];
+    if (t < a - tol || t > Math.max(b, a + 2 / S.view.pps) + tol) continue;
+    const wide = (b - a) * S.view.pps > 14;
+    const part = wide && Math.abs(xOf(a) - x) <= 6 ? 'a' : wide && Math.abs(xOf(b) - x) <= 6 ? 'b' : 'move';
+    return { i, part };
+  }
+  return null;
+}
+
+function deletePedal() {
+  if (S.pedalSel === null) return;
+  pushUndo(false);
+  S.pedal.splice(S.pedalSel, 1);
+  S.pedalSel = null;
+  status('ペダルの区間を削除しました。');
+  updatePanel(); draw();
+}
+
+// 選んだ区間の両端を、モデルのペダルの出力の変わり目(±150ms)に合わせる(サーバーの refine.refine_pedal)
+async function refinePedal() {
+  if (S.pedalSel === null || !S.pedalRefine) return;
+  const i = S.pedalSel, sp = S.pedal[i], a0 = sp[0], b0 = sp[1];
+  try {
+    const res = await (await api(`/api/projects/${encodeURIComponent(S.name)}/refine_pedal`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ spans: [sp] }) })).json();
+    const r = res[0];
+    if (S.pedal[i] !== sp || sp[0] !== a0 || sp[1] !== b0) return;   // 待つ間に変わった
+    if (!r.on_found && !r.off_found) { status('ペダルの出力に、±150ms で合う変わり目がありません(区間はそのまま)。'); return; }
+    pushUndo(false);
+    S.pedal[i] = [r.on, r.off];
+    normalizePedal();
+    const msg = (found, d) => found ? `${d >= 0 ? '+' : ''}${d.toFixed(0)}ms` : '変わり目なし(そのまま)';
+    status(`ペダルを再調整しました: 踏む ${msg(r.on_found, (r.on - a0) * 1000)}、離す ${msg(r.off_found, (r.off - b0) * 1000)}。`);
+    updatePanel(); draw();
+  } catch (err) { status('ペダルの再調整に失敗しました: ' + err.message); }
+}
+
 // ---- マウス
 let drag = null;
 canvas.addEventListener('mousedown', (e) => {
   canvas.focus();
   ensureAudio();
   const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  if (y >= PEDAL_Y && y < TOP) {         // ペダルの帯: 区間の選択・移動・伸縮(音の選択は外す)
+    if (x <= KEYW) return;
+    const h = pedalHit(x);
+    S.sel.clear();
+    if (h) {
+      S.pedalSel = h.i;
+      const [a, b] = S.pedal[h.i];
+      drag = { mode: 'pedal', part: h.part, x0: x, y0: y, moved: false, sp: S.pedal[h.i], a, b };
+    } else {
+      S.pedalSel = null;
+      S.cursor = Math.max(0, tOf(x));
+    }
+    updatePanel(); draw();
+    return;
+  }
   if (y < TOP && x > KEYW) {             // 目盛りと波形: 再生位置
     S.cursor = Math.max(0, tOf(x));
     if (player.playing) player.play(S.cursor); else draw();
@@ -350,6 +439,7 @@ canvas.addEventListener('mousedown', (e) => {
   if (x < KEYW && y > TOP && y < rollBottom()) { player.preview(pOf(y), 70); return; }
   if (y >= rollBottom()) return;
   const h = hit(x, y);
+  S.pedalSel = null;   // 音を選ぶときは、ペダルの選択を外す
   if (h) {
     if (e.shiftKey) { S.sel.has(h.n.id) ? S.sel.delete(h.n.id) : S.sel.add(h.n.id); }
     else if (!S.sel.has(h.n.id)) { S.sel = new Set([h.n.id]); }
@@ -368,12 +458,26 @@ canvas.addEventListener('mousedown', (e) => {
 window.addEventListener('mousemove', (e) => {
   const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
   if (!drag) {
+    if (x > KEYW && y >= PEDAL_Y && y < TOP) {
+      const h = pedalHit(x);
+      canvas.style.cursor = h && h.part !== 'move' ? 'ew-resize' : h ? 'grab' : 'default';
+      return;
+    }
     const h = x > KEYW && y > TOP && y < rollBottom() ? hit(x, y) : null;
     canvas.style.cursor = h && h.edge ? 'ew-resize' : h ? 'grab' : 'default';
     return;
   }
   if (drag.mode === 'cursor') { S.cursor = Math.max(0, tOf(x)); draw(); return; }
   if (!drag.moved && Math.hypot(x - drag.x0, y - drag.y0) < 3) return;
+  if (drag.mode === 'pedal') {
+    if (!drag.moved) { pushUndo(false); drag.moved = true; }
+    // pushUndo は複製を残すだけなので、S.pedal の区間(drag.sp)をそのまま書き換える
+    const dt = (x - drag.x0) / S.view.pps, sp = drag.sp;
+    if (drag.part === 'move') { const d = Math.max(-drag.a, dt); sp[0] = drag.a + d; sp[1] = drag.b + d; }
+    else if (drag.part === 'a') sp[0] = Math.max(0, Math.min(drag.b - PEDAL_MIN, drag.a + dt));
+    else sp[1] = Math.max(drag.a + PEDAL_MIN, drag.b + dt);
+    updatePanel(); draw(); return;
+  }
   if (drag.mode === 'box') {
     drag.moved = true; drag.x = x; drag.y = y;
     const ta = tOf(Math.min(x, drag.x0)), tb = tOf(Math.max(x, drag.x0));
@@ -401,15 +505,36 @@ window.addEventListener('mousemove', (e) => {
   updatePanel(); draw();
 });
 
-window.addEventListener('mouseup', () => { if (drag) { drag = null; updatePanel(); draw(); } });
+window.addEventListener('mouseup', () => {
+  if (!drag) return;
+  if (drag.mode === 'pedal' && drag.moved) {
+    const n = S.pedal.length;
+    normalizePedal();
+    if (S.pedal.length < n) status('重なったペダルの区間を1つにまとめました。');
+  }
+  drag = null; updatePanel(); draw();
+});
 
 canvas.addEventListener('dblclick', (e) => {
   const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  if (x > KEYW && y >= PEDAL_Y && y < TOP) {   // ペダルの帯の空いた所: 0.5 秒の区間を足す
+    if (pedalHit(x)) return;
+    pushUndo(false);
+    const t = Math.max(0, tOf(x));
+    S.pedal.push([t, t + 0.5]);
+    S.pedalSel = S.pedal.length - 1; S.sel.clear();
+    const n = S.pedal.length;
+    normalizePedal();
+    status(S.pedal.length < n ? 'ペダルの区間を足し、重なった区間と1つにまとめました。' : 'ペダルの区間を足しました。両端のドラッグで伸縮できます。');
+    updatePanel(); draw();
+    return;
+  }
   if (x < KEYW || y < TOP || y >= rollBottom()) return;
   const h = hit(x, y);
   if (h && h.cand) { acceptCandidates([h.n.id]); return; }
   if (h) return;
   pushUndo();
+  S.pedalSel = null;
   const n = { id: 'u' + S.nextId++, on: tOf(x), off: tOf(x) + 0.25, pitch: pOf(y), vel: 50, src: 'user' };
   markEdited(n);
   S.notes.push(n);
@@ -445,9 +570,13 @@ window.addEventListener('keydown', (e) => {
   if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); save(); return; }
   if (mod) return;
   if (e.key === ' ') { e.preventDefault(); ensureAudio(); player.playing ? player.stop() : player.play(S.cursor); return; }
-  if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected(); return; }
+  if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); S.pedalSel !== null ? deletePedal() : deleteSelected(); return; }
   if (e.key === 'Enter') { acceptCandidates([...S.sel].filter((id) => S.candidates.some((c) => c.id === id))); return; }
-  if (e.key.toLowerCase() === 'r') { e.preventDefault(); e.shiftKey ? refineAll() : refineSelected(); return; }
+  if (e.key.toLowerCase() === 'r') {
+    e.preventDefault();
+    if (S.pedalSel !== null && !e.shiftKey) refinePedal(); else e.shiftKey ? refineAll() : refineSelected();
+    return;
+  }
   if (e.key.toLowerCase() === 'p') { S.active && !S.sel.size ? playAroundDiff() : playAroundSelection(); return; }
   if (e.key.toLowerCase() === 'j') { stepDiff(1); return; }
   if (e.key.toLowerCase() === 'k') { stepDiff(-1); return; }
@@ -632,7 +761,16 @@ function updatePanel() {
   const cs = S.candidates.filter((n) => S.sel.has(n.id));
   const info = $('sel-info'), vel = $('sel-vel');
   const srcName = { model: 'モデルの出力', user: '人が追加', cand: '受け入れた候補', score: '楽譜の提案で追加' };
-  if (ns.length === 1 && !cs.length) {
+  $('btn-refine-pedal').hidden = !S.pedalRefine;
+  $('btn-refine-pedal').disabled = S.pedalSel === null;
+  if (S.pedalSel !== null) {
+    const [a, b] = S.pedal[S.pedalSel];
+    info.innerHTML = '';
+    const rows = [['種類', 'ペダル(ダンパー)'], ['踏む', `${a.toFixed(3)} 秒`], ['離す', `${b.toFixed(3)} 秒`],
+                  ['長さ', `${((b - a) * 1000).toFixed(0)} ms`]];
+    for (const [k, v] of rows) { info.insertAdjacentHTML('beforeend', `<dt>${k}</dt><dd></dd>`); info.lastElementChild.textContent = v; }
+    vel.disabled = true; vel.value = '';
+  } else if (ns.length === 1 && !cs.length) {
     const n = ns[0];
     info.innerHTML = '';
     const rows = [['音名', `${pitchName(n.pitch)}(${n.pitch})`], ['発音', `${n.on.toFixed(3)} 秒`],
@@ -722,7 +860,11 @@ async function openProject(name) {
     S.deleted = sv ? sv.deleted : [];
     S.pedal = sv ? sv.pedal : d.model_pedal;
     S.nextId = 1 + Math.max(0, ...S.notes.filter((n) => n.id.startsWith('u')).map((n) => +n.id.slice(1)));
-    S.sel.clear(); S.undo = []; S.redo = []; S.cursor = 0; S.view.t0 = 0;
+    S.sel.clear(); S.pedalSel = null; S.undo = []; S.redo = []; S.cursor = 0; S.view.t0 = 0;
+    // モデルのペダルの出力があれば「ペダルを再調整」を出す
+    S.pedalRefine = false;
+    api(`/api/projects/${encodeURIComponent(d.name)}/refine_pedal`).then((r) => r.json())
+      .then((r) => { S.pedalRefine = !!r.available; updatePanel(); }).catch(() => {});
     // 音のある範囲が見えるように縦位置を合わせる
     if (S.notes.length) {
       const mid = S.notes.map((n) => n.pitch).sort((a, b) => a - b)[Math.floor(S.notes.length / 2)];
@@ -806,6 +948,7 @@ function drawWave() {
   // 選んだ音・違いの時間範囲を薄く示す
   const spans = S.notes.filter((n) => S.sel.has(n.id)).map((n) => [n.on, n.off]);
   if (S.ghost) spans.push([S.ghost.on, S.ghost.off]);
+  if (S.pedalSel !== null) spans.push(S.pedal[S.pedalSel]);
   ctx2.fillStyle = 'rgba(237, 161, 0, .22)';
   for (const [a, b] of spans) ctx2.fillRect(xOf(a), y0, Math.max(2, (b - a) * S.view.pps), h - 1);
   if (!S.peaks) return;
@@ -950,6 +1093,7 @@ function selectDiff(d) {
     : (S.notes.find((n) => n.id === d.note_id) || {}).pitch;
   if (pitch) S.view.y0 = (HI - pitch) * S.view.rowH - (rollBottom() - TOP) / 2;
   S.sel = new Set(d.note_id && S.notes.some((n) => n.id === d.note_id) ? [d.note_id] : []);
+  S.pedalSel = null;
   clampView();
   revealMeasure($('sheet-orig'), d.measure, true);
   revealMeasure($('sheet-perf'), d.measure, true);
@@ -1106,6 +1250,7 @@ $('show-roll').onchange = (e) => { S.showRoll = e.target.checked; draw(); };
 $('show-cand').onchange = (e) => { S.showCand = e.target.checked; draw(); };
 $('btn-refine-sel').onclick = refineSelected;
 $('btn-refine-all').onclick = refineAll;
+$('btn-refine-pedal').onclick = refinePedal;
 $('btn-undo').onclick = undo;
 $('btn-redo').onclick = redoAct;
 $('btn-save').onclick = save;

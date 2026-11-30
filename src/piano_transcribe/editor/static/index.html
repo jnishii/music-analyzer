@@ -49,6 +49,7 @@
   <div class="group">
     <button id="btn-refine-sel" title="R">選択した音を再調整</button>
     <button id="btn-refine-all" title="Shift+R">修正した音をすべて再調整</button>
+    <button id="btn-refine-pedal" title="選んだペダルの区間の両端を、モデルのペダルの出力の変わり目(±150ms)に合わせる(ペダルを選んで R)" hidden>ペダルを再調整</button>
   </div>
   <div class="group">
     <button id="btn-compare" title="楽譜と照合して違いを出し直す">楽譜と照合</button>
@@ -116,7 +117,7 @@
         <li><span class="sw ghost"></span>選んだ違いの提案(まだ足していない)</li>
         <li><span class="sw weak"></span>録音に手がかりがなかった音</li>
       </ul>
-      <p class="note">濃さはベロシティ。背景の青はモデルが「鳴っている」と判断した度合い。上の帯は録音の波形。</p>
+      <p class="note">濃さはベロシティ。背景の青はモデルが「鳴っている」と判断した度合い。上の帯は録音の波形と、ダンパーペダルを踏んでいる区間。</p>
     </section>
     <section>
       <h2>操作</h2>
@@ -135,6 +136,8 @@
         <li>楽譜の小節をクリック その時刻へ移る</li>
         <li>ホイール 上下 / <kbd>Shift</kbd>+ホイール 左右 / <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+ホイール 拡大縮小</li>
         <li>左の鍵盤をクリック その音を鳴らす</li>
+        <li>ペダルの帯: 空いた所をダブルクリック 区間を追加(0.5 秒) / クリック 選択 / ドラッグ 移動 / 両端をドラッグ 伸縮 /
+          <kbd>Delete</kbd> 削除 / <kbd>R</kbd> 再調整(重なった区間は1つにまとまる)</li>
       </ul>
     </section>
   </aside>
