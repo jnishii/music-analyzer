@@ -20,7 +20,7 @@
 | T05 | 圧縮された MusicXML(.mxl)の読み込み | T00 | Sonnet | 完了 |
 | T06 | ファイルの選択画面(`/api/browse`) | T02, T04 | Sonnet | 完了 |
 | T07 | 処理条件と修正の件数の記録(`meta.json`) | T03 | Sonnet | 完了 |
-| T08 | 採譜し直す | T03, T07 | Opus | 作業中 |
+| T08 | 採譜し直す | T03, T07 | Opus | 完了 |
 | T09 | MIDI の書き出し先の指定(既定は録音の隣) | T03, T04 | Sonnet | 完了 |
 | T10a | 発音時刻の確認: サーバー側(スペクトログラム・候補時刻) | T00 | Opus | 完了 |
 | T10b | 発音時刻の確認: 画面(拡大した波形・スペクトログラムで確かめて直す) | T10a | Opus | 作業中 |
@@ -291,12 +291,17 @@ talk-analyzer の `run_local_webapp` と同じく、サーバーがブラウザ�
 - 進み具合は今の採譜と同じ表示を使う。meta.json(T07)に採譜し直した記録を追記する
 
 完了条件
-- [ ] `tests/test_editor_server.py`(採譜モデルの代わりに偽の Transcriber を差し込む): 修正を残すと、人が追加・修正した音は
+- [x] `tests/test_editor_server.py`(採譜モデルの代わりに偽の Transcriber を差し込む): 修正を残すと、人が追加・修正した音は
       残り、モデルのままの音は新しい結果に入れ替わる
-- [ ] 手での確認: しきい値を変えて採譜し直し、音の数が変わる
+- [x] 手での確認: しきい値を変えて採譜し直し、音の数が変わる
 
 作業記録
--
+- 2026-11-30 完了(Opus)。「採譜し直す…」(発音・候補のしきい値、デバイス)。デバイスを変えなければ model.npz の出力からしきい値だけで決め直す(float16 でも同じしきい値なら差 0.1ms 未満)。
+  修正を残す規則は editor/retranscribe.py(残す音の id は同じ音高・±50ms の新しい音に付け直し、前の id は prev_id。削除・却下・extra: の判定・onset_checks も引き継ぐ。人が変えていないペダルは入れ替える)。
+  model.npz.bak・project.json.bak を残し、前の transcription を transcription_history に積む。未保存の変更があれば先に「保存してから続ける / 保存せずに続ける / やめる」
+- 確かめたこと: tests/test_editor_retranscribe.py(偽の Transcriber、出力からの決め直し、修正を捨てる場合)。本物の Kong で PEDB の 8 秒: しきい値 0.3 で 43 音、0.5 で 42 音、cpu・0.1 で 44 音。
+  人の修正(移動・削除・追加)は残った。ヘッドレス Chrome で画面の流れ。画面からの Kong の走らせ直し(#overlay)は目では見ていない
+- 残した問題: 残した音と新しい結果の音の重なりは除かない。project.json の保存に失敗すると model.npz と食い違う。デバイスを変えると以後の採譜もそのデバイス
 
 ## T09 MIDI の書き出し先
 

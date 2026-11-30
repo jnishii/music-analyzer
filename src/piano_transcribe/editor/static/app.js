@@ -1508,7 +1508,125 @@ async function setScore(src) {
   } catch (err) { status('楽譜を指定できませんでした: ' + err.message); }
 }
 
+// ---- 採譜し直す(T08)
+// 流れ: 未保存の変更の確認 -> しきい値とデバイスの画面(#retx)-> 修正があれば「修正を残す / 捨てる / やめる」->
+//       サーバーで採譜し直す(進み具合は採譜と同じ #overlay)-> 新しい結果を読み込み直す。
+// 修正の引き継ぎは、サーバーが保存してある project.json から行う(editor/retranscribe.py)。
+// そのため未保存の変更は、先に保存するか捨てるかを選んでもらう。
+
+// #confirm を使った選択の画面。choices: [[値, 文言, 主ボタンか], ...]。Esc は 'cancel'
+function askChoice(title, detail, choices) {
+  const dlg = $('confirm'), btns = $('confirm-buttons');
+  $('confirm-msg').textContent = title;
+  $('confirm-detail').textContent = detail || '';
+  btns.innerHTML = '';
+  return new Promise((resolve) => {
+    const done = (c) => { dlg.hidden = true; window.removeEventListener('keydown', onKey, true); resolve(c); };
+    const onKey = (e) => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); done('cancel'); } };
+    let first = null;
+    for (const [v, label, primary] of choices) {
+      const b = document.createElement('button');
+      b.textContent = label; b.dataset.choice = v;
+      if (primary) { b.className = 'primary'; first = b; }
+      b.onclick = () => done(v);
+      btns.appendChild(b);
+    }
+    window.addEventListener('keydown', onKey, true);
+    dlg.hidden = false;
+    (first || btns.lastChild).focus();
+  });
+}
+
+// しきい値とデバイスの画面。決めたら {onset, cand, device}、やめたら null
+function retxDialog(info) {
+  const dlg = $('retx'), dev = $('retx-device');
+  $('retx-onset').value = info.onset_threshold;
+  $('retx-cand').value = info.cand_threshold;
+  dev.innerHTML = '';
+  const add = (v, label, disabled) => { const o = document.createElement('option'); o.value = v; o.textContent = label; o.disabled = !!disabled; dev.appendChild(o); };
+  add('', `変えない(${info.device || '不明'})`, !info.has_output);
+  for (const d of info.devices) if (d !== info.device) add(d, d);
+  dev.value = info.has_output ? '' : (info.devices[0] || '');
+  const hint = () => {
+    $('retx-device-hint').textContent = dev.value === ''
+      ? '保存してあるモデルの出力から、しきい値だけ変えて決め直す(数秒)'
+      : '採譜モデルを走らせ直す(録音の長さに応じて時間がかかる)';
+  };
+  dev.onchange = hint; hint();
+  $('retx-detail').textContent = info.devices.length ? '' : '採譜モデル(torch)がないので、デバイスは変えられません。';
+  return new Promise((resolve) => {
+    const done = (v) => { dlg.hidden = true; window.removeEventListener('keydown', onKey, true); resolve(v); };
+    const ok = () => {
+      const onset = +$('retx-onset').value, cand = +$('retx-cand').value;
+      if (!(onset > 0 && onset < 1 && cand > 0 && cand < 1)) { $('retx-detail').textContent = 'しきい値は 0 より大きく 1 より小さい値にしてください。'; return; }
+      if (cand >= onset) { $('retx-detail').textContent = '見落としの候補のしきい値は、発音のしきい値より低くしてください。'; return; }
+      done({ onset, cand, device: dev.value || null });
+    };
+    const onKey = (e) => {
+      e.stopPropagation();   // 画面を開いている間は再生などの操作を受けない
+      if (e.key === 'Escape') { e.preventDefault(); done(null); }
+      if (e.key === 'Enter') { e.preventDefault(); ok(); }
+    };
+    $('retx-ok').onclick = ok;
+    $('retx-cancel').onclick = () => done(null);
+    window.addEventListener('keydown', onKey, true);
+    dlg.hidden = false;
+    $('retx-onset').focus();
+  });
+}
+
+async function retranscribeProject() {
+  if (!S.name) { status('先にプロジェクトを開いてください。'); return; }
+  const name = S.name, url = `/api/projects/${encodeURIComponent(name)}/retranscribe`;
+  if (S.dirty) {
+    const c = await askChoice('保存していない変更があります',
+      '採譜し直すときは、保存してある修正を引き継ぎます。保存していない変更は引き継がれません。',
+      [['save', '保存してから続ける', true], ['skip', '保存せずに続ける'], ['cancel', 'やめる']]);
+    if (c === 'cancel') return;
+    if (c === 'save') { await save(); if (S.dirty) return; }
+  }
+  let info;
+  try { info = await (await api(url)).json(); } catch (err) { status('採譜し直せません: ' + err.message); return; }
+  const opt = await retxDialog(info);
+  if (!opt) return;
+  let keep = true;
+  const e = info.edits;
+  if (e.has_edits) {
+    const parts = [['人が足した音', e.user], ['修正したモデルの音', e.modified], ['受け入れた候補', e.accepted],
+                   ['削除した音', e.deleted], ['却下した候補', e.rejected], ['違いの判定', e.judgments], ['発音時刻の確認', e.onset_checks]]
+      .filter(([, v]) => v).map(([k, v]) => `${k} ${v}`);
+    if (e.pedal_edited) parts.push('ペダルの修正');
+    const c = await askChoice('保存してある修正があります', parts.join('、') +
+      '\n\n修正を残す: 人が足した・修正した音はそのまま残し、モデルの出力のままの音だけを新しい結果に入れ替えます。' +
+      '削除・却下した音は、新しい結果の同じ音高・近い時刻(±50ms)の音も消します。\n' +
+      '修正を捨てる: 新しい結果だけにします。\nどちらでも、前の結果は model.npz.bak と project.json.bak に残ります。',
+      [['keep', '修正を残す', true], ['discard', '修正を捨てる'], ['cancel', 'やめる']]);
+    if (c === 'cancel') return;
+    keep = c === 'keep';
+  }
+  const before = S.notes.length;
+  try {
+    const res = await sendChecked((o) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ onset_threshold: opt.onset, cand_threshold: opt.cand, device: opt.device, keep,
+                             base_mtime: S.savedMtime, overwrite: !!o.overwrite }) }),
+    { labels: { overwrite: 'このまま採譜し直す', cancel: 'やめる' }, onCancel: () => status('採譜し直すのをやめました。') });
+    if (!res) return;
+    setDirty(false);   // 「保存せずに続ける」を選んだ変更は捨てる
+    await openProject(name);
+    const tr = (S.meta || {}).transcription || {};
+    if (tr.at && S.name === name) {
+      const r = tr.retranscribe || {};
+      status(`採譜し直しました(発音のしきい値 ${tr.model_threshold}、候補 ${tr.cand_threshold}、` +
+             `${tr.reused_output ? 'モデルの出力から決め直し' : `${tr.device} で採譜`}、${tr.elapsed_seconds} 秒): ` +
+             `${before} 音 → ${S.notes.length} 音(モデルの音 ${tr.notes}、候補 ${tr.candidates})` +
+             (r.project && r.keep ? `。残した修正 ${r.kept} 音、引き継いだ削除 ${r.deleted_carried + r.rejected_carried}` : '') +
+             (r.project && !r.keep ? '。修正は捨てました' : ''));
+    }
+  } catch (err) { status('採譜し直せませんでした: ' + err.message); }
+}
+
 // ---- ボタン類
+$('btn-retranscribe').onclick = retranscribeProject;
 $('btn-play').onclick = () => { ensureAudio(); player.playing ? player.stop() : player.play(S.cursor); };
 $('vol-audio').oninput = (e) => { if (audioGain) audioGain.gain.value = +e.target.value; };
 $('vol-midi').oninput = (e) => { if (synthGain) synthGain.gain.value = +e.target.value; };

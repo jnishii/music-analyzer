@@ -70,6 +70,9 @@
     <a id="link-midi" href="#" class="disabled">MIDI をダウンロード</a>
     <a id="link-viewer" href="#" target="_blank" rel="noopener" class="disabled">楽譜と比べる</a>
   </div>
+  <div class="group">
+    <button id="btn-retranscribe" title="しきい値やデバイスを変えて採譜し直す">採譜し直す…</button>
+  </div>
 </div>
 
 <main>
@@ -181,6 +184,27 @@
     <div id="export-detail"></div>
     <input id="export-path" type="text" spellcheck="false">
     <div id="export-buttons"><button id="export-cancel">やめる</button><button id="export-ok" class="primary">書き出す</button></div>
+  </div>
+</div>
+<div id="retx" class="dialog" hidden role="dialog" aria-modal="true" aria-labelledby="retx-title">
+  <div class="box">
+    <div id="retx-title">採譜し直す</div>
+    <div class="retx-grid">
+      <label for="retx-onset">発音のしきい値</label>
+      <input id="retx-onset" type="number" min="0.05" max="0.95" step="0.05">
+      <span class="hint">モデルの既定 0.3。下げると弱い音も音符になる</span>
+      <label for="retx-cand">見落としの候補のしきい値</label>
+      <input id="retx-cand" type="number" min="0.01" max="0.95" step="0.01">
+      <span class="hint">既定 0.1。発音のしきい値より低くする</span>
+      <label for="retx-device">デバイス</label>
+      <select id="retx-device"></select>
+      <span class="hint" id="retx-device-hint"></span>
+    </div>
+    <div id="retx-detail"></div>
+    <div class="buttons">
+      <button id="retx-cancel">やめる</button>
+      <button id="retx-ok" class="primary">採譜し直す</button>
+    </div>
   </div>
 </div>
 <script src="app.js"></script>

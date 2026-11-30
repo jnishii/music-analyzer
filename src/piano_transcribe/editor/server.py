@@ -12,11 +12,12 @@ MIDI から書き起こした楽譜を並べて表示する。違いごとの判
 作業の単位は「プロジェクト」(<projects>/<名前>/)。中身:
   audio.wav     録音の複製(WAV 以外は ffmpeg で PCM 24bit の WAV に変換したもの)
   source.json   元の録音の記録(元のパス・大きさ・更新時刻・SHA-1・変換したか。同じ録音の判定に使う)
-  model.npz     採譜モデルの結果(音符・ペダル・見落としの候補・フレームごとの出力)
+  model.npz     採譜モデルの結果(音符・ペダル・見落としの候補・フレームごとの出力)。採譜し直すと前のものは model.npz.bak
   score.xml     楽譜(MusicXML の複製。指定したときだけ)
   project.json  修正後の音符・ペダル・削除した音・違いごとの判定・保存時刻
   meta.json     処理条件と修正の件数: "transcription"(採譜のとき)・"edits"(保存のとき)・"exports"(MIDI の書き出し)・
-                "mix_exports"(合成音源の書き出し)。互いに消さない
+                "mix_exports"(合成音源の書き出し)。互いに消さない。
+                採譜し直すと、前の "transcription" を "transcription_history" に積む
   <名前>.mid    保存した MIDI
 標準ライブラリの http.server だけで動く。外部に公開しない(127.0.0.1 で待ち受ける)前提。
 
@@ -219,7 +220,17 @@ class Store:
         threading.Thread(target=self._transcribe, args=(name,), daemon=True).start()
         return name
 
-    def _transcribe(self, name):
+    def _transcribe(self, name, onset_threshold=None, cand_threshold=CAND_THRESHOLD, device=None,
+                    reuse_output=False, merge=None):
+        """採譜して model.npz を書く(裏のスレッドで動く。進み具合は self.jobs[name])。
+        採譜し直すとき(T08):
+          onset_threshold  発音のしきい値(None ならモデルの既定 0.3 のまま)。cand_threshold は見落としの候補の
+          device           採譜モデルのデバイス(None なら今のまま)
+          reuse_output     採譜モデルを走らせず、model.npz のフレームごとの出力から、しきい値だけ変えて決め直す
+          merge            新しい結果 dict(notes, cand, pedal) を受け、model.npz を書いたあとに呼ぶ関数を返す関数。
+                           model.npz を書く前に呼ぶので、そこで失敗すれば何も書き換わらない
+        model.npz がすでにあれば model.npz.bak に残してから置き換える。meta.json の前の "transcription" は
+        "transcription_history" に積む"""
         job = self.jobs[name]
 
         class Progress(io.TextIOBase):
@@ -231,25 +242,123 @@ class Store:
         with self.lock:  # モデルは1つなので、採譜は1つずつ
             try:
                 from piano_transcribe import kong
-                if self.transcriber is None:
-                    job.update(state='loading', message='採譜モデルを読み込み中')
-                    with contextlib.redirect_stdout(Progress()):
-                        self.transcriber = kong.Transcriber()
-                job.update(state='running', message='採譜中', started=time.time())
-                t0 = time.time()
+                npz = self.path(name, 'model.npz')
                 x, sr = audio.load_wav(self.path(name, 'audio.wav'))
-                with contextlib.redirect_stdout(Progress()):
-                    notes, pedal, out = self.transcriber.transcribe(x, sr, keep_output=True)
-                cand, _ = kong.events_from_output(out, onset_threshold=CAND_THRESHOLD)
+                prev = self.read_meta(name).get('transcription')
+                t0 = time.time()
+                if reuse_output:
+                    job.update(state='running', message='モデルの出力から決め直し中', started=time.time())
+                    z = np.load(npz)
+                    out = {k: z[k].astype(np.float32) for k in kong.OUTPUT_KEYS if k in z.files}
+                    notes, _ = kong.events_from_output(out, onset_threshold=onset_threshold or 0.3)
+                    pedal = z['pedal']   # ペダルは発音のしきい値に関係しない
+                else:
+                    if self.transcriber is None:
+                        job.update(state='loading', message='採譜モデルを読み込み中')
+                        with contextlib.redirect_stdout(Progress()):
+                            self.transcriber = kong.Transcriber(device=device)
+                    elif device and getattr(self.transcriber, 'device', device) != device:
+                        self.transcriber.to(device)
+                    job.update(state='running', message='採譜中', started=time.time())
+                    with contextlib.redirect_stdout(Progress()):
+                        notes, pedal, out = self.transcriber.transcribe(x, sr, keep_output=True)
+                    if onset_threshold not in (None, 0.3):   # 既定のしきい値ならモデルの結果のまま
+                        notes, _ = kong.events_from_output(out, onset_threshold=onset_threshold)
+                cand, _ = kong.events_from_output(out, onset_threshold=cand_threshold)
                 cand = _new_candidates(cand, notes)
-                np.savez_compressed(self.path(name, 'model.npz'), notes=notes, pedal=pedal, cand=cand,
-                                    duration=len(x) / sr, **{k: v.astype(np.float16) for k, v in out.items()})
-                self.update_meta(name, 'transcription', _transcription_info(
-                    self.transcriber, len(x) / sr, time.time() - t0))
+                after = merge(dict(notes=notes, cand=cand, pedal=pedal)) if merge else None
+                files.backup(npz)
+                with files.writing(npz, overwrite=True) as tmp, open(tmp, 'wb') as f:  # editor 自身のファイル
+                    np.savez_compressed(f, notes=notes, pedal=pedal, cand=cand, duration=len(x) / sr,
+                                        **{k: v.astype(np.float16) for k, v in out.items()})
+                self.outputs.pop(name, None)
+                if reuse_output:
+                    info = dict(prev or {}, at=time.strftime('%Y-%m-%d %H:%M:%S'),
+                                elapsed_seconds=round(time.time() - t0, 2))
+                else:
+                    info = _transcription_info(self.transcriber, len(x) / sr, time.time() - t0)
+                info.update(cand_threshold=cand_threshold, model_threshold=onset_threshold or 0.3,
+                            reused_output=bool(reuse_output), notes=len(notes), candidates=len(cand))
+                if after:
+                    info['retranscribe'] = after()
+                if prev:
+                    meta = self.read_meta(name)
+                    self.update_meta(name, 'transcription_history', meta.get('transcription_history', []) + [prev])
+                self.update_meta(name, 'transcription', info)
                 job.update(state='ready', message='完了')
             except Exception as e:  # 画面に理由を出す
                 traceback.print_exc()
                 job.update(state='error', message=f'{type(e).__name__}: {e}')
+
+    def retranscribe_info(self, name):
+        """採譜し直す画面の既定値: 今のしきい値・デバイス、使えるデバイス、保存してある修正の件数"""
+        from piano_transcribe import kong
+        from piano_transcribe.editor import retranscribe
+        z = np.load(self.path(name, 'model.npz'))
+        tr = self.read_meta(name).get('transcription') or {}
+        pj = self.path(name, 'project.json')
+        saved = json.load(open(pj, encoding='utf-8')) if os.path.exists(pj) else None
+        return dict(onset_threshold=tr.get('model_threshold', 0.3), cand_threshold=tr.get('cand_threshold', CAND_THRESHOLD),
+                    device=(tr.get('device') or '').split(':')[0] or None, devices=kong.available_devices(),
+                    has_output=all(k in z.files for k in ('reg_onset_output', 'frame_output', 'velocity_output')),
+                    edits=retranscribe.summarize(saved, dict(notes=z['notes'], cand=z['cand'], pedal=z['pedal'])),
+                    saved_mtime=os.path.getmtime(pj) if saved is not None else None)
+
+    def retranscribe(self, name, body):
+        """採譜し直す(T08)。body: onset_threshold, cand_threshold, device(空なら変えない), keep(修正を残すか),
+        base_mtime(読み込んだときの project.json の更新時刻。違えば FileExists), overwrite。
+        デバイスを変えないときは、採譜モデルを走らせずに model.npz の出力から決め直す(速い)。
+        project.json があれば、修正を残す(retranscribe.merge)か捨てる(新しい結果のまま)かして保存し直す
+        (save と同じく project.json.bak を残す)"""
+        from piano_transcribe.editor import retranscribe
+        name = safe_name(name)
+        if not os.path.exists(self.path(name, 'model.npz')):
+            raise ValueError('まだ採譜されていません')
+        job = self.jobs.get(name)
+        if job and job['state'] not in ('ready', 'error'):
+            raise ValueError('採譜中です。終わってからやり直してください')
+        th = lambda k, d: float(body[k]) if body.get(k) not in (None, '') else d
+        onset, cand = th('onset_threshold', 0.3), th('cand_threshold', CAND_THRESHOLD)
+        for v in (onset, cand):
+            if not 0 < v < 1:
+                raise ValueError(f'しきい値は 0 より大きく 1 より小さい値にしてください({v})')
+        device = body.get('device') or None
+        tr = self.read_meta(name).get('transcription') or {}
+        reuse = device is None or device == (tr.get('device') or '').split(':')[0]   # 'mps:0' と 'mps' は同じ
+        z = np.load(self.path(name, 'model.npz'))
+        if reuse and 'reg_onset_output' not in z.files:
+            raise ValueError('model.npz にフレームごとの出力がないので、デバイスを選んで採譜し直してください')
+        if not reuse:
+            from piano_transcribe import kong
+            if device not in kong.available_devices():
+                raise ValueError(f'このデバイスは使えません: {device}')
+        pj = self.path(name, 'project.json')
+        if os.path.exists(pj) and not body.get('overwrite'):
+            base = body.get('base_mtime')
+            if base is None or abs(float(base) - os.path.getmtime(pj)) > 1e-6:
+                raise files.FileExists(pj, '別の画面で保存されています。読み直してから採譜し直してください', suggestion=None)
+        keep = bool(body.get('keep', True))
+        old = dict(notes=z['notes'], cand=z['cand'], pedal=z['pedal'])
+
+        def merge(new):
+            if not os.path.exists(pj):
+                return lambda: dict(keep=keep, project=False)
+            saved = json.load(open(pj, encoding='utf-8'))
+            if keep:
+                proj, count = retranscribe.merge(saved, old, new)
+            else:
+                proj, count = retranscribe.fresh(new), dict(discarded=retranscribe.summarize(saved, old))
+
+            def after():
+                self.save(name, dict(proj, overwrite=True))   # project.json.bak・MIDI・"edits" も save と同じ
+                return dict(count, keep=keep, project=True)
+            return after
+        self.jobs[name] = dict(state='queued', done=0, total=0, started=time.time(), message='順番待ち',
+                               duration=float(z['duration']))
+        threading.Thread(target=self._transcribe, args=(name,), daemon=True,
+                         kwargs=dict(onset_threshold=onset, cand_threshold=cand, device=device,
+                                     reuse_output=reuse, merge=merge)).start()
+        return dict(name=name, reuse_output=reuse)
 
     def read_meta(self, name):
         p = self.path(name, 'meta.json')
@@ -557,6 +666,8 @@ def make_handler(store, extra_hosts=()):
                     sub = parts[3] if len(parts) > 3 else ''
                     if sub == 'status':
                         return self._send(200, store.status(name))
+                    if sub == 'retranscribe':
+                        return self._send(200, store.retranscribe_info(name))
                     if sub == '':
                         return self._send(200, store.load(name))
                     if sub == 'audio':
@@ -652,6 +763,9 @@ def make_handler(store, extra_hosts=()):
                         if body.get('rename'):  # 画面の「別名で書き出す」(409 の suggestion)
                             body['path'] = body['rename']
                         return self._send(200, store.export_midi(name, body))
+
+                    if sub == 'retranscribe':
+                        return self._send(200, store.retranscribe(name, body))
                 self._send(404, {'error': 'not found'})
             except files.FileExists as e:
                 self._send(409, e.to_json())
