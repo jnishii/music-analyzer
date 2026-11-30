@@ -15,7 +15,7 @@ MIDI から書き起こした楽譜を並べて表示する。違いごとの判
   model.npz     採譜モデルの結果(音符・ペダル・見落としの候補・フレームごとの出力)
   score.xml     楽譜(MusicXML の複製。指定したときだけ)
   project.json  修正後の音符・ペダル・削除した音・違いごとの判定・保存時刻
-  meta.json     処理条件と修正の件数: "transcription"(採譜のとき)・"edits"(保存のとき)。互いに消さない
+  meta.json     処理条件と修正の件数: "transcription"(採譜のとき)・"edits"(保存のとき)・"exports"(MIDI の書き出し)。互いに消さない
   <名前>.mid    保存した MIDI
 標準ライブラリの http.server だけで動く。外部に公開しない(127.0.0.1 で待ち受ける)前提。
 
@@ -210,6 +210,46 @@ class Store:
         files.write_text(self.path(name, 'meta.json'), json.dumps(meta, ensure_ascii=False, indent=1), overwrite=True)
         return meta
 
+    def export_default(self, name):
+        """MIDI の書き出し先の既定。前回の書き出し先 > 元の録音の隣の <録音の名前>.mid >
+        (元の場所が分からない・なくなったときは)プロジェクトのフォルダの <名前>-export.mid。
+        プロジェクトのフォルダの <名前>.mid は「保存」の MIDI なので使わない"""
+        exports = self.read_meta(name).get('exports') or []
+        if exports and exports[-1].get('path'):
+            return exports[-1]['path']
+        try:
+            src = json.load(open(self.path(name, 'source.json'), encoding='utf-8')).get('path') or ''
+        except (OSError, ValueError):
+            src = ''
+        if os.path.isabs(src) and os.path.isdir(os.path.dirname(src)):  # アップロードはファイル名だけ
+            return os.path.splitext(src)[0] + '.mid'
+        return self.path(name, safe_name(name) + '-export.mid')
+
+    def export_midi(self, name, body):
+        """画面の今の音符とペダル(保存していない変更も含む)を、指定のパスに MIDI として書き出す。
+        project.json は触らない。フォルダがなければ ValueError(作らない)。拡張子が .mid/.midi でなければ .mid を付ける。
+        すでにファイルがあれば FileExists(overwrite が真なら置き換える)。書き出したパスは meta.json の "exports" に足す"""
+        path = os.path.expanduser(str(body.get('path') or '').strip())
+        if not path:
+            raise ValueError('書き出し先のパスがありません')
+        if not os.path.isabs(path):
+            raise ValueError(f'書き出し先は絶対パスで指定してください: {path}')
+        if os.path.splitext(path)[1].lower() not in ('.mid', '.midi'):
+            path += '.mid'
+        if not os.path.isdir(os.path.dirname(path)):
+            raise ValueError(f'書き出し先のフォルダがありません: {os.path.dirname(path)}')
+        if os.path.isdir(path):
+            raise ValueError(f'書き出し先がフォルダです: {path}')
+        notes = [(n['on'], n['off'], n['pitch'], n['vel']) for n in body.get('notes', [])]
+        with files.writing(path, overwrite=bool(body.get('overwrite'))) as tmp:
+            midi.write_midi(tmp, notes, body.get('pedal', []))
+        rec = dict(path=path, at=time.strftime('%Y-%m-%d %H:%M:%S'), notes=len(notes))
+        try:  # 記録に失敗しても、書き出しは成功させる
+            self.update_meta(name, 'exports', (self.read_meta(name).get('exports') or []) + [rec])
+        except Exception:
+            traceback.print_exc()
+        return rec
+
     def status(self, name):
         name = safe_name(name)
         job = self.jobs.get(name)
@@ -252,6 +292,7 @@ class Store:
         res['score'] = os.path.exists(sx)
         res.update(viewer_url=self.viewer_url, score_file=sx, midi_file=self.path(name, safe_name(name) + '.mid'))
         res['meta'] = self.read_meta(name)
+        res['export_default'] = self.export_default(name)
         if res['score'] and os.path.exists(sx + '.name'):
             res['score_name'] = open(sx + '.name', encoding='utf-8').read().strip()
         return res
@@ -508,6 +549,10 @@ def make_handler(store, extra_hosts=()):
                         return self._send(200, refine.refine_pedal(out, body['spans']))
                     if sub == 'save':
                         return self._send(200, store.save(name, body))
+                    if sub == 'export':
+                        if body.get('rename'):  # 画面の「別名で書き出す」(409 の suggestion)
+                            body['path'] = body['rename']
+                        return self._send(200, store.export_midi(name, body))
                 self._send(404, {'error': 'not found'})
             except files.FileExists as e:
                 self._send(409, e.to_json())

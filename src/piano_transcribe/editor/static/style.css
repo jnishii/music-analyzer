@@ -125,3 +125,17 @@ footer { padding: 5px 12px; border-top: 1px solid var(--border); color: var(--te
 #confirm-msg { font-weight: 600; }
 #confirm-detail { color: var(--text-2); font-size: 12px; margin: 8px 0 14px; white-space: pre-wrap; word-break: break-all; }
 #confirm-buttons { display: flex; gap: 8px; justify-content: flex-end; }
+
+/* MIDI の書き出し先の指定(#confirm と同じ作り) */
+#export {
+  position: fixed; inset: 0; background: rgba(252, 252, 251, .85); display: flex;
+  align-items: center; justify-content: center; z-index: 20;
+}
+#export[hidden] { display: none; }
+#export .box {
+  background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 20px 24px; width: 560px;
+}
+#export-msg { font-weight: 600; }
+#export-detail { color: var(--text-2); font-size: 12px; margin: 8px 0 10px; white-space: pre-wrap; word-break: break-all; }
+#export-path { width: 100%; box-sizing: border-box; margin-bottom: 14px; }
+#export-buttons { display: flex; gap: 8px; justify-content: flex-end; }

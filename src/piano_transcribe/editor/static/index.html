@@ -64,6 +64,7 @@
   </div>
   <div class="group">
     <button id="btn-save" class="primary" title="⌘/Ctrl+S">保存</button>
+    <button id="btn-export" title="今の画面の音符とペダルを、好きな場所に MIDI として書き出す(保存はしない)">MIDI を書き出す…</button>
     <a id="link-midi" href="#" class="disabled">MIDI をダウンロード</a>
     <a id="link-viewer" href="#" target="_blank" rel="noopener" class="disabled">楽譜と比べる</a>
   </div>
@@ -156,6 +157,14 @@
     <div id="confirm-msg"></div>
     <div id="confirm-detail"></div>
     <div id="confirm-buttons"></div>
+  </div>
+</div>
+<div id="export" class="dialog" hidden role="dialog" aria-modal="true" aria-labelledby="export-msg">
+  <div class="box">
+    <div id="export-msg">MIDI を書き出す</div>
+    <div id="export-detail"></div>
+    <input id="export-path" type="text" spellcheck="false">
+    <div id="export-buttons"><button id="export-cancel">やめる</button><button id="export-ok" class="primary">書き出す</button></div>
   </div>
 </div>
 <script src="app.js"></script>

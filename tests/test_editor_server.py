@@ -202,3 +202,54 @@ def test_transcription_info_は版が分からなくても書ける():
     assert info['audio_seconds'] == 3.0 and info['elapsed_seconds'] == 1.23
     assert info['cand_threshold'] == server.CAND_THRESHOLD and info['python'] and info['numpy']
     assert info['device'] is None
+
+
+def _notes():
+    return [dict(id='m0', on=0.1, off=0.5, pitch=60, vel=50), dict(id='u1', on=0.6, off=0.9, pitch=64, vel=70)]
+
+
+def test_MIDI_の書き出し_同名は409で元のファイルは変わらず_overwriteで上書き(editor_server, tmp_path):
+    import os
+    make_project(editor_server.root, 'x')
+    out = tmp_path / 'out'
+    out.mkdir()
+    dst = str(out / 'a.mid')
+    st, r = editor_server.json('POST', '/api/projects/x/export', dict(notes=_notes(), pedal=[[0.2, 0.7]], path=dst))
+    assert st == 200 and r['path'] == dst and r['notes'] == 2
+    first = open(dst, 'rb').read()
+    assert not os.path.exists(os.path.join(editor_server.root, 'x', 'project.json'))  # 保存はしない
+    st, r = editor_server.json('POST', '/api/projects/x/export', dict(notes=_notes()[:1], pedal=[], path=dst))
+    assert st == 409 and r['exists']['path'] == dst and r['suggestion'].endswith('a-2.mid')
+    assert open(dst, 'rb').read() == first
+    st, r = editor_server.json('POST', '/api/projects/x/export', dict(notes=_notes()[:1], pedal=[], path=dst, overwrite=True))
+    assert st == 200 and open(dst, 'rb').read() != first
+    st, r = editor_server.json('POST', '/api/projects/x/export', dict(notes=_notes(), path=dst, rename=str(out / 'a-2.mid')))
+    assert st == 200 and os.path.exists(out / 'a-2.mid')
+    meta = json.load(open(os.path.join(editor_server.root, 'x', 'meta.json')))
+    assert [e['path'] for e in meta['exports']] == [dst, dst, str(out / 'a-2.mid')]
+    assert meta['exports'][0]['notes'] == 2 and 'at' in meta['exports'][0]
+    st, d = editor_server.json('GET', '/api/projects/x')
+    assert d['export_default'] == str(out / 'a-2.mid')  # 前回の書き出し先
+
+
+def test_MIDI_の書き出し_拡張子を補い_フォルダがなければ400(editor_server, tmp_path):
+    import os
+    make_project(editor_server.root, 'y')
+    st, r = editor_server.json('POST', '/api/projects/y/export', dict(notes=_notes(), path=str(tmp_path / 'b')))
+    assert st == 200 and r['path'] == str(tmp_path / 'b.mid') and os.path.exists(tmp_path / 'b.mid')
+    st, r = editor_server.json('POST', '/api/projects/y/export', dict(notes=_notes(), path=str(tmp_path / 'none' / 'c.mid')))
+    assert st == 400 and not os.path.exists(tmp_path / 'none')
+    st, r = editor_server.json('POST', '/api/projects/y/export', dict(notes=_notes(), path='c.mid'))
+    assert st == 400
+
+
+def test_MIDI_の書き出し先の既定は元の録音の隣_アップロードはプロジェクトのフォルダ(editor_server, tmp_path):
+    import os
+    make_project(editor_server.root, 'p')
+    make_project(editor_server.root, 'q')
+    src = tmp_path / 'rec'
+    src.mkdir()
+    json.dump(dict(path=str(src / 'song.flac')), open(os.path.join(editor_server.root, 'p', 'source.json'), 'w'))
+    json.dump(dict(path='upl.wav'), open(os.path.join(editor_server.root, 'q', 'source.json'), 'w'))
+    assert editor_server.json('GET', '/api/projects/p')[1]['export_default'] == str(src / 'song.mid')
+    assert editor_server.json('GET', '/api/projects/q')[1]['export_default'] == os.path.join(editor_server.root, 'q', 'q-export.mid')

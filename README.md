@@ -134,6 +134,11 @@ python3 scripts/transcribe/editor.py          # 起動するとブラウザで h
 6. ⌘/Ctrl+S で保存。`output/editor/<名前>/` に project.json(修正・違いごとの判定の記録)と MIDI ができる。
    1世代前の project.json は project.json.bak に残る。別の画面(タブ)で先に保存されていたら、上書きするか、
    やめて読み直すかを確かめる。楽譜を指定し直すときも、前の楽譜と違えば差し替えるかを確かめる
+7. 「MIDI を書き出す…」で、今の画面の音符とペダル(保存していない変更も含む。project.json は保存しない)を好きな場所に MIDI にする。
+   既定の書き出し先は、前回の書き出し先、なければ元の録音と同じフォルダの `<録音の名前>.mid`
+   (アップロードで読んだ録音は元の場所が分からないので、プロジェクトのフォルダの `<名前>-export.mid`)。
+   フォルダがなければ作らずにエラー(400)、拡張子が .mid / .midi でなければ .mid を付け、同名のファイルがあれば
+   別名で書き出す / 上書き / 選び直すを確かめる(API: `POST /api/projects/<名前>/export` {path, notes, pedal, overwrite|rename})
 
 プロジェクトの meta.json は処理条件と修正の件数の記録(項目ごとに更新し、互いを消さない)。
 - `transcription`(採譜のとき): 日時、録音の長さ、採譜にかかった時間、採譜モデルの重みのファイル名と大きさ、
@@ -142,6 +147,7 @@ python3 scripts/transcribe/editor.py          # 起動するとブラウザで h
   notes(音の数)、added(追加)、deleted(モデルの音の削除)、moved(発音が 1ms 超動いた)、pitch_changed、
   length_changed(長さが 1ms 超変わった)、accepted/rejected/remaining_candidates、refined(再調整した音)、
   no_evidence(手がかりのなかった音)、judgments(違いの種類 × 判定の件数)、onset_checks(発音時刻の確認の件数)。
+- `exports`(MIDI を書き出すたびに足す配列): `{path, at, notes}`(書き出したパス・日時・音の数)。最後のものが次の既定の書き出し先。
   数え方は `src/piano_transcribe/editor/edits.py`。画面右の「音の数」の欄に主なものが出る
 
 再生の MIDI の音は簡単な合成音(確認用。ペダルは再生に反映しない)。楽譜の機能には music21 と verovio が必要。

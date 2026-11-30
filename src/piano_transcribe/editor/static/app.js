@@ -853,7 +853,7 @@ async function openProject(name) {
     await waitReady(name);
     status(`${name} を読み込み中…`);
     const d = await (await api(`/api/projects/${encodeURIComponent(name)}`)).json();
-    S.name = d.name; S.duration = d.duration; S.savedMtime = d.saved_mtime; S.meta = d.meta || {};
+    S.name = d.name; S.exportPath = d.export_default; S.duration = d.duration; S.savedMtime = d.saved_mtime; S.meta = d.meta || {};
     const sv = d.saved;
     S.notes = sv ? sv.notes : d.model_notes;
     S.candidates = sv ? sv.candidates : d.candidates;
@@ -926,6 +926,52 @@ async function save() {
   } catch (err) { status('保存に失敗しました: ' + err.message); }
 }
 
+
+// ---- MIDI の書き出し(今の画面の音符とペダルを、好きな場所に。project.json は保存しない)
+// 既定の書き出し先: 前回の書き出し先 > 元の録音の隣(サーバーが S.exportPath に入れる)
+function askExportPath(path, dirty) {
+  const dlg = $('export'), inp = $('export-path');
+  $('export-detail').textContent = '今の画面の音符とペダルを書き出します。project.json は保存しません' +
+    (dirty ? '(保存していない変更を含みます)' : '') + '。拡張子がなければ .mid を付けます。';
+  inp.value = path;
+  return new Promise((resolve) => {
+    const done = (v) => { dlg.hidden = true; window.removeEventListener('keydown', onKey, true); resolve(v); };
+    const onKey = (e) => {
+      e.stopPropagation();
+      if (e.key === 'Escape') { e.preventDefault(); done(null); }
+      else if (e.key === 'Enter' && e.target === inp) { e.preventDefault(); done(inp.value.trim() || null); }
+    };
+    $('export-ok').onclick = () => done(inp.value.trim() || null);
+    $('export-cancel').onclick = () => done(null);
+    window.addEventListener('keydown', onKey, true);
+    dlg.hidden = false;
+    inp.focus(); inp.select();
+  });
+}
+
+async function exportMidi() {
+  if (!S.name) return;
+  const name = S.name;
+  let path = S.exportPath;
+  while (true) {
+    path = await askExportPath(path, S.dirty);
+    if (!path) return;
+    let again = false;
+    try {
+      const res = await sendChecked((o) => fetch(`/api/projects/${encodeURIComponent(name)}/export`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ notes: S.notes, pedal: S.pedal, path, ...o }) }),
+      { labels: { rename: '別名で書き出す', overwrite: '上書き', cancel: '書き出し先を選び直す' },
+        onCancel: () => { again = true; } });
+      if (!res) { if (again) continue; return; }
+      const r = await res.json();
+      S.exportPath = r.path;
+      S.meta = { ...S.meta, exports: [...((S.meta || {}).exports || []), r] };
+      status(`書き出しました(${r.notes} 音${S.dirty ? '、保存していない変更を含む' : ''}): ${r.path}`);
+      return;
+    } catch (err) { status('書き出せませんでした: ' + err.message); }
+  }
+}
 
 // ---- 録音の波形(目盛りの下の帯)
 // 256 標本ごとの最小・最大をあらかじめ求めておき、縮小表示ではそれを、拡大表示では標本そのものを使う
@@ -1254,6 +1300,7 @@ $('btn-refine-pedal').onclick = refinePedal;
 $('btn-undo').onclick = undo;
 $('btn-redo').onclick = redoAct;
 $('btn-save').onclick = save;
+$('btn-export').onclick = exportMidi;
 $('btn-compare').onclick = compareScore;
 $('auto-compare').onchange = (e) => { if (e.target.checked) scheduleCompare(); };
 $('score-height').onchange = showScorePanel;
