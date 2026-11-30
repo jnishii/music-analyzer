@@ -63,6 +63,7 @@ function scheduleAutosave() {
 function projectBody() {
   // 違いごとの判定と、そのときの違いの一覧も残す(採譜の誤りか演奏の違いかの記録)
   return { notes: S.notes, candidates: S.candidates, deleted: S.deleted, pedal: S.pedal, judgments: S.judg,
+           onset_checks: S.onsetChecks,
            diffs: S.diffs.map((d) => ({ key: d.key, kind: d.kind, measure: d.measure, beat: d.beat, desc: d.desc,
                                         reason: d.reason, judgment: (S.judg[d.key] || {}).status || null })) };
 }
@@ -329,6 +330,7 @@ function render() {
     ctx2.fillStyle = player.playing ? COLOR.user : COLOR.text;
     ctx2.fillRect(Math.round(xc), 0, 1.5, H);
   }
+  onsetPlayCursor();
 }
 
 function roundRect(x, y, w, h, r) {
@@ -439,7 +441,8 @@ function drawRoll() {
 }
 
 // ---- 編集の履歴
-const snapshot = () => JSON.stringify({ notes: S.notes, candidates: S.candidates, deleted: S.deleted, judg: S.judg, pedal: S.pedal });
+const snapshot = () => JSON.stringify({ notes: S.notes, candidates: S.candidates, deleted: S.deleted, judg: S.judg, pedal: S.pedal,
+                                         onset: S.onsetChecks });
 // recompare: 音を変える操作なら楽譜との照合を予約する(判定だけの操作では不要)
 function pushUndo(recompare = true) {
   S.undo.push(snapshot()); if (S.undo.length > 200) S.undo.shift(); S.redo = []; setDirty(true);
@@ -449,6 +452,7 @@ function restore(js) {
   const o = JSON.parse(js);
   S.notes = o.notes; S.candidates = o.candidates; S.deleted = o.deleted; S.judg = o.judg || {};
   if (o.pedal) S.pedal = o.pedal;
+  S.onsetChecks = o.onset || {};
   if (S.pedalSel !== null && S.pedalSel >= S.pedal.length) S.pedalSel = null;
   S.sel = new Set([...S.sel].filter((id) => S.notes.some((n) => n.id === id) || S.candidates.some((n) => n.id === id)));
   setDirty(true); updatePanel(); renderDiffs(); scheduleCompare(); draw();
@@ -684,6 +688,7 @@ canvas.addEventListener('wheel', (e) => {
 // ---- キーボード
 window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (onsetKey(e)) return;   // 発音時刻の確認の欄(T、. , など。欄に焦点があれば ← → も)
   const mod = e.metaKey || e.ctrlKey;
   const selNotes = () => S.notes.filter((n) => S.sel.has(n.id));
   if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redoAct() : undo(); return; }
@@ -730,6 +735,7 @@ function deleteSelected() {
   const nd = S.notes.length, nc = S.candidates.length;
   S.notes = S.notes.filter((n) => !S.sel.has(n.id));
   S.candidates = S.candidates.filter((n) => !S.sel.has(n.id));
+  pruneOnsetChecks();
   status(`${nd - S.notes.length} 音を削除、${nc - S.candidates.length} 個の候補を却下しました。`);
   S.sel.clear(); updatePanel(); draw();
 }
@@ -760,9 +766,10 @@ async function refine(ids) {
     for (const n of S.notes) {
       const r = res[n.id];
       if (!r) continue;
-      moved.push(Math.abs(r.on - n.on) * 1000);
-      n.on = r.on;
-      if (r.off !== undefined) n.off = r.off;
+      const keep = S.onsetChecks[n.id] && !S.onsetChecks[n.id].unclear;   // 欄で確認した発音時刻は動かさない
+      moved.push(keep ? 0 : Math.abs(r.on - n.on) * 1000);
+      if (!keep) n.on = r.on;
+      if (r.off !== undefined) n.off = keep ? Math.max(r.off, n.on + 0.02) : r.off;
       if (r.vel !== undefined) n.vel = r.vel;
       n.refined = true; n.weak = r.weak; n.evidence = r.evidence;
       if (r.weak) weak++;
@@ -828,17 +835,18 @@ function voice(when, dur, pitch, vel, dest, ctx = actx) {  // ctx: 書き出し�
 const player = {
   playing: false, src: null, timer: null, voices: [], until: null,
   mode() { return document.querySelector('input[name=mode]:checked').value; },
-  play(from, dur = null) {
+  // opts: {mode: 'audio' | 'midi' | 'both'(既定は画面の選択), notes: 合成音で鳴らす音(既定はすべて)}
+  play(from, dur = null, opts = {}) {
     ensureAudio();
     this.stop();
-    const mode = this.mode();
+    const mode = opts.mode || this.mode();
     this.playing = true; this.from = from; this.start = actx.currentTime + 0.06; this.until = dur ? from + dur : null;
     if (mode !== 'midi' && S.audioBuf) {
       this.src = actx.createBufferSource(); this.src.buffer = S.audioBuf; this.src.connect(audioGain);
       this.src.start(this.start, Math.max(0, from), dur || undefined);
     }
     this.queue = mode !== 'audio'
-      ? S.notes.filter((n) => n.on >= from && (!this.until || n.on < this.until)).sort((a, b) => a.on - b.on) : [];
+      ? (opts.notes || S.notes).filter((n) => n.on >= from && (!this.until || n.on < this.until)).sort((a, b) => a.on - b.on) : [];
     this.qi = 0;
     // 音の予定入れと終わりの判定は一定間隔で行う(描画が間引かれても止まるように)
     this.timer = setInterval(() => this.schedule(), 25);
@@ -939,6 +947,7 @@ function updatePanel() {
   $('btn-refine-sel').disabled = !ns.length;
   $('btn-undo').disabled = !S.undo.length;
   $('btn-redo').disabled = !S.redo.length;
+  onsetSync();
 }
 
 $('sel-vel').addEventListener('change', (e) => {
@@ -994,6 +1003,8 @@ async function openProject(name) {
     S.candidates = sv ? sv.candidates : base.candidates;
     S.deleted = sv ? sv.deleted : [];
     S.pedal = sv ? sv.pedal : base.pedal;
+    S.onsetChecks = (sv && sv.onset_checks) || {};
+    Object.assign(O, { id: null, spec: null, cands: {}, orig: {}, peakKey: null });
     S.nextId = 1 + Math.max(0, ...S.notes.filter((n) => n.id.startsWith('u')).map((n) => +n.id.slice(1)));
     S.sel.clear(); S.pedalSel = null; S.undo = []; S.redo = []; S.cursor = 0; S.view.t0 = 0;
     // モデルのペダルの出力があれば「ペダルを再調整」を出す
@@ -1096,6 +1107,7 @@ function updateViewerLink() {
 async function save() {
   if (!S.name) return;
   clearTimeout(autosaveTimer);
+  pruneOnsetChecks();
   const body = projectBody();
   const name = S.name;
   try {
@@ -1460,6 +1472,7 @@ async function applySuggestion(d, quiet = false) {
     const n = S.notes.find((x) => x.id === d.note_id);
     if (n && isBase(n)) S.deleted.push({ id: n.id, on: n.on, off: n.off, pitch: n.pitch, vel: n.vel, from_diff: d.key });
     S.notes = S.notes.filter((x) => x.id !== d.note_id);
+    pruneOnsetChecks();
   } else if (sg.action === 'set_pitch') {
     const n = S.notes.find((x) => x.id === d.note_id);
     if (n) { n.pitch = sg.pitch; markEdited(n); n.from_diff = d.key; }
@@ -1683,6 +1696,483 @@ async function retranscribeProject() {
     }
   } catch (err) { status('採譜し直せませんでした: ' + err.message); }
 }
+
+// ---- 発音時刻の確認(T10b): 選んだ1音の発音の前後を、拡大した波形とスペクトログラムで確かめて直す
+// 波形は画面が持っている録音(S.peaks.x)から描く。スペクトログラムと手法ごとの候補時刻はサーバー(onset_check.py)から受け取る。
+// 確認の印は S.onsetChecks[id] = {before, after, candidates, unclear, how, checked_at}。保存の本文の onset_checks に入れる
+// (記録の形は T10c で仕上げる)。時刻を直す操作と印は、ピアノロールと同じ元に戻す / やり直しの履歴に入る
+const ONSET = {
+  WAVE_H: 80, SPEC_H: 190, AXIS_H: 18, LEFT: KEYW,    // 左の余白は周波数の目盛り
+  HALF: 0.4, MIN_W: 0.04, MAX_W: 4, PLAY: 0.5, NUDGE: 0.001, NUDGE_BIG: 0.01, MIN_LEN: 0.01,
+  METHODS: ['partial_flux', 'kong_peak', 'broadband_flux'],   // 凡例の並び(実録音で正確だった順)
+  COLORS: { partial_flux: '#1baf7a', kong_peak: '#2a78d6', broadband_flux: '#eda100' },
+  HOW: { click: 'クリック', arrow: '矢印', ok: '今のまま', before: '確認前に戻す', unclear: '判定できない' },
+};
+const O = {
+  open: false, id: null, win: null, spec: null, specSeq: 0, specTimer: null,
+  cands: {},    // 音の ID → {pitch, t, res, loading, error}(候補はその音高・時刻で計算したもの)
+  labels: {},   // 手法の名前(サーバーの METHOD_LABELS)
+  orig: {},     // 音の ID → 欄で初めて見たときの発音時刻(確認前の時刻)
+  peakKey: null, peak: 1,
+};
+S.onsetChecks = {};
+const onsetPanel = $('onset-panel'), onsetView = $('onset-view'), onsetCanvas = $('onset-canvas');
+
+function onsetTarget() {
+  if (S.sel.size !== 1) return null;
+  const id = [...S.sel][0];
+  return S.notes.find((n) => n.id === id) || null;
+}
+const onsetW = () => Math.max(300, onsetView.clientWidth);
+const onsetX = (t, w) => ONSET.LEFT + (t - O.win.t0) / (O.win.t1 - O.win.t0) * (w - ONSET.LEFT);
+const onsetT = (x, w) => O.win.t0 + (x - ONSET.LEFT) / (w - ONSET.LEFT) * (O.win.t1 - O.win.t0);
+const fmtMs = (d) => (d >= 0 ? '+' : '−') + Math.abs(d * 1000).toFixed(1) + 'ms';
+
+function toggleOnset(open = !O.open) {
+  O.open = open;
+  onsetPanel.hidden = !open;
+  $('btn-onset').classList.toggle('on', open);
+  O.id = null;
+  resize();   // ピアノロールの高さが変わる
+  if (open) onsetSync();
+}
+
+// 選択が変わったとき・音が変わったとき(updatePanel から呼ぶ)
+function onsetSync() {
+  if (!O.open) return;
+  const n = onsetTarget();
+  $('onset-empty').hidden = !!n;
+  $('onset-body').hidden = !n;
+  if (!n) { O.id = null; renderOnsetInfo(null); return; }
+  if (n.id !== O.id) {
+    O.id = n.id;
+    if (!(n.id in O.orig)) O.orig[n.id] = n.on;
+    setOnsetWin(n.on - ONSET.HALF, n.on + ONSET.HALF);
+  } else if (O.win && (n.on < O.win.t0 || n.on > O.win.t1)) {
+    const w = O.win.t1 - O.win.t0;
+    setOnsetWin(n.on - w / 2, n.on + w / 2);
+  }
+  ensureOnsetCands(n);
+  renderOnsetInfo(n);
+  scheduleOnsetRender();
+}
+
+// ---- 表示範囲とスペクトログラム
+function setOnsetWin(t0, t1) {
+  let w = Math.max(ONSET.MIN_W, Math.min(ONSET.MAX_W, t1 - t0));
+  if (S.duration) w = Math.min(w, Math.max(ONSET.MIN_W, S.duration));
+  t0 = Math.max(0, Math.min(t0, Math.max(0, S.duration - w)));
+  O.win = { t0, t1: t0 + w };
+  scheduleOnsetRender();   // 取り直すまでは手元のスペクトログラムを引き伸ばして描く
+  clearTimeout(O.specTimer);
+  O.specTimer = setTimeout(loadOnsetSpec, 150);
+}
+
+function zoomOnset(f, tc) {
+  if (!O.win) return;
+  const { t0, t1 } = O.win, n = onsetTarget();
+  if (tc == null) tc = n && n.on >= t0 && n.on <= t1 ? n.on : (t0 + t1) / 2;
+  const w = Math.max(ONSET.MIN_W, Math.min(ONSET.MAX_W, (t1 - t0) * f)), rel = (tc - t0) / (t1 - t0);
+  setOnsetWin(tc - rel * w, tc - rel * w + w);
+}
+function resetOnsetZoom() { const n = onsetTarget(); if (n) setOnsetWin(n.on - ONSET.HALF, n.on + ONSET.HALF); }
+
+async function loadOnsetSpec() {
+  if (!O.open || !O.win || !S.name) return;
+  const seq = ++O.specSeq, { t0, t1 } = O.win, name = S.name;
+  const hop = Math.min(0.005, Math.max(0.001, (t1 - t0) / (onsetW() - ONSET.LEFT)));   // 1列がおよそ1画素
+  try {
+    const r = await api(`/api/projects/${encodeURIComponent(name)}/spectrogram?start=${t0.toFixed(4)}&end=${t1.toFixed(4)}&hop=${hop.toFixed(4)}`);
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    if (seq !== O.specSeq || name !== S.name) return;
+    const h = (k) => +r.headers.get(k);
+    const sp = { frames: h('X-Frames'), bins: h('X-Bins'), start: h('X-Start'), hop: h('X-Hop'),
+                 fmin: h('X-Fmin'), fmax: h('X-Fmax'), bpo: h('X-Bins-Per-Octave'), img: null };
+    if (sp.frames && sp.bins) {
+      const c = document.createElement('canvas'); c.width = sp.frames; c.height = sp.bins;
+      const g = c.getContext('2d'), img = g.createImageData(sp.frames, sp.bins);
+      for (let j = 0; j < sp.bins; j++) {
+        const row = sp.bins - 1 - j;   // 高い周波数を上に
+        for (let i = 0; i < sp.frames; i++) {
+          const v = 255 - bytes[j * sp.frames + i], o = (row * sp.frames + i) * 4;
+          img.data[o] = v; img.data[o + 1] = v; img.data[o + 2] = v; img.data[o + 3] = 255;
+        }
+      }
+      g.putImageData(img, 0, 0);
+      sp.img = c;
+    }
+    O.spec = sp;
+    scheduleOnsetRender();
+  } catch (err) { if (seq === O.specSeq) status('スペクトログラムを読めませんでした: ' + err.message); }
+}
+
+// ---- 候補時刻(音高か時刻が大きく変わったら計算し直す)
+async function ensureOnsetCands(n) {
+  const c = O.cands[n.id];
+  if (c && c.pitch === n.pitch && Math.abs(c.t - n.on) <= 0.15 && !c.error) return;
+  const req = { pitch: n.pitch, t: n.on, res: null, loading: true };
+  O.cands[n.id] = req;
+  // 近くで鳴っているほかの音(倍音の重なりを除くのに使う)だけを送る
+  const notes = S.notes.filter((m) => m.on <= n.on + 1 && m.off >= n.on - 1)
+    .map((m) => ({ id: m.id, on: m.on, off: m.off, pitch: m.pitch, vel: m.vel }));
+  try {
+    const r = await (await api(`/api/projects/${encodeURIComponent(S.name)}/onset_candidates`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notes, ids: [n.id] }) })).json();
+    if (O.cands[n.id] !== req) return;
+    O.labels = r.labels || {};
+    req.res = r.notes[n.id] || {};
+  } catch (err) { req.error = err.message; }
+  req.loading = false;
+  if (O.cands[n.id] === req && O.id === n.id) { renderOnsetInfo(onsetTarget()); scheduleOnsetRender(); }
+}
+function onsetCandTimes(id) {
+  const c = O.cands[id];
+  if (!c || !c.res) return null;
+  const o = { model: c.res.model ?? null };
+  for (const m of ONSET.METHODS) o[m] = c.res[m] ?? null;
+  return o;
+}
+
+// ---- 直す操作(発音時刻だけを動かす。離鍵はそのまま。離鍵より後にはできない)
+function markOnsetChecked(n, how) {
+  const prev = S.onsetChecks[n.id];
+  S.onsetChecks[n.id] = { before: prev ? prev.before : (O.orig[n.id] ?? n.on), after: n.on,
+                          candidates: onsetCandTimes(n.id) || (prev && prev.candidates) || null,
+                          unclear: prev ? !!prev.unclear : false, how, checked_at: new Date().toISOString() };
+}
+function setOnset(t, how) {
+  const n = onsetTarget();
+  if (!n || n.id !== O.id) return;
+  t = Math.round(Math.max(0, Math.min(n.off - ONSET.MIN_LEN, t)) * 10000) / 10000;   // 0.1ms に丸める
+  pushUndo();
+  n.on = t; n.edited = true;   // 再調整の状態と「手がかりなし」の印はそのまま(R で再調整しても確認した時刻は残る)
+  markOnsetChecked(n, how);
+  updatePanel(); draw();
+}
+function adoptOnsetCand(m) {
+  const n = onsetTarget(), ts = n && onsetCandTimes(n.id);
+  if (ts && ts[m] != null) setOnset(ts[m], 'candidate:' + m);
+}
+function nudgeOnset(d) { const n = onsetTarget(); if (n) setOnset(n.on + d, 'arrow'); }
+function onsetOk() {
+  const n = onsetTarget();
+  if (!n) return;
+  pushUndo(false); markOnsetChecked(n, 'ok');
+  status(`${pitchName(n.pitch)} の発音時刻を確認しました(${n.on.toFixed(3)} 秒)。. で次の音へ。`);
+  updatePanel(); draw();
+}
+function setOnsetUnclear(v) {
+  const n = onsetTarget();
+  if (!n) return;
+  pushUndo(false);
+  const c = S.onsetChecks[n.id];
+  if (!v && c && c.how === 'unclear') delete S.onsetChecks[n.id];   // 印だけのために作った記録は消す
+  else if (c) { c.unclear = v; c.checked_at = new Date().toISOString(); }
+  else { markOnsetChecked(n, 'unclear'); S.onsetChecks[n.id].unclear = v; }
+  updatePanel();
+}
+// 消した音の確認を除く(保存の前と、音を消したとき)
+function pruneOnsetChecks() {
+  const ids = new Set(S.notes.map((n) => n.id));
+  for (const id of Object.keys(S.onsetChecks)) if (!ids.has(id)) delete S.onsetChecks[id];
+}
+
+// ---- 確認の対象の並びと移動(. と ,)
+const onsetCmp = (a, b) => a.on - b.on || a.pitch - b.pitch || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+function onsetOrder() {
+  const k = $('onset-order').value;
+  const diffIds = new Set(S.diffs.map((d) => d.note_id).filter(Boolean));
+  const f = { all: () => true, edited: (n) => n.src !== 'model' || n.edited, weak: (n) => n.weak,
+              diff: (n) => diffIds.has(n.id) || !!n.from_diff, unchecked: (n) => !S.onsetChecks[n.id] }[k] || (() => true);
+  return S.notes.filter(f).sort(onsetCmp);
+}
+function stepOnset(dir) {
+  const list = onsetOrder(), cur = onsetTarget();
+  if (!list.length) { status('この並びに当てはまる音がありません。'); return; }
+  let next;
+  if (!cur) next = dir > 0 ? list[0] : list[list.length - 1];
+  else next = dir > 0 ? list.find((n) => n !== cur && onsetCmp(n, cur) > 0)
+                      : list.slice().reverse().find((n) => n !== cur && onsetCmp(n, cur) < 0);
+  if (!next) { status(dir > 0 ? '並びの最後の音です。' : '並びの最初の音です。'); return; }
+  S.sel = new Set([next.id]); S.pedalSel = null;
+  // ピアノロールにもその音を出す
+  const span = (W - KEYW) / S.view.pps;
+  if (next.on < S.view.t0 + span * 0.05 || next.on > S.view.t0 + span * 0.9) S.view.t0 = next.on - span * 0.35;
+  const y = yOf(next.pitch);
+  if (y < TOP || y + S.view.rowH > rollBottom()) S.view.y0 = (HI - next.pitch) * S.view.rowH - (rollBottom() - TOP) / 2;
+  clampView(); updatePanel(); draw();
+}
+
+// ---- 再生(録音だけ / 録音 + その音の合成音)。再生位置は欄の中の線で示す
+function playOnset(kind) {
+  const n = onsetTarget();
+  if (!n || !O.win) return;
+  const [a, b] = kind === 'before' ? [n.on - ONSET.PLAY, n.on] : kind === 'after' ? [n.on, n.on + ONSET.PLAY] : [O.win.t0, O.win.t1];
+  const from = Math.max(0, a), withNote = document.querySelector('input[name=onset-play]:checked').value === 'note';
+  if (b <= from) return;
+  player.play(from, b - from, { mode: withNote ? 'both' : 'audio', notes: withNote ? [n] : [] });
+}
+function onsetPlayCursor() {   // render(ピアノロールの描画)の最後に呼ぶ
+  const el = $('onset-cursor');
+  if (!O.open || !O.win || !player.playing || S.cursor < O.win.t0 || S.cursor > O.win.t1) { el.hidden = true; return; }
+  el.hidden = false;
+  el.style.left = onsetX(S.cursor, onsetW()) + 'px';
+}
+
+// ---- 描画
+let onsetRaf = null;
+function scheduleOnsetRender() {
+  if (onsetRaf || !O.open) return;
+  onsetRaf = requestAnimationFrame(() => { onsetRaf = null; renderOnsetView(); });
+}
+
+function renderOnsetView() {
+  const n = onsetTarget();
+  if (!O.open || !O.win || !n) return;
+  const w = onsetW(), H1 = ONSET.WAVE_H, H2 = ONSET.WAVE_H + ONSET.SPEC_H, h = H2 + ONSET.AXIS_H, L = ONSET.LEFT;
+  const dpr = window.devicePixelRatio || 1;
+  onsetCanvas.width = Math.round(w * dpr); onsetCanvas.height = Math.round(h * dpr);
+  onsetCanvas.style.height = h + 'px';
+  const g = onsetCanvas.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+  const X = (t) => onsetX(t, w);
+  const font = (b) => { g.font = (b ? 'bold ' : '') + '10px "Hiragino Sans", sans-serif'; };
+  font(false); g.textBaseline = 'middle';
+  // スペクトログラム(フレーム i の中心は start + i * hop。各列を中心 ± hop/2 に描く)
+  const sp = O.spec;
+  g.save(); g.beginPath(); g.rect(L, 0, w - L, h); g.clip();
+  if (sp && sp.img) {
+    const xa = X(sp.start - sp.hop / 2), xb = X(sp.start + (sp.frames - 0.5) * sp.hop);
+    g.imageSmoothingEnabled = true;
+    g.drawImage(sp.img, xa, H1, xb - xa, ONSET.SPEC_H);
+  }
+  drawOnsetWave(g, w);
+  g.fillStyle = COLOR.grid; g.fillRect(L, H1, w - L, 1); g.fillRect(L, H2, w - L, 1);
+  // 選んだ音の倍音の位置(横の目印、番号は倍音の次数)
+  const fy = sp && sp.bins ? (f) => H2 - (sp.bpo * Math.log2(f / sp.fmin) + 0.5) / sp.bins * ONSET.SPEC_H : null;
+  if (fy) {
+    const f0 = 440 * Math.pow(2, (n.pitch - 69) / 12);
+    g.setLineDash([2, 4]); g.lineWidth = 1;
+    for (let k = 1; k <= 8 && k * f0 <= sp.fmax; k++) {
+      const y = Math.round(fy(k * f0)) + 0.5;
+      g.strokeStyle = 'rgba(235, 104, 52, .75)';
+      g.beginPath(); g.moveTo(L, y); g.lineTo(w, y); g.stroke();
+      g.fillStyle = COLOR.user; g.fillText(String(k), L + 3, y - 5);
+    }
+    g.setLineDash([]);
+  }
+  const vline = (t, color, width, dash) => {
+    const x = Math.round(X(t)) + 0.5;
+    g.strokeStyle = color; g.lineWidth = width; g.setLineDash(dash || []);
+    g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H2); g.stroke(); g.setLineDash([]);
+    return x;
+  };
+  // 近くのほかの音の発音時刻(細線、音名つき)
+  let k = 0;
+  for (const m of S.notes.slice().sort(onsetCmp)) {
+    if (m === n || m.on < O.win.t0 || m.on > O.win.t1) continue;
+    const x = vline(m.on, 'rgba(82, 81, 78, .55)', 1);
+    g.fillStyle = COLOR.text2; g.fillText(pitchName(m.pitch), x + 2, 8 + (k++ % 3) * 11);
+  }
+  // 離鍵(発音時刻はこれより後にはできない)
+  if (n.off >= O.win.t0 && n.off <= O.win.t1) {
+    const x = vline(n.off, COLOR.text2, 1, [6, 3]);
+    g.fillStyle = COLOR.text2; g.fillText('離鍵', x + 2, H1 - 8);
+  }
+  // 確認前の時刻(点線)
+  const chk = S.onsetChecks[n.id], before = chk ? chk.before : O.orig[n.id];
+  if (before != null && Math.abs(before - n.on) > 0.0005) vline(before, COLOR.text2, 1.5, [2, 3]);
+  // 候補(手法ごとの色の破線、凡例と同じ番号)
+  const ts = onsetCandTimes(n.id);
+  font(true);
+  ONSET.METHODS.forEach((m, i) => {
+    if (!ts || ts[m] == null) return;
+    const x = vline(ts[m], ONSET.COLORS[m], 1.5, [5, 4]);
+    g.fillStyle = ONSET.COLORS[m]; g.fillText(String(i + 1), x + 3, H1 + 10 + i * 11);
+  });
+  // 今の発音時刻(太線)
+  const xn = vline(n.on, COLOR.text, 2.5);
+  g.fillStyle = COLOR.text; g.fillText(pitchName(n.pitch), xn + 4, H1 - 20);
+  font(false);
+  // 時間軸(録音の先頭からの秒。表示幅に応じた刻み)
+  const dur = O.win.t1 - O.win.t0;
+  const step = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1].find((s) => s * (w - L) / dur >= 70) || 1;
+  const digits = step < 0.01 ? 3 : step < 0.1 ? 2 : 1;
+  g.fillStyle = COLOR.text2; g.textAlign = 'center';
+  for (let i = Math.ceil(O.win.t0 / step - 1e-9); i * step <= O.win.t1; i++) {
+    const x = Math.round(X(i * step));
+    if (x < L + 16 || x > w - 16) continue;   // 端で文字が切れる目盛りは出さない
+    g.fillRect(x, H2, 1, 4);
+    g.fillText((i * step).toFixed(digits), x, H2 + 11);
+  }
+  g.textAlign = 'left';
+  g.restore();
+  // 左の余白: 欄の名前と周波数の目盛り
+  g.fillStyle = '#fff'; g.fillRect(0, 0, L, h);
+  g.fillStyle = COLOR.grid; g.fillRect(L - 1, 0, 1, H2);
+  g.fillStyle = COLOR.text2;
+  g.fillText('波形', 6, H1 / 2);
+  if (fy) {
+    g.textAlign = 'right';
+    for (const [f, lb] of [[55, '55'], [110, '110'], [220, '220'], [440, '440'], [880, '880'], [1760, '1.8k'], [3520, '3.5k'], [7040, '7k']]) {
+      if (f > sp.fmax) continue;
+      const y = fy(f);
+      g.fillRect(L - 5, Math.round(y), 4, 1);
+      g.fillText(lb, L - 7, y);
+    }
+    g.textAlign = 'left';
+    g.fillText('Hz', 4, H2 - 6);
+  }
+  $('onset-zoom-info').textContent = `表示 ${dur < 1 ? Math.round(dur * 1000) + 'ms' : dur.toFixed(2) + ' 秒'}(${(2 * ONSET.HALF / dur).toFixed(dur < 0.08 ? 0 : 1)} 倍)`;
+  onsetPlayCursor();
+}
+
+function drawOnsetWave(g, w) {
+  const P = S.peaks, L = ONSET.LEFT, H1 = ONSET.WAVE_H;
+  if (!P) { g.fillStyle = COLOR.muted; g.fillText('録音を読み込み中…', L + 8, H1 / 2); return; }
+  const { t0, t1 } = O.win, x = P.x, sr = P.sr;
+  // 縦の基準は表示範囲の前後 0.5 秒の最大振幅(拡大しても基準が変わりにくいように)。縦の倍率はそれに掛ける
+  const key = `${S.name}:${t0.toFixed(3)}:${t1.toFixed(3)}`;
+  if (O.peakKey !== key) {
+    let pk = 1e-6;
+    for (let i = Math.max(0, Math.floor((t0 - 0.5) * sr)), e = Math.min(x.length, Math.ceil((t1 + 0.5) * sr)); i < e; i++) pk = Math.max(pk, Math.abs(x[i]));
+    O.peak = pk; O.peakKey = key;
+  }
+  const mid = H1 / 2, avail = mid - 3, scale = avail / O.peak * +$('onset-gain').value;
+  const Y = (v) => mid - Math.max(-avail, Math.min(avail, v * scale));
+  const i0 = Math.max(0, Math.floor(t0 * sr)), i1 = Math.min(x.length, Math.ceil(t1 * sr));
+  g.fillStyle = COLOR.grid; g.fillRect(L, mid, w - L, 1);
+  if ((i1 - i0) / (w - L) < 2) {   // 1画素に2標本未満まで拡大したら、標本を結んだ線で描く
+    g.strokeStyle = COLOR.text2; g.lineWidth = 1.2; g.beginPath();
+    const a = Math.max(0, i0 - 1), b = Math.min(x.length, i1 + 1);
+    for (let i = a; i < b; i++) { const px = onsetX(i / sr, w); i === a ? g.moveTo(px, Y(x[i])) : g.lineTo(px, Y(x[i])); }
+    g.stroke();
+    return;
+  }
+  g.fillStyle = COLOR.text2;
+  for (let px = L; px < w; px++) {
+    const a = Math.floor(onsetT(px, w) * sr), b = Math.max(a + 1, Math.floor(onsetT(px + 1, w) * sr));
+    if (b <= 0 || a >= x.length) continue;
+    let mn = 0, mx = 0;
+    for (let i = Math.max(0, a); i < b && i < x.length; i++) { const v = x[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
+    const top = Y(mx), bot = Y(mn);
+    g.fillRect(px, top, 1, Math.max(1, bot - top));
+  }
+}
+
+// 見出し(対象の音・状態・並びの位置)と凡例(候補の時刻と今の時刻との差。クリックでその時刻にする)
+function renderOnsetInfo(n) {
+  const list = O.open ? onsetOrder() : [];
+  const done = S.notes.filter((m) => S.onsetChecks[m.id]).length;
+  const i = n ? list.indexOf(n) : -1;
+  $('onset-progress').textContent = `並び ${i >= 0 ? i + 1 : '−'}/${list.length}・確認 ${done}/${S.notes.length} 音`;
+  if (!n) { $('onset-title').textContent = ''; return; }
+  const c = S.onsetChecks[n.id];
+  const st = !c ? '未確認' : c.unclear ? '判定できない' : `確認済み(${ONSET.HOW[c.how] || (c.how.startsWith('candidate:') ? '候補' : c.how)})`;
+  $('onset-title').textContent = `${pitchName(n.pitch)}(${n.pitch}) 発音 ${n.on.toFixed(3)} 秒・離鍵 ${n.off.toFixed(3)} 秒・${st}`;
+  $('onset-unclear').checked = !!(c && c.unclear);
+  const box = $('onset-cands');
+  box.innerHTML = '';
+  const chip = (label, color, cls, t, key, onClick) => {
+    const b = document.createElement('button');
+    b.className = 'onset-chip';
+    b.innerHTML = `<span class="line ${cls}" style="border-top-color:${color}"></span>` + (key ? `<span class="key">${key}</span>` : '');
+    let text = `${label} ${t == null ? '候補なし' : t.toFixed(4) + ' 秒'}`;
+    if (t != null && onClick) text += `(${fmtMs(t - n.on)})`;
+    b.appendChild(document.createTextNode(text));
+    if (onClick && t != null) b.onclick = onClick; else b.disabled = true;
+    box.appendChild(b);
+  };
+  chip('今の時刻', COLOR.text, 'solid', n.on, '', null);
+  const before = c ? c.before : O.orig[n.id];
+  if (before != null && Math.abs(before - n.on) > 0.0005) chip('確認前', COLOR.text2, 'dotted', before, '', () => setOnset(before, 'before'));
+  const cc = O.cands[n.id], ts = onsetCandTimes(n.id);
+  ONSET.METHODS.forEach((m, k) => chip(O.labels[m] || m, ONSET.COLORS[m], '', ts ? ts[m] : null, String(k + 1), ts ? () => adoptOnsetCand(m) : null));
+  const note = (msg) => { const s = document.createElement('span'); s.className = 'note'; s.textContent = msg; box.appendChild(s); };
+  if (cc && cc.loading) note('候補を計算中…');
+  if (cc && cc.error) note('候補を計算できませんでした: ' + cc.error);
+}
+
+// ---- キー操作(全体の keydown の最初で呼ぶ。扱ったら true)
+function onsetKey(e) {
+  if (e.metaKey || e.ctrlKey || e.altKey) return false;
+  if (e.key === 't' || e.key === 'T') { e.preventDefault(); toggleOnset(); return true; }
+  if (!O.open) return false;
+  const focused = onsetPanel.contains(document.activeElement), n = onsetTarget();
+  let handled = true;
+  switch (e.key) {
+    case '.': stepOnset(1); break;
+    case ',': stepOnset(-1); break;
+    case '+': case '=': zoomOnset(0.5); break;
+    case '-': case '_': zoomOnset(2); break;
+    case '0': resetOnsetZoom(); break;
+    case 'ArrowLeft': case 'ArrowRight':   // 欄に焦点があるときだけ(ないときはピアノロールの ±10ms)
+      if (!focused || !n) { handled = false; break; }
+      nudgeOnset((e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? ONSET.NUDGE_BIG : ONSET.NUDGE)); break;
+    case 'Enter': if (n) onsetOk(); else handled = false; break;
+    default: {
+      const k = parseInt(e.key, 10);
+      if (n && k >= 1 && k <= ONSET.METHODS.length) adoptOnsetCand(ONSET.METHODS[k - 1]); else handled = false;
+    }
+  }
+  if (handled) e.preventDefault();
+  return handled;
+}
+
+// ---- 欄の操作
+onsetView.addEventListener('mousedown', (e) => {
+  e.preventDefault();
+  onsetPanel.focus({ preventScroll: true });
+  const n = onsetTarget();
+  if (!O.win || !n) return;
+  const w = onsetW(), x = e.clientX - onsetView.getBoundingClientRect().left;
+  if (x < ONSET.LEFT) return;
+  // 候補の線の近く(±4 画素)なら、その候補の時刻にする
+  const ts = onsetCandTimes(n.id);
+  let best = null, bd = 4;
+  if (ts) for (const m of ONSET.METHODS) if (ts[m] != null && Math.abs(onsetX(ts[m], w) - x) <= bd) { bd = Math.abs(onsetX(ts[m], w) - x); best = m; }
+  if (best) adoptOnsetCand(best); else setOnset(onsetT(x, w), 'click');
+});
+onsetView.addEventListener('mousemove', (e) => {
+  const n = onsetTarget();
+  if (!O.win || !n) return;
+  const x = e.clientX - onsetView.getBoundingClientRect().left;
+  if (x < ONSET.LEFT) { $('onset-hover').textContent = ''; return; }
+  const t = onsetT(x, onsetW());
+  $('onset-hover').textContent = `カーソル ${t.toFixed(4)} 秒(今の時刻から ${fmtMs(t - n.on)})`;
+});
+onsetView.addEventListener('mouseleave', () => { $('onset-hover').textContent = ''; });
+onsetView.addEventListener('wheel', (e) => {
+  if (!O.win) return;
+  const w = onsetW(), x = e.clientX - onsetView.getBoundingClientRect().left;
+  if (e.ctrlKey || e.metaKey) {
+    e.preventDefault();
+    zoomOnset(Math.exp(Math.max(-1, Math.min(1, e.deltaY * 0.01))), x >= ONSET.LEFT ? onsetT(x, w) : null);
+  } else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+    e.preventDefault();
+    const d = (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) / (w - ONSET.LEFT) * (O.win.t1 - O.win.t0);
+    setOnsetWin(O.win.t0 + d, O.win.t1 + d);
+  }
+}, { passive: false });
+// ボタン・選択肢を使った後も欄に焦点を残す(← → と Enter を欄で受けるため)
+onsetPanel.addEventListener('click', (e) => { if (e.target.closest('button')) onsetPanel.focus({ preventScroll: true }); });
+onsetPanel.addEventListener('change', () => onsetPanel.focus({ preventScroll: true }));
+$('btn-onset').onclick = () => toggleOnset();
+$('onset-close').onclick = () => toggleOnset(false);
+$('onset-prev').onclick = () => stepOnset(-1);
+$('onset-next').onclick = () => stepOnset(1);
+$('onset-order').onchange = () => onsetSync();
+$('onset-ok').onclick = onsetOk;
+$('onset-unclear').onchange = (e) => setOnsetUnclear(e.target.checked);
+$('onset-play-before').onclick = () => playOnset('before');
+$('onset-play-after').onclick = () => playOnset('after');
+$('onset-play-all').onclick = () => playOnset('all');
+$('onset-zoom-in').onclick = () => zoomOnset(0.5);
+$('onset-zoom-out').onclick = () => zoomOnset(2);
+$('onset-zoom-reset').onclick = resetOnsetZoom;
+$('onset-gain').oninput = scheduleOnsetRender;
+window.addEventListener('resize', scheduleOnsetRender);
 
 // ---- ボタン類
 $('btn-retranscribe').onclick = retranscribeProject;

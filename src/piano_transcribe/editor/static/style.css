@@ -182,3 +182,28 @@ footer { padding: 5px 12px; border-top: 1px solid var(--border); color: var(--te
 #retx .hint { color: var(--text-2); font-size: 11px; }
 #retx-detail { color: var(--text-2); font-size: 12px; margin: 10px 0 14px; white-space: pre-wrap; }
 #retx .buttons { display: flex; gap: 8px; justify-content: flex-end; }
+
+/* 発音時刻の確認の欄(ピアノロールの下) */
+#btn-onset.on { border-color: var(--text); background: var(--surface-2); }
+#onset-panel { flex: none; border-top: 1px solid var(--border); padding: 4px 10px 6px; background: var(--surface); outline: none; }
+#onset-panel:focus-within, #onset-panel:focus { box-shadow: inset 0 2px 0 var(--model); }
+#onset-panel[hidden] { display: none; }
+#onset-panel h3 { font-size: 12px; color: var(--text-2); font-weight: 600; margin: 0; }
+.onset-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 3px 0; font-size: 12px; }
+.onset-row button, .onset-row select { font-size: 12px; padding: 2px 8px; }
+.onset-row .sep { width: 6px; }
+.onset-row label { display: flex; align-items: center; gap: 3px; }
+#onset-title { font-weight: 600; font-variant-numeric: tabular-nums; }
+#onset-close { margin-left: auto; }
+.muted { color: var(--text-2); font-variant-numeric: tabular-nums; }
+#onset-view { position: relative; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: #fff; cursor: crosshair; user-select: none; }
+#onset-canvas { display: block; width: 100%; }
+#onset-cursor { position: absolute; top: 0; height: 270px; width: 2px; background: var(--user); pointer-events: none; }
+#onset-cursor[hidden] { display: none; }
+#onset-cands { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 5px 0 2px; align-items: center; }
+.onset-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 9px; border-radius: 999px; font-variant-numeric: tabular-nums; }
+.onset-chip:disabled { color: var(--text); }
+.onset-chip .key { color: var(--text-2); font-size: 11px; }
+.onset-chip .line { width: 16px; height: 0; border-top: 2px dashed; flex: none; }
+.onset-chip .line.solid { border-top-style: solid; border-top-width: 3px; }
+.onset-chip .line.dotted { border-top-style: dotted; border-top-width: 3px; }

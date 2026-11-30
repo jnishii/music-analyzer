@@ -48,6 +48,7 @@
   </label>
   <label><input id="show-roll" type="checkbox" checked>モデルの出力</label>
   <label><input id="show-cand" type="checkbox">見落としの候補</label>
+  <button id="btn-onset" title="T: 選んだ音の発音時刻を、拡大した波形とスペクトログラムで確かめて直す">発音時刻の確認</button>
   <div class="group">
     <button id="btn-refine-sel" title="R">選択した音を再調整</button>
     <button id="btn-refine-all" title="Shift+R">修正した音をすべて再調整</button>
@@ -98,6 +99,47 @@
   </aside>
   <div id="center">
     <div id="roll-wrap"><canvas id="roll"></canvas></div>
+    <section id="onset-panel" hidden tabindex="-1" aria-label="発音時刻の確認">
+      <div class="onset-row head">
+        <h3>発音時刻の確認</h3>
+        <label>並び
+          <select id="onset-order" title=". と , で移る音の並び">
+            <option value="all">すべての音(時刻順)</option>
+            <option value="edited">人が追加・修正した音</option>
+            <option value="weak">録音に手がかりのなかった音</option>
+            <option value="diff">楽譜との違いのある音</option>
+            <option value="unchecked">未確認の音だけ</option>
+          </select>
+        </label>
+        <button id="onset-prev" title=",">‹ 前</button>
+        <button id="onset-next" title=".">次 ›</button>
+        <span id="onset-title"></span>
+        <span id="onset-progress" class="muted"></span>
+        <button id="onset-close" title="T">閉じる</button>
+      </div>
+      <div id="onset-empty" class="note">ピアノロールで音を1つ選ぶと、その音の発音の前後を拡大して表示します(<kbd>.</kbd> <kbd>,</kbd> で並びの次・前の音へ)。</div>
+      <div id="onset-body" hidden>
+        <div id="onset-view"><canvas id="onset-canvas"></canvas><div id="onset-cursor" hidden></div></div>
+        <div id="onset-cands"></div>
+        <div class="onset-row">
+          <button id="onset-ok" title="Enter">今のままでよい</button>
+          <label title="評価から除く"><input id="onset-unclear" type="checkbox">判定できない</label>
+          <span class="sep"></span>
+          <button id="onset-play-before">▶ 直前 0.5 秒</button>
+          <button id="onset-play-after">▶ ここから 0.5 秒</button>
+          <button id="onset-play-all">▶ 表示範囲</button>
+          <label><input type="radio" name="onset-play" value="audio" checked>録音だけ</label>
+          <label><input type="radio" name="onset-play" value="note">録音 + この音の合成音</label>
+          <span class="sep"></span>
+          <button id="onset-zoom-out" title="-">－</button>
+          <button id="onset-zoom-in" title="+">＋</button>
+          <button id="onset-zoom-reset" title="0">既定の幅</button>
+          <span id="onset-zoom-info" class="muted"></span>
+          <label class="slider">波形の縦<input id="onset-gain" type="range" min="1" max="30" step="0.5" value="1"></label>
+          <span id="onset-hover" class="muted"></span>
+        </div>
+      </div>
+    </section>
     <div id="score-panel" hidden>
       <section class="pane"><h3>元の楽譜</h3><div class="sheet" id="sheet-orig"></div></section>
       <section class="pane"><h3>MIDI から書き起こした楽譜</h3><div class="sheet" id="sheet-perf"></div></section>
@@ -145,6 +187,10 @@
         <li>左の鍵盤をクリック その音を鳴らす</li>
         <li>ペダルの帯: 空いた所をダブルクリック 区間を追加(0.5 秒) / クリック 選択 / ドラッグ 移動 / 両端をドラッグ 伸縮 /
           <kbd>Delete</kbd> 削除 / <kbd>R</kbd> 再調整(重なった区間は1つにまとまる)</li>
+        <li><kbd>T</kbd> 発音時刻の確認の欄を開く / 閉じる。欄では <kbd>.</kbd> / <kbd>,</kbd> 並びの次 / 前の音、
+          クリック その位置を発音時刻に(候補の線の近くなら候補の時刻)、<kbd>1</kbd>〜<kbd>3</kbd> 候補を選ぶ、
+          <kbd>←</kbd><kbd>→</kbd> ±1ms(<kbd>Shift</kbd> で ±10ms。欄に焦点があるとき)、<kbd>Enter</kbd> 今のままでよい、
+          <kbd>+</kbd> / <kbd>-</kbd> / <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+ホイール 拡大縮小、<kbd>0</kbd> 既定の幅(前後 0.4 秒)</li>
       </ul>
     </section>
   </aside>
