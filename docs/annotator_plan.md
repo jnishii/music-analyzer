@@ -47,6 +47,8 @@
 | T26 | T24・T25 の結果を提案に反映する(信頼度を検証の段に、後ろの音とつなぐ提案をやめる、まとめて当てはめるのは確かなものだけ) | T24, T25 | Opus | 完了 |
 | T27 | ベロシティの楽譜上の役割ごとの偏りと補正の評価(PEDB) | T24 | Opus | 完了 |
 | T28 | 抜けの提案に文脈の理由(和音の内声・同じ音高が鳴っている途中)、手がかりのない抜けは「演奏どおり」を勧める | T26 | Opus | 完了 |
+| T29 | 局所テンポの推定の改良(曲末のリタルダンドなど。note_table) | — | Opus | 作業中 |
+| T30 | 楽譜上の役割(和音の中の位置・同時の数)を music_io に置き、note_table の列と annotator で使う | T27 | Sonnet | 作業中 |
 
 上から順に進める。依存がすべて `完了` のタスクから選ぶ。
 
@@ -861,3 +863,46 @@ T24 の案(docs/missing_recovery_evaluation.md「annotator に入れるならど
 作業記録
 - 2026-12-03 完了(Opus)。diff に context(inner, sounding)と recommend('add' / 'performance')を足した。A キーは今までどおり提案を当てはめる
   (勧める判定を変えても、キーの意味は変えない)。「同じ音高が鳴っている途中」の判定はモデルの音(人の修正後の音)で行う
+
+## T29 局所テンポの推定の改良
+
+背景: note_table の局所テンポは、拍位置ごとの出来事の時刻に、前後 4 拍(half_beats)の三重立方重みの局所線形回帰を当てて求める。
+窓が固定なので、曲末の急なリタルダンドやフェルマータに追従できず、最後の数小節のタイミングのずれ(timing_dev_ms)が過大になる
+(CLAUDE.md の既知の問題)。終止の前は目的 3 で最も見たい場所なので、ここで読み違えると分析を誤る。
+
+難しさ: 局所テンポには正解がない。テンポの曲線が細かく追いすぎると timing_dev はすべて 0 になり意味を失い、粗すぎると
+テンポの変化がずれとして残る。「ゆっくりした変化はテンポ、速い変化はタイミングのずれ」の分け方を、根拠のある基準で決める。
+
+仕様
+- scripts/performance/eval_local_tempo.py: 人手の match から作る出来事の時刻(note_table と同じ)で、テンポの推定法を比べる。基準は少なくとも
+  - 出来事を1つずつ抜いて、その時刻を残りから予測する誤差(1つ抜きの交差検証。曲全体・曲末の数小節・終止の前後で別に)
+  - 曲末・フェルマータの前後で timing_dev_ms が系統的に偏っていないか(符号のそろったずれ)
+  - テンポの曲線の滑らかさ(細かく追いすぎていないか)と、今の方法との timing_dev の相関(全体ではほぼ保たれるべき)
+- 比べる方法: 今の方法(half 2・4・8)、窓の幅を場所ごとに変える方法(残差や交差検証で決める可変窓)、端での片側の扱いの改良、
+  局所2次、平滑化スプライン(滑らかさは交差検証で)など。最も素直で効くものを選ぶ
+- 調整は DEV_PIECES(scripts/performance/eval_alignment.py)の曲で行い、TEST で報告する
+- 選んだ方法を note_table.local_fit(か、その呼び出し)に入れる。既定を変えるなら、今の方法も引数で選べるように残す
+  (make_note_tables.py の --half などと整合させる)。plot_tempo.py で曲末の様子を図で確かめる(図はコミットしない)
+- 結果を docs/local_tempo_evaluation.md に書く(方法・数字・結論・残した問題)
+
+完了条件
+- [ ] DEV で決め、TEST で報告した比較の数字
+- [ ] 曲末(インヴェンション1番など、リタルダンドの強い演奏)で timing_dev の過大が減ったことを数字と図で確認
+- [ ] note_table に入れ、検査が通る(新しい検査: 急なリタルダンドの合成データで、曲末のずれが小さいこと)
+
+## T30 楽譜上の役割の列
+
+T27(docs/velocity_role_evaluation.md「annotator・note_table に入れるならどう入れるか」)の案を入れる。楽譜分析(目的 1・3)の最初の列。
+
+仕様
+- music_io に score_roles(score) を置く(scripts/transcribe/eval_velocity_role.py の score_roles を移す。楽譜の stime・staff・pitch・kind だけを使う。
+  load_musicxml と pedb.load_fmt3x のどちらの score でも動く)。戻り値は音符ID -> {role: top / inner / bottom / single, nsim: 同時に始まる音の数,
+  staff_role: 同じ譜表の中での位置}。装飾音(kind が chord 以外)は含めない。eval_velocity_role.py はこれを使うように直す(数字が変わらないこと)
+- note_table に列 chord_role・chord_size・staff_role を足す(装飾音は空)。COLS の順は pitch の近く。値は英語の短い記号(既存の列に合わせる)
+- annotator の score.py の「和音の内声」(T28)を score_roles の inner に置き換える(定義は同じ: 3 音以上で最高音・最低音でない)
+- 依存の向き(tests/test_dependencies.py)を守る
+
+完了条件
+- [ ] 検査: score_roles(和音・単音・両手・装飾音・同じ音高の重複)、note_table の列、annotator の検査が通る
+- [ ] eval_velocity_role.py の要約の数字が移す前と同じ
+- [ ] README の表の列の説明を更新
