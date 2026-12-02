@@ -37,7 +37,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'src'))
-from music_io import midi, musicxml, pedb  # noqa: E402
+from music_io import midi, musicxml, pedb, roles  # noqa: E402
 from piano_transcribe import evaluate as ev  # noqa: E402
 
 DEV_PIECES = ['bac-inv001', 'chp-etd003', 'moz-snt331-1', 'chp-nct002', 'deb-pld108', 'bet-snt014-1', 'sch-knd007']
@@ -47,27 +47,14 @@ BIG = 10   # 和音内の差を見る組の、正解の差の下限
 
 # ---------------------------------------------------------------- 音ごとの表
 
+JP = {'single': '単音', 'top': '最高音', 'inner': '内声', 'bottom': '最低音'}
+
+
 def score_roles(score):
-    """楽譜の音符ID -> 役割の dict。装飾音を除き、同じ時刻・同じ音高の重複は1つと数える"""
-    at, at_staff = {}, {}
-    for n in score.values():
-        if n['kind'] == 'chord':
-            at.setdefault(n['stime'], set()).add(n['pitch'])
-            at_staff.setdefault((n['stime'], n['staff']), set()).add(n['pitch'])
-
-    def pos(ps, p):
-        if len(ps) == 1:
-            return '単音'
-        return '最高音' if p == max(ps) else '最低音' if p == min(ps) else '内声'
-
-    res = {}
-    for i, n in score.items():
-        if n['kind'] != 'chord':
-            continue
-        ps = at[n['stime']]
-        res[i] = dict(role=pos(ps, n['pitch']), staff=int(n['staff']), nsim=len(ps),
-                      srole=pos(at_staff[(n['stime'], n['staff'])], n['pitch']), stime=n['stime'])
-    return res
+    """楽譜の音符ID -> 役割の dict(music_io.roles の結果を、この評価の列の名前と日本語の役割名にしたもの)"""
+    return {i: dict(role=JP[r['role']], staff=int(score[i]['staff']), nsim=r['nsim'],
+                    srole=JP[r['staff_role']], stime=score[i]['stime'])
+            for i, r in roles.score_roles(score).items()}
 
 
 def perf_rows(root, frames, p):

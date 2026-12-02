@@ -16,7 +16,7 @@
 import numpy as np
 
 from alignment import align, notation
-from music_io import musicxml
+from music_io import musicxml, roles
 
 from .. import refine
 
@@ -48,10 +48,7 @@ def analyze(xml_path, notes, out):
     rows, miss = align.align(tpqn, score, dups, arr)
     diffs, place, orig_kind, measures, tpqn, tm = notation.compare(xml_path, rows, miss)
     beat_to_time = lambda b: float(np.interp(b, tm.b, tm.t)) if len(tm.b) > 1 else 0.0
-    chords = {}   # 楽譜の同じ時刻の音の高さ(和音の内声かを見る。eval_missing_recovery.py と同じ)
-    for n in score.values():
-        if n['kind'] == 'chord':
-            chords.setdefault(n['stime'], []).append(n['pitch'])
+    chord_roles = roles.score_roles(score)   # 楽譜の同じ時刻の音の中での位置(和音の内声かを見る)
 
     out_diffs = []
     for d in diffs:
@@ -68,9 +65,7 @@ def analyze(xml_path, notes, out):
             conf = next(c for lim, c in ADD_BY_EVIDENCE if e < lim)
             # 文脈(T24: 弾かれていない側に効く手がかり)。和音の内声は奏者が省きやすく、同じ音高の音が鳴っている途中は
             # 打ち直しが録音に出にくい
-            sn = score.get(d['ids'][0])
-            ch = sorted(chords.get(sn['stime'], [p])) if sn else [p]
-            inner = len(ch) >= 3 and ch[0] < p < ch[-1]
+            inner = chord_roles.get(d['ids'][0], {}).get('role') == 'inner'
             sounding = bool(np.any((sk[:, 2] == p) & (sk[:, 0] < pred - 0.03) & (sk[:, 1] > pred)))
             ctx = [x for x, c in (('和音の内声', inner), ('同じ音高の音が鳴っている途中', sounding)) if c]
             item.update(key='missing:' + d['ids'][0], time=t, confidence=conf,

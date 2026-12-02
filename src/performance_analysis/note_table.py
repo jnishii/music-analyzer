@@ -6,14 +6,15 @@ import csv
 
 import numpy as np
 
-from music_io import pedb
+from music_io import pedb, roles
 from score_analysis import melody
 
 from alignment import align
 
-COLS = ['performance', 'note_id', 'bar', 'beat', 'staff', 'voice', 'pitch', 'pitch_name', 'dur_beats', 'ornament',
-        'melody', 'status', 'n_perf_notes', 'onset', 'offset', 'velocity', 'velocity_z', 'local_tempo_bpm',
-        'timing_dev_ms', 'event_dev_ms', 'chord_async_ms', 'articulation']
+COLS = ['performance', 'note_id', 'bar', 'beat', 'staff', 'voice', 'pitch', 'pitch_name',
+        'chord_role', 'chord_size', 'staff_role', 'dur_beats', 'ornament', 'melody', 'status', 'n_perf_notes',
+        'onset', 'offset', 'velocity', 'velocity_z', 'local_tempo_bpm', 'timing_dev_ms',
+        'event_dev_ms', 'chord_async_ms', 'articulation']
 
 
 def local_fit(x, y, x0, half):
@@ -83,6 +84,7 @@ def analyze_match(perf, tpqn, score, dups, match, missing, half_beats=4.0):
     vmu, vsd = vel_all.mean(), vel_all.std() or 1.0
 
     mel = melody.top_voice(score)
+    role = roles.score_roles(score)
 
     rows = []
     for nid, n in sorted(score.items(), key=lambda kv: (kv[1]['stime'], kv[1]['pitch'] or 0)):
@@ -97,7 +99,8 @@ def analyze_match(perf, tpqn, score, dups, match, missing, half_beats=4.0):
         r = dict(performance=perf, note_id=nid, bar=n['bar'], beat=s / tpqn, staff=n['staff'],
                  voice=n['voice'], pitch=n['pitch'], pitch_name=n['pitch_name'],
                  dur_beats=n['dur_ticks'] / tpqn, ornament=n['ornament'],
-                 melody=int(nid in mel),
+                 melody=int(nid in mel), chord_role=role.get(nid, {}).get('role'),
+                 chord_size=role.get(nid, {}).get('nsim'), staff_role=role.get(nid, {}).get('staff_role'),
                  status=status, n_perf_notes=len(ps))
         if ps:
             main = [p for p in ps if p['status'] == 0] or ps

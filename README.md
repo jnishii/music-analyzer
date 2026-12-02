@@ -14,6 +14,7 @@ src/
     audio.py             WAVの読み込み、標本化周波数の変換、WAV 以外の録音の変換(ffmpeg)、SHA-1
     pedb.py              PEDB の読み込み(fmt3x, match, 演奏名 -> 曲名)
     musicxml.py          MusicXML の読み込み(fmt3x と同じ形。PEDB の全曲で fmt3x と照合済み)、音符に色を付けた書き出し
+    roles.py             楽譜上の役割(同じ時刻に始まる音の中での位置と数。和音の最高音・内声・最低音・単音)
   alignment/             楽譜と演奏の対応付け(共通の土台)      依存: music_io
     align.py             演奏の音と楽譜の音の対応付け(matchファイルと同じ形で出力)
     notation.py          違い(抜け・余分・弾き間違い・リズム)と、演奏を楽譜に書き起こす。Verovio での描画
@@ -101,6 +102,8 @@ python3 scripts/performance/align_midi.py --midi 演奏.mid --fmt3x 楽譜_fmt3x
 python3 scripts/performance/eval_alignment.py --source midi --split test    # 対応付けの評価
 python3 scripts/performance/compare_note_tables.py output/note_tables_kong  # 自動の表と人手の表の比較
 python3 scripts/performance/plot_tempo.py bac-inv001-o-p1 bac-inv001-s-p1 bac-inv001-o-p2 bac-inv001-s-p2
+# 表の楽譜上の役割の列(装飾音は空): chord_role = 同じ時刻に始まる音の中の位置(single 単音 / top 最高音 / inner 内声 / bottom 最低音)、
+#   chord_size = 同じ時刻に始まる音の数、staff_role = 同じ譜表の中だけで見た位置(記号は chord_role と同じ)
 
 python3 -m pytest tests
 ```
