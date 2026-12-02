@@ -8,7 +8,7 @@
   抜け       楽譜から予測した時刻の ±100ms で、その音高の発音の手がかりを探す(refine.find_onset)。
              足す音の発音時刻・ベロシティ(方法 A)・離鍵を提案する。手がかりの強さを信頼度とする
   余分       再検出(同じ音高の直前の音が 30ms 以内に終わっている)/ 倍音(1〜2 オクターブ・12度下の音が ±50ms)/
-             その他 に分け、削除を提案する。信頼度は検証での正しさ
+             その他 に分け、削除を提案する(すぐ前後に同じ高さの音があれば、その音とつなぐ提案)。信頼度は検証での正しさ
   弾き間違い 楽譜の音高と弾いた音高のどちらに発音の手がかりが強いかを比べ、楽譜の音高への変更を提案する
   リズム     提案なし(演奏の表現として扱う)
 """
@@ -61,12 +61,21 @@ def analyze(xml_path, notes, out):
         elif d['kind'] == 'extra':
             j = int(d['row'])
             on, pch = sk[j, 0], sk[j, 2]
-            redet = np.any((sk[:, 2] == pch) & (sk[:, 0] < on - 0.03) & (sk[:, 1] >= on - 0.03))
+            prev = np.flatnonzero((sk[:, 2] == pch) & (sk[:, 0] < on - 0.03) & (sk[:, 1] >= on - 0.03))
             harm = np.any(np.isin(pch - sk[:, 2], [12, 19, 24]) & (np.abs(sk[:, 0] - on) <= 0.05))
-            cat = 'redetect' if redet else ('harmonic' if harm else 'other')
+            cat = 'redetect' if len(prev) else ('harmonic' if harm else 'other')
             item.update(key='extra:' + nid(j), time=float(on), note_id=nid(j), confidence=DELETE_PRECISION[cat],
                         reason=f'{DELETE_LABEL[cat]}(検証で削除が正しかった割合 {DELETE_PRECISION[cat]:.0%})',
                         suggestion=dict(action='delete', label='この音を消す'))
+            # 1つの音が割れたもの: 消すだけでなく、前後の同じ音とつなぐ(前の音が楽譜に対応していれば前に、
+            # 後ろの音が対応していれば後ろに。つなぐと最初の音の発音と、最後の音の離鍵の1音になる)
+            nxt = np.flatnonzero((sk[:, 2] == pch) & (sk[:, 0] > on) & (sk[:, 0] <= sk[j, 1] + 0.03))
+            if len(prev):
+                k = int(prev[np.argmax(sk[prev, 0])])
+                item['suggestion'] = dict(action='merge', label='前の音とつなぐ', into=nid(k))
+            elif len(nxt):
+                k = int(nxt[np.argmin(sk[nxt, 0])])
+                item['suggestion'] = dict(action='merge', label='後ろの音とつなぐ', into=nid(k))
         elif d['kind'] == 'pitch':
             j = int(d['row'])
             on, played = sk[j, 0], int(sk[j, 2])

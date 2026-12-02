@@ -65,8 +65,8 @@ button.primary:disabled { border-color: var(--border); color: var(--muted); }
 .slider input { width: 80px; }
 label { color: var(--text-2); user-select: none; }
 main { flex: 1; display: flex; min-height: 0; }
-#center { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-#roll-wrap { flex: 1; position: relative; min-width: 0; min-height: 200px; }
+#center { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+#roll-wrap { flex: 1; position: relative; min-width: 0; min-height: 160px; }
 /* 1段の楽譜(波形の上)。#strip-view の左端はピアノロールの鍵盤の右端(KEYW)に揃える */
 #strip { position: relative; flex: none; height: 136px; background: #fff; border-bottom: 1px solid var(--border); }
 #strip .strip-label { position: absolute; left: 8px; top: 48px; font-size: 10px; color: var(--text-2); }
@@ -132,6 +132,13 @@ dd { margin: 0; font-variant-numeric: tabular-nums; }
 .sw.weak { border: 1.5px dashed var(--weak); background: rgba(235, 104, 52, .5); }
 .note { color: var(--text-2); font-size: 12px; margin: 6px 0 0; }
 .keys li { margin: 4px 0; color: var(--text-2); font-size: 12px; }
+details.help { margin-top: 14px; }
+details.help > summary { font-size: 12px; color: var(--text-2); font-weight: 600; cursor: pointer; margin-bottom: 6px; }
+details.help > summary .muted { font-weight: 400; font-size: 11px; }
+.keys-area { border-left: 3px solid transparent; padding: 2px 0 2px 6px; margin: 2px 0 6px -9px; border-radius: 2px; transition: background .15s; }
+.keys-area h3 { font-size: 11px; font-weight: 600; color: var(--text); margin: 0 0 2px; }
+.keys-area.hot { border-left-color: #2a78d6; background: #eef4fc; }
+#strip-view g.note.play, .sheet g.note.play { color: #2a78d6; fill: #2a78d6; }
 kbd {
   font: 11px ui-monospace, monospace; border: 1px solid var(--border); border-bottom-width: 2px;
   border-radius: 4px; padding: 0 4px; background: #fff; color: var(--text);

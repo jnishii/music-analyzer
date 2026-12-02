@@ -66,6 +66,7 @@ def count_edits(notes, candidates, model_notes, model_cands, judgments=None, ons
         remaining_candidates=len(candidates),
         refined=sum(1 for n in edited if n.get('refined') and not n.get('weak')),
         no_evidence=sum(1 for n in notes if n.get('weak')),
+        merged=sum(1 for n in notes if n.get('merged')),   # 割れた音をつないだ音(T22)
         judgments=by_judgment,
         judgment_total=sum(sum(v.values()) for v in by_judgment.values()),
         onset_checks=len(onset_checks or []),

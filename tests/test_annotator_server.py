@@ -578,3 +578,21 @@ def test_照合で音符の対応と1段の楽譜が返る(annotator_server):
     svg = r['strip_svg']
     assert svg.count('<svg') >= 1 and 'id="n-P1-1-1"' in svg and 'id="n-P1-1-2"' in svg
     assert 'id="n-P1-1-1"' in r['original_svg']   # ページの楽譜でも音符を探せる
+
+
+def test_割れた音は前の音とつなぐ提案になる(annotator_server):
+    """余分の音のすぐ前後に同じ高さの音があれば、消すのでなくその音とつなぐ提案(T22)"""
+    import importlib.util
+    if not (importlib.util.find_spec('music21') and importlib.util.find_spec('verovio')):
+        pytest.skip('music21 と verovio が必要')
+    make_project(annotator_server.root, 'mg')
+    st, raw = annotator_server.request('POST', '/api/projects/mg/score?name=t.xml', VIEW_SCORE.encode('utf-8'))
+    assert st == 200, raw
+    notes = [dict(id='m0', on=0.1, off=0.3, pitch=60, vel=60), dict(id='m1', on=0.31, off=0.5, pitch=60, vel=40),
+             dict(id='m2', on=0.6, off=1.0, pitch=64, vel=60)]
+    st, r = annotator_server.json('POST', '/api/projects/mg/compare', dict(notes=notes))
+    assert st == 200, r
+    ex = [d for d in r['diffs'] if d['kind'] == 'extra']
+    assert len(ex) == 1 and ex[0]['suggestion']['action'] == 'merge'
+    # 余分とされた方と、つなぐ相手は、割れた2つの音
+    assert {ex[0]['note_id'], ex[0]['suggestion']['into']} == {'m0', 'm1'}

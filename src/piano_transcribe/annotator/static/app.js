@@ -414,6 +414,7 @@ function render() {
   }
   drawTimeGrid(false);
   if (S.showRoll && S.roll) drawRoll();
+  drawMeasureLines();
   const t1 = tOf(W);
   // 見落としの候補
   if (S.showCand) {
@@ -469,6 +470,7 @@ function render() {
     ctx2.fillRect(Math.round(xc), 0, 1.5, H);
   }
   onsetPlayCursor();
+  markScoreNotes();
   updateStrip();
 }
 
@@ -489,6 +491,25 @@ function drawTimeGrid() {
   const st = timeStep();
   ctx2.fillStyle = COLOR.grid;
   for (let t = Math.ceil(S.view.t0 / st) * st; t < tOf(W); t += st) ctx2.fillRect(Math.round(xOf(t)), TOP, 1, rollBottom() - TOP);
+}
+
+// 小節の始めの縦線(照合で求めた小節の時刻)と、ピアノロールの上端の小節番号
+const MEASURE_COLOR = 'rgba(98, 80, 214, .45)';
+function drawMeasureLines() {
+  if (!S.score || !S.measures.length) return;
+  const t1 = tOf(W);
+  ctx2.font = '10px "Hiragino Sans", sans-serif'; ctx2.textBaseline = 'top';
+  let lastX = -Infinity;
+  for (const m of S.measures) {
+    if (m.t0 < S.view.t0 || m.t0 > t1) continue;
+    const x = Math.round(xOf(m.t0));
+    ctx2.fillStyle = MEASURE_COLOR; ctx2.fillRect(x, TOP, 1, rollBottom() - TOP);
+    if (x - lastX < 24) continue;   // 番号が重なるほど詰まっていれば省く
+    lastX = x;
+    const label = String(m.n), w = ctx2.measureText(label).width + 6;
+    ctx2.fillStyle = 'rgba(255,255,255,.85)'; ctx2.fillRect(x + 1, TOP + 1, w, 13);
+    ctx2.fillStyle = '#6250d6'; ctx2.fillText(label, x + 4, TOP + 2);
+  }
 }
 
 function drawRuler() {
@@ -599,7 +620,9 @@ function restore(js) {
 function undo() { if (S.undo.length) { S.redo.push(snapshot()); restore(S.undo.pop()); } }
 function redoAct() { if (S.redo.length) { S.undo.push(snapshot()); restore(S.redo.pop()); } }
 
-function markEdited(n) { n.edited = true; n.refined = false; n.weak = false; }
+function markEdited(n) { n.edited = true; n.refined = false; n.weak = false; n.mergedOnly = false; }
+// 再調整がまだ要る音(つないだだけの音は、発音もベロシティも元のままなので要らない)
+const needsRefine = (n) => n.edited && !n.refined && !n.mergedOnly;
 
 // ---- 当たり判定
 function hit(x, y) {
@@ -841,6 +864,7 @@ window.addEventListener('keydown', (e) => {
   if (mod) return;
   if (e.key === ' ') { e.preventDefault(); ensureAudio(); player.playing ? player.stop() : player.play(S.cursor); return; }
   if (e.key === 'Home') { e.preventDefault(); rewind(); return; }
+  if (e.key.toLowerCase() === 'm') { e.preventDefault(); mergeNotes([...S.sel]); return; }
   if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); S.pedalSel !== null ? deletePedal() : deleteSelected(); return; }
   if (e.key === 'Enter') { acceptCandidates([...S.sel].filter((id) => S.candidates.some((c) => c.id === id))); return; }
   if (e.key.toLowerCase() === 'r') {
@@ -872,6 +896,38 @@ window.addEventListener('keydown', (e) => {
     updatePanel(); draw();
   }
 });
+
+// 同じ高さの音をつなぐ(1つの音が割れたものを直す)。高さごとに、最初の音に残りをまとめる:
+// 発音・ベロシティは最初の音、離鍵は最後に終わる音。消した音は deleted に残す(モデルの音なら)
+function mergeNotes(ids, quiet = false) {
+  const by = new Map();
+  for (const n of S.notes) if (ids.includes(n.id)) pushMap(by, n.pitch, n);
+  const groups = [...by.values()].filter((g) => g.length > 1);
+  if (!groups.length) { if (!quiet) status('つなぐには、同じ高さの音を2つ以上選んでください。'); return null; }
+  if (!quiet) pushUndo();
+  const gone = new Set();
+  let first = null;
+  for (const g of groups) {
+    g.sort((a, b) => a.on - b.on);
+    const [keep, ...rest] = g;
+    keep.off = Math.max(...g.map((n) => n.off));
+    if (!keep.edited) keep.mergedOnly = true;   // 発音・ベロシティは元のまま(再調整は要らない)。後で動かすと markEdited で外れる
+    keep.edited = true; keep.merged = true;
+    for (const n of rest) {
+      if (isBase(n)) S.deleted.push({ id: n.id, on: n.on, off: n.off, pitch: n.pitch, vel: n.vel, merged_into: keep.id });
+      gone.add(n.id);
+    }
+    first = first || keep;
+  }
+  S.notes = S.notes.filter((n) => !gone.has(n.id));
+  pruneOnsetChecks();
+  if (!quiet) {
+    S.sel = new Set(groups.map((g) => g[0].id));
+    status(`${gone.size} 音を前の音につなぎました(${groups.length} 組)。`);
+    updatePanel(); draw();
+  }
+  return first;
+}
 
 function deleteSelected() {
   if (!S.sel.size) return;
@@ -927,7 +983,7 @@ async function refine(ids) {
   } catch (err) { status('再調整に失敗しました: ' + err.message); }
 }
 const refineSelected = () => refine(S.notes.filter((n) => S.sel.has(n.id)).map((n) => n.id));
-const refineAll = () => refine(S.notes.filter((n) => n.edited && !n.refined).map((n) => n.id));
+const refineAll = () => refine(S.notes.filter(needsRefine).map((n) => n.id));
 
 // ---- 再生
 let actx = null, audioGain = null, synthGain = null;
@@ -1062,7 +1118,8 @@ function updatePanel() {
     const rows = [['音名', `${pitchName(n.pitch)}(${n.pitch})`], ['発音', `${n.on.toFixed(3)} 秒`],
                   ['離鍵', `${n.off.toFixed(3)} 秒`], ['長さ', `${((n.off - n.on) * 1000).toFixed(0)} ms`],
                   ['由来', srcName[n.src] + (isBase(n) && n.edited ? '(修正)' : '')],
-                  ['再調整', n.refined ? (n.weak ? '手がかりなし' : `済み(手がかり ${n.evidence.toFixed(2)})`) : '未']];
+                  ['再調整', n.refined ? (n.weak ? '手がかりなし' : `済み(手がかり ${n.evidence.toFixed(2)})`)
+                    : n.mergedOnly ? '不要(つないだだけ)' : '未']];
     for (const [k, v] of rows) { info.insertAdjacentHTML('beforeend', `<dt>${k}</dt><dd></dd>`); info.lastElementChild.textContent = v; }
     vel.disabled = false; vel.value = n.vel;
   } else {
@@ -1077,7 +1134,7 @@ function updatePanel() {
     [S.start ? '修正した出発点の音' : '修正したモデルの音']: S.notes.filter((n) => isBase(n) && n.edited).length,
     '削除': S.deleted.length,
     '未確認の候補': S.candidates.length,
-    '再調整が未': S.notes.filter((n) => n.edited && !n.refined).length,
+    '再調整が未': S.notes.filter(needsRefine).length,
     '手がかりなし': S.notes.filter((n) => n.weak).length,
   };
   // 保存したときの、モデルの出力との比較(meta.json の edits。保存するたびに数え直される)
@@ -1520,6 +1577,10 @@ function drawWave() {
   if (S.pedalSel !== null) spans.push(S.pedal[S.pedalSel]);
   ctx2.fillStyle = 'rgba(237, 161, 0, .22)';
   for (const [a, b] of spans) ctx2.fillRect(xOf(a), y0, Math.max(2, (b - a) * S.view.pps), h - 1);
+  if (S.score && S.measures.length) {
+    ctx2.fillStyle = MEASURE_COLOR;
+    for (const m of S.measures) { const x = Math.round(xOf(m.t0)); if (x >= KEYW && x <= W) ctx2.fillRect(x, y0, 1, h); }
+  }
   if (!S.peaks) return;
   // 縦の倍率: ×1 は録音のほぼ全体(山の 99.5%)が収まる。×4・×16 は弱い音を見るため。収まらない所は上下の端を赤くする。
   // dB は録音全体の最大からの dB(-40dB で 0)で、強い音の山と弱い音を一度に見る
@@ -1596,15 +1657,14 @@ async function compareScore() {
 const SPLIT_KEY = 'annotator.pageRatio';
 const pageRatio = () => { const v = parseFloat(localStorage.getItem(SPLIT_KEY)); return Number.isFinite(v) ? Math.min(0.85, Math.max(0.1, v)) : 0.35; };   // 既定: ピアノロール(目盛り・波形・ペダルを含む)が約 2/3
 function layoutSplit() {
-  const panel = $('score-panel');
-  if (panel.hidden) return;
+  // 発音時刻の確認の欄を開いている間は、ページの楽譜を隠す(縦に収まらず、下の状態の行に重なるので)
+  const panel = $('score-panel'), show = S.score && $('show-page').checked && $('onset-panel').hidden;
+  panel.hidden = !show; $('split').hidden = !show;
+  if (!show) return;
   const c = $('center'), fixed = [$('strip'), $('onset-panel'), $('split')].reduce((a, e) => a + (e.hidden ? 0 : e.offsetHeight), 0);
   panel.style.height = Math.round((c.clientHeight - fixed) * pageRatio()) + 'px';
 }
 function showScorePanel() {
-  const show = S.score && $('show-page').checked;
-  $('score-panel').hidden = !show;
-  $('split').hidden = !show;
   $('strip').hidden = !S.score || !$('show-strip').checked || !STRIP.svg;
   $('diff-empty').hidden = S.score;
   $('diff-tools').hidden = !S.score;
@@ -1732,6 +1792,14 @@ async function applySuggestion(d, quiet = false) {
   } else if (sg.action === 'set_pitch') {
     const n = S.notes.find((x) => x.id === d.note_id);
     if (n) { n.pitch = sg.pitch; markEdited(n); n.from_diff = d.key; }
+  } else if (sg.action === 'merge') {   // 割れた音: 前後の同じ音とつなぐ(相手がもうなければ、この音を消すだけ)
+    const other = S.notes.find((x) => x.id === sg.into), n = S.notes.find((x) => x.id === d.note_id);
+    if (other && n) { const k = mergeNotes([other.id, n.id], true); if (k) k.from_diff = d.key; }
+    else if (n) {
+      if (isBase(n)) S.deleted.push({ id: n.id, on: n.on, off: n.off, pitch: n.pitch, vel: n.vel, from_diff: d.key });
+      S.notes = S.notes.filter((x) => x.id !== d.note_id);
+      pruneOnsetChecks();
+    }
   }
   S.judg[d.key] = { status: 'fixed', kind: d.kind, measure: d.measure, desc: d.desc, action: sg.action, at: new Date().toISOString() };
   if (quiet) return;
@@ -1744,9 +1812,9 @@ async function applySuggestion(d, quiet = false) {
 async function applyShown() {
   const ds = shownDiffs().filter((d) => d.suggestion && !S.judg[d.key]);
   if (!ds.length) { status('当てはめられる未判定の提案がありません。'); return; }
-  const n = { add: 0, delete: 0, set_pitch: 0 };
+  const n = { add: 0, delete: 0, set_pitch: 0, merge: 0 };
   ds.forEach((d) => n[d.suggestion.action]++);
-  if (!confirm(`一覧に出ている未判定の提案 ${ds.length} 件を当てはめます(足す ${n.add}、消す ${n.delete}、音高を直す ${n.set_pitch})。\n` +
+  if (!confirm(`一覧に出ている未判定の提案 ${ds.length} 件を当てはめます(足す ${n.add}、消す ${n.delete}、つなぐ ${n.merge}、音高を直す ${n.set_pitch})。\n` +
                '提案は検証で 7〜9 割程度しか正しくありません。よろしいですか?')) return;
   pushUndo();
   for (const d of ds) await applySuggestion(d, true);
@@ -1833,7 +1901,7 @@ const pushMap = (m, k, v) => { if (!m.has(k)) m.set(k, []); m.get(k).push(v); };
 function setLinks(links) {
   LINK.list = links || []; LINK.byNote = new Map(); LINK.byScore = new Map();
   for (const l of LINK.list) { pushMap(LINK.byNote, l.n, l.s); pushMap(LINK.byScore, l.s, l.n); }
-  STRIP.seq = -1; STRIP.selKey = '';
+  STRIP.seq = -1; STRIP.selKey = ''; playKey = '';   // 楽譜の SVG を描き直すので、色を付け直す
 }
 
 function setStrip(text) {
@@ -1901,7 +1969,13 @@ function updateStrip() {
   const st = STRIP.svg.style;
   st.width = STRIP.vbW * k + 'px'; st.height = STRIP.vbH * k + 'px';
   st.left = left + 'px'; st.top = (STRIP_H - STRIP.vbH * k) / 2 + 'px';
-  // 選んだ音に対応する音符の強調
+  drawLinks();
+}
+
+// 楽譜の音符の色: 選んだ音に対応する音符(オレンジ)と、再生中に鳴っている音の音符(青)。1段の楽譜とページの元の楽譜
+function markScoreNotes() {
+  if (!S.score) return;
+  markPlaying();
   const selKey = [...S.sel].join(',');
   if (selKey !== STRIP.selKey) {
     STRIP.selKey = selKey;
@@ -1913,7 +1987,20 @@ function updateStrip() {
       }
     }
   }
-  drawLinks();
+}
+
+// 再生中に鳴っている音(発音から離鍵まで)に対応する楽譜の音符を青くする(1段の楽譜とページの元の楽譜)
+let playKey = '';
+function markPlaying() {
+  const t = S.cursor;
+  const ids = player.playing ? S.notes.filter((n) => n.on <= t && t < n.off).flatMap((n) => LINK.byNote.get(n.id) || []) : [];
+  const key = ids.join(',');
+  if (key === playKey) return;
+  playKey = key;
+  for (const box of [$('strip-view'), $('sheet-orig')]) {
+    for (const g of box.querySelectorAll('g.note.play')) g.classList.remove('play');
+    for (const sid of ids) { const g = box.querySelector(`[id="n-${CSS.escape(sid)}"]`); if (g) g.classList.add('play'); }
+  }
 }
 
 // 楽譜の音符(帯の下端)と演奏の音の発音時刻(目盛りの上端)を結ぶ線
@@ -2632,7 +2719,23 @@ $('split').addEventListener('pointerdown', (e) => {
   sp.addEventListener('pointermove', move); sp.addEventListener('pointerup', up);
 });
 $('split').addEventListener('dblclick', () => { localStorage.removeItem(SPLIT_KEY); resize(); });
+// 右の「操作」の欄で、マウスのある場所の欄を強調する
+let hotArea = null;
+function setHotArea(a) {
+  if (a === hotArea) return;
+  hotArea = a;
+  for (const el of document.querySelectorAll('.keys-area')) el.classList.toggle('hot', el.dataset.area === a);
+}
+canvas.addEventListener('mousemove', (e) => {
+  const y = e.clientY - canvas.getBoundingClientRect().top;
+  setHotArea(y < PEDAL_Y ? 'wave' : y < TOP ? 'pedal' : 'roll');
+});
+for (const [id, a] of [['strip', 'score'], ['score-panel', 'score'], ['diff-aside', 'diffs'], ['onset-panel', 'onset']]) {
+  $(id).addEventListener('mouseenter', () => setHotArea(a));
+}
+for (const id of ['roll', 'strip', 'score-panel', 'diff-aside', 'onset-panel']) $(id).addEventListener('mouseleave', () => setHotArea(null));
 $('btn-rewind').onclick = rewind;
+$('btn-merge').onclick = () => mergeNotes([...S.sel]);
 $('btn-vzoom-in').onclick = () => vzoom(1.25);
 $('btn-vzoom-out').onclick = () => vzoom(1 / 1.25);
 $('btn-vfit').onclick = () => { fitPitch(); draw(); };
