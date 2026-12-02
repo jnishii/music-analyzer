@@ -1727,9 +1727,17 @@ function renderDetail() {
   box.querySelector('.title').textContent = `${KIND_LABEL[d.kind]} ${d.measure}小節: ${d.desc}` + (j ? `(${JUDG_LABEL[j.status]})` : '');
   box.querySelector('.why').textContent = d.reason;
   const acts = box.querySelector('.acts');
-  const btn = (label, title, fn) => { const b = document.createElement('button'); b.textContent = label; b.title = title; b.onclick = fn; acts.appendChild(b); };
+  const btn = (label, title, fn, rec) => {
+    const b = document.createElement('button'); b.textContent = label + (rec ? '・おすすめ' : ''); b.title = title; b.onclick = fn;
+    if (rec) b.classList.add('rec');
+    acts.appendChild(b);
+  };
+  // 録音に手がかりのない抜けは、足して正しいのが約 3 割なので「演奏どおり」を先に勧める(T24・T28)
+  const recPerf = d.recommend === 'performance';
+  const perf = () => btn('演奏どおり(O)', '奏者がそのように弾いた。MIDI は直さない', () => judge(d, 'performance'), recPerf);
+  if (recPerf) perf();
   if (d.suggestion) btn(d.suggestion.label + '(A)', '採譜の誤りとして、提案どおりに MIDI を直す', () => applySuggestion(d));
-  btn('演奏どおり(O)', '奏者がそのように弾いた。MIDI は直さない', () => judge(d, 'performance'));
+  if (!recPerf) perf();
   btn('不明(U)', '録音を聴いても判断できない', () => judge(d, 'unknown'));
   btn('前後を再生(P)', '録音と MIDI をこの付近で再生する', () => playAroundDiff());
   if (j) btn('判定を取り消す', '', () => judge(d, null));

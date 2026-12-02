@@ -668,3 +668,38 @@ def test_余分な音で発音の出力の山が高ければ提案しない_抜�
     assert len(ex) == 1 and ex[0]['suggestion'] is None and ex[0]['confidence'] is None
     miss = [x for x in r['diffs'] if x['kind'] == 'missing']
     assert miss and all(x['confidence'] == 0.30 for x in miss)   # 偽の出力に E4 の手がかりはない
+
+
+CHORD_SCORE = """<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+  <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><type>half</type></note>
+      <note><chord/><pitch><step>E</step><octave>4</octave></pitch><duration>2</duration><type>half</type></note>
+      <note><chord/><pitch><step>G</step><octave>4</octave></pitch><duration>2</duration><type>half</type></note>
+      <note><pitch><step>C</step><octave>5</octave></pitch><duration>2</duration><type>half</type></note>
+    </measure>
+  </part>
+</score-partwise>
+"""
+
+
+def test_抜けの理由に和音の内声_手がかりがなければ演奏どおりを勧める(annotator_server):
+    """T28: 和音の内声(E4)が抜けたとき、理由に内声と出し、録音の手がかりがない(偽の出力は 0)ので「演奏どおり」を勧める"""
+    import importlib.util
+    if not (importlib.util.find_spec('music21') and importlib.util.find_spec('verovio')):
+        pytest.skip('music21 と verovio が必要')
+    make_project(annotator_server.root, 'ch')
+    st, raw = annotator_server.request('POST', '/api/projects/ch/score?name=t.xml', CHORD_SCORE.encode('utf-8'))
+    assert st == 200, raw
+    notes = [dict(id='a', on=0.1, off=0.5, pitch=60, vel=60), dict(id='b', on=0.1, off=0.5, pitch=67, vel=60),
+             dict(id='c', on=0.6, off=0.9, pitch=72, vel=60)]
+    st, r = annotator_server.json('POST', '/api/projects/ch/compare', dict(notes=notes))
+    assert st == 200, r
+    miss = [x for x in r['diffs'] if x['kind'] == 'missing']
+    assert len(miss) == 1 and miss[0]['desc'].startswith('E4'), miss
+    m = miss[0]
+    assert m['context'] == dict(inner=True, sounding=False) and '和音の内声' in m['reason']
+    assert m['recommend'] == 'performance' and m['suggestion']['action'] == 'add' and m['confidence'] == 0.30

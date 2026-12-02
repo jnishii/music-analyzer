@@ -48,6 +48,10 @@ def analyze(xml_path, notes, out):
     rows, miss = align.align(tpqn, score, dups, arr)
     diffs, place, orig_kind, measures, tpqn, tm = notation.compare(xml_path, rows, miss)
     beat_to_time = lambda b: float(np.interp(b, tm.b, tm.t)) if len(tm.b) > 1 else 0.0
+    chords = {}   # 楽譜の同じ時刻の音の高さ(和音の内声かを見る。eval_missing_recovery.py と同じ)
+    for n in score.values():
+        if n['kind'] == 'chord':
+            chords.setdefault(n['stime'], []).append(n['pitch'])
 
     out_diffs = []
     for d in diffs:
@@ -62,9 +66,20 @@ def analyze(xml_path, notes, out):
             off = refine.find_offset(out, p, t, float(nxt.min()) if len(nxt) else None) if strong else t + 0.25
             vel = refine.velocity_at(out, p, t)   # 手がかりがなくても予測時刻で読む(方法 A。固定値より相関が高い。T24)
             conf = next(c for lim, c in ADD_BY_EVIDENCE if e < lim)
+            # 文脈(T24: 弾かれていない側に効く手がかり)。和音の内声は奏者が省きやすく、同じ音高の音が鳴っている途中は
+            # 打ち直しが録音に出にくい
+            sn = score.get(d['ids'][0])
+            ch = sorted(chords.get(sn['stime'], [p])) if sn else [p]
+            inner = len(ch) >= 3 and ch[0] < p < ch[-1]
+            sounding = bool(np.any((sk[:, 2] == p) & (sk[:, 0] < pred - 0.03) & (sk[:, 1] > pred)))
+            ctx = [x for x, c in (('和音の内声', inner), ('同じ音高の音が鳴っている途中', sounding)) if c]
             item.update(key='missing:' + d['ids'][0], time=t, confidence=conf,
                         reason=f'録音の発音の手がかり {e:.2f}' + ('' if strong else '(ほぼなし。弾いていない音かもしれない)')
-                               + f'(この段で足すのが正しかった割合 {conf:.0%})',
+                               + f'(この段で足すのが正しかった割合 {conf:.0%})'
+                               + (f'。{"・".join(ctx)}(弾かれていないことが多い)' if ctx else ''),
+                        context=dict(inner=inner, sounding=sounding),
+                        # 手がかりのない候補は足して正しいのが約 3 割なので、画面では「演奏どおり」を先に勧める
+                        recommend='add' if strong else 'performance',
                         suggestion=dict(action='add', label='楽譜の音を足す',
                                         note=dict(on=t, off=float(off), pitch=p, vel=int(round(vel or 40)),
                                                   weak=not strong)))
