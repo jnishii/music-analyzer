@@ -48,7 +48,7 @@
 | T27 | ベロシティの楽譜上の役割ごとの偏りと補正の評価(PEDB) | T24 | Opus | 完了 |
 | T28 | 抜けの提案に文脈の理由(和音の内声・同じ音高が鳴っている途中)、手がかりのない抜けは「演奏どおり」を勧める | T26 | Opus | 完了 |
 | T29 | 局所テンポの推定の改良(曲末のリタルダンドなど。note_table) | — | Opus | 作業中 |
-| T30 | 楽譜上の役割(和音の中の位置・同時の数)を music_io に置き、note_table の列と annotator で使う | T27 | Sonnet | 作業中 |
+| T30 | 楽譜上の役割(和音の中の位置・同時の数)を music_io に置き、note_table の列と annotator で使う | T27 | Sonnet | 完了 |
 
 上から順に進める。依存がすべて `完了` のタスクから選ぶ。
 
@@ -903,6 +903,12 @@ T27(docs/velocity_role_evaluation.md「annotator・note_table に入れるなら
 - 依存の向き(tests/test_dependencies.py)を守る
 
 完了条件
-- [ ] 検査: score_roles(和音・単音・両手・装飾音・同じ音高の重複)、note_table の列、annotator の検査が通る
-- [ ] eval_velocity_role.py の要約の数字が移す前と同じ
-- [ ] README の表の列の説明を更新
+- [x] 検査: score_roles(和音・単音・両手・装飾音・同じ音高の重複)、note_table の列、annotator の検査が通る
+- [x] eval_velocity_role.py の要約の数字が移す前と同じ
+- [x] README の表の列の説明を更新
+
+作業記録
+- 2026-12-03 完了(Sonnet、a88405e)。music_io/roles.py に score_roles(role: single/top/inner/bottom、nsim、staff_role。装飾音は除外、
+  同じ時刻・同じ音高の重複は1つ)。note_table の pitch_name の後に chord_role・chord_size・staff_role。annotator の「和音の内声」は score_roles の inner に
+- 確かめたこと: eval_velocity_role.py の report.md と notes.csv が全100演奏で移す前後で完全に一致。bac-inv001-o-p1 の表で列の値を確認
+- 残した問題: 旋律が内声にある曲などは区別しない(楽譜で同時に始まる音の中の位置だけ)
