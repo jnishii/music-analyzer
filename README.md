@@ -20,6 +20,7 @@ src/
   piano_transcribe/      録音 -> 演奏MIDI                      依存: music_io, alignment
     kong.py              高解像度ピアノ採譜モデル(Kong ら)。torch が必要
     refine.py            人が直した音を、録音(モデルのフレームごとの出力)に合わせて詰め直す
+    onset_eval.py        発音時刻の確認の記録(onset_checks)の整え方と、候補の手法の評価の集計
     velocity.py          倍音エネルギーによるベロシティ推定(方法 B。比較用)
     editor/              採譜の確認・修正の統合 GUI(録音・MIDI・楽譜の照合と修正。ブラウザで開く)
     guided.py            楽譜情報つきの推定(学習済みモデルなし)、下書きの音の楽譜への割り当て
@@ -31,7 +32,7 @@ src/
     note_table.py        音符1つを1行とする表(局所テンポ、タイミングのずれ、ベロシティ など)
 scripts/
   transcribe/            editor.py, eval_transcription.py, report_kong.py, transcribe_to_midi.py, save_kong_frames.py,
-                         eval_added_velocity.py, eval_refine_onset.py, eval_score_autofix.py
+                         eval_added_velocity.py, eval_refine_onset.py, eval_score_autofix.py, eval_onset_methods.py
 docs/
   kong_evaluation.md     採譜モデルの詳しい評価(打鍵・離鍵・ベロシティ・ペダル)と改善の検討
   alignment_evaluation.md  演奏MIDIと楽譜の対応付けの評価、全自動の表と人手の表の比較
@@ -154,8 +155,16 @@ python3 scripts/transcribe/editor.py          # 起動するとブラウザで h
      楽譜との違いのある音 / 未確認の音だけ(確認した音・判定できない音を飛ばす)
    - 聴く: 直前 0.5 秒 / ここから 0.5 秒 / 表示範囲。録音だけか、録音 + その音の合成音。再生位置は欄の中の線
    - 表示: + / -(Ctrl/⌘+ホイール)で拡大縮小(最も拡大して前後 20ms)、0 で既定の幅、Shift+ホイールで左右。波形の縦の倍率を変えられる
-   - 確認の印は保存の project.json の onset_checks(音符の ID ごとに 確認前・確認後の時刻、手法ごとの候補時刻、判定できない、確認の方法、日時)。
-     音を削除すると、その確認も消える
+   - 確認の印は保存の project.json の onset_checks(音符の ID ごとに before 確認前の時刻、after 確認後の時刻、
+     candidates 手法ごとの候補時刻、info 候補を計算したときの探す範囲(search)などの付帯情報、unclear 判定できない、
+     how 確認の方法、checked_at 日時。保存のときにサーバーが pitch・vel(その音の音高・ベロシティ)と
+     audio_sha1(録音の識別。source.json の SHA-1)を補う。形は `src/piano_transcribe/onset_eval.py`)。
+     音を削除すると、その確認も消える(サーバーも、保存する音符にない ID の確認を落とす)
+   - 確認の後にピアノロールで発音時刻を動かした音(ドラッグ・矢印・再調整など)は「確認の後に動いた」になり、未確認と同じに扱う
+     (「未確認の音だけ」の並びに入る。再調整で動く)。保存のときに after を今の時刻にそろえ、moved_after_check: true と、
+     欄で確かめた時刻 checked_after を残す。評価からは除く。欄で確認し直すと印は消え、確かめた時刻に戻しても消える。
+     確認を外さないのは、確認した事実・確認前の時刻・候補を残し、動かした件数も数えられるようにするため。
+     after が常に保存した MIDI の時刻と一致するので、読む側は音符と突き合わせなくてよい
 6. 楽譜を指定していれば、楽譜と照合した違い(抜け・余分・弾き間違い・リズム)が左に並ぶ。違いを選ぶと、
    ピアノロール・録音波形・元の楽譜・MIDI から書き起こした楽譜がその箇所に移る。違いごとに判定する:
    提案を当てはめる(A: 採譜の誤りとして MIDI を直す)/ 演奏どおり(O)/ 不明(U)。J / K で次・前へ。
@@ -204,6 +213,10 @@ python3 scripts/transcribe/editor.py          # 起動するとブラウザで h
   notes(音の数)、added(追加)、deleted(モデルの音の削除)、moved(発音が 1ms 超動いた)、pitch_changed、
   length_changed(長さが 1ms 超変わった)、accepted/rejected/remaining_candidates、refined(再調整した音)、
   no_evidence(手がかりのなかった音)、judgments(違いの種類 × 判定の件数)、onset_checks(発音時刻の確認の件数)。
+- `onset_eval`(保存のとき): 発音時刻の確認の件数(checks、unclear 判定できない、moved_after_check 確認の後に動いた、
+  used 評価に使えるもの)と、手法ごと(model / kong_peak / partial_flux / broadband_flux)の 候補 − 人の時刻 の
+  中央値 median_ms(符号つき。負なら候補が早い)・絶対値の中央値 abs_median_ms・候補のある数 n・候補なしの数 missing。
+  録音をまたいだ評価は下の「発音時刻の候補の手法の評価」
 - `start`(MIDI を出発点にしたときだけ): 元の MIDI のパス・大きさ・更新時刻・SHA-1、音とペダルの数(n_notes・n_pedal)、
   ずれの推定 `estimate` {lag(秒)、matched、matched_at_zero、n_notes、n_matched、spread_ms、method}、補正したずれ `applied_lag`(補正しないなら 0、選ぶ前は null)
 - `exports`(MIDI を書き出すたびに足す配列): `{path, at, notes}`(書き出したパス・日時・音の数)。最後のものが次の既定の書き出し先。
@@ -211,6 +224,33 @@ python3 scripts/transcribe/editor.py          # 起動するとブラウザで h
   数え方は `src/piano_transcribe/editor/edits.py`。画面右の「音の数」の欄に主なものが出る
 
 再生の MIDI の音は簡単な合成音(確認用。ペダルは再生に反映しない)。楽譜の機能には music21 と verovio が必要。
+
+### 発音時刻の候補の手法の評価
+
+画面の「発音時刻の確認」で人が確かめた時刻を正解として、候補の手法を比べる。
+
+1. 録音ごとにプロジェクトを作り、発音時刻の確認の欄で音を確かめる(並びは「すべての音」か「未確認の音だけ」で順に。
+   はっきりしない音は「判定できない」にする)。いろいろな強さ・音域の音を含め、1録音あたり数十音以上
+2. 保存すると、プロジェクトの meta.json の `onset_eval` にその録音の手法ごとの差の中央値が入る
+3. 複数の録音をまとめて集計する:
+   ```sh
+   python3 scripts/transcribe/eval_onset_methods.py --projects output/editor            # --projects の下のすべて
+   python3 scripts/transcribe/eval_onset_methods.py --projects output/editor 名前1 名前2 --out output/onset_methods.csv
+   ```
+   全体・録音ごと(source.json の SHA-1 で同じ録音をまとめる)・ベロシティの段階ごと(既定は 弱 <48 / 中 48〜79 / 強 ≥80、
+   `--vel-edges 48,80`)に、手法ごとの 件数、候補なしの割合、ずれ(候補 − 人の時刻の中央値。負なら候補が早い)、
+   早い(候補が早い音の割合)、|差| の中央値・90%点・±10ms 以内の割合(候補のある音の中で)、
+   ばらつき(その集まりの中央値を引いた後の |差| の中央値・90%点・±10ms 以内の割合)を出す。
+   「判定できない」と「確認の後に動いた」の記録は除く。立ち上がりのどこを発音とみなすかが手法ごとに違い、
+   一定のずれがあるので、ずれの列と、それを除いたばらつきの両方を見る
+4. 手法の調整(しきい値・窓の長さなど)に使うときは、CLAUDE.md の約束どおり録音(曲・奏者)単位で分け、
+   調整に使った録音で精度を測らない(1曲抜きの交差検証)。今はまだ調整していない
+
+試しに、PEDB の bac-inv001-o-p1 の先頭 10 秒で、同時記録 MIDI の発音時刻(Kong の音との差の中央値 31.5ms を除く)を
+人の時刻の代わりにした 53 音(2026-12-02、すべて ベロシティ 48 以上): ばらつきの中央値 / ±10ms 以内 / 候補なしは、
+partial_flux 2.2ms / 86% / 34%、broadband_flux 5.5ms / 76% / 8%、kong_peak 1.3ms / 100% / 0%
+(この試しでは正解の一定のずれを Kong の音に合わせたので、kong_peak のずれ 0 は作りによる)。
+ずれは partial_flux +7.1ms、broadband_flux +12.2ms(T10a の試験と同じく、手法ごとに違う)
 
 ### 楽譜を手がかりにした補正を自動で当てはめない理由
 

@@ -24,7 +24,7 @@
 | T09 | MIDI の書き出し先の指定(既定は録音の隣) | T03, T04 | Sonnet | 完了 |
 | T10a | 発音時刻の確認: サーバー側(スペクトログラム・候補時刻) | T00 | Opus | 完了 |
 | T10b | 発音時刻の確認: 画面(拡大した波形・スペクトログラムで確かめて直す) | T10a | Opus | 完了 |
-| T10c | 発音時刻の確認: 確認結果の記録と、候補の手法の評価スクリプト | T10b | Opus | 作業中 |
+| T10c | 発音時刻の確認: 確認結果の記録と、候補の手法の評価スクリプト | T10b | Opus | 完了 |
 | T11 | ペダルの編集 | T00 | Opus | 完了 |
 | T12 | project.json の自動保存 | T03 | Sonnet | 完了 |
 | T13 | 既存の MIDI を出発点として読み込む | T04 | Opus | 完了 |
@@ -413,12 +413,18 @@ talk-analyzer の `run_local_webapp` と同じく、サーバーがブラウザ�
 - 手法の調整(しきい値など)をする場合は、CLAUDE.md の約束どおり録音(曲・奏者)単位で分け、調整に使った録音で精度を測らない
 
 完了条件
-- [ ] `tests/test_editor_server.py`: 確認した音を削除して保存すると、その `onset_checks` も消える
-- [ ] `tests/test_eval_onset_methods.py`: 作った2つのプロジェクトから、期待どおりの集計が出る
-- [ ] README に評価の手順を書く
+- [x] `tests/test_editor_server.py`: 確認した音を削除して保存すると、その `onset_checks` も消える
+- [x] `tests/test_eval_onset_methods.py`: 作った2つのプロジェクトから、期待どおりの集計が出る
+- [x] README に評価の手順を書く
 
 作業記録
--
+- 2026-12-02 完了(Opus)。記録の仕上げは piano_transcribe/onset_eval.py。保存のとき、サーバーが notes にない id の確認を落とし、pitch・vel・audio_sha1(source.json の SHA-1)を補う。画面は候補の info(search など)を記録に入れる。
+  確認の後に欄の外で動いた音は、after を今の時刻にして moved_after_check・checked_after を付け、評価から除く(確認は外さない。確認した事実・確認前の時刻・候補を残し、after を MIDI と一致させるため)。
+  画面では「確認の後に動いた(未確認)」として扱う。meta.json に onset_eval(件数と、手法ごとの差の中央値)
+- scripts/transcribe/eval_onset_methods.py: 全体・録音ごと(SHA-1 でまとめる)・ベロシティ3段階(弱 <48、中 48〜79、強 ≥80)で、件数・候補なし・ずれ(符号つき)・早い割合・|差| の中央値と90%点・±10ms 以内の割合・ずれを除いたばらつき。表と --out で CSV
+- 確かめたこと: 検査(削除で確認が消える、動かした後の印と戻したとき、2つのプロジェクトの集計)。PEDB bac-inv001-o-p1 の先頭 10 秒(同時記録 MIDI を人の時刻の代わりにした 53 音)で、
+  ばらつきの中央値 / ±10ms 以内は partial_flux 2.2ms / 86%(候補なし 34%)、broadband_flux 5.5ms / 76%(候補なし 8%)。ヘッドレス Chrome で動かした後の表示と保存
+- 残した問題: 手法の調整はしていない(するときは録音単位で分ける)。人が実際に付けた時刻での評価はまだ
 
 ## T11 ペダルの編集
 

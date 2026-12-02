@@ -15,9 +15,10 @@ MIDI から書き起こした楽譜を並べて表示する。違いごとの判
   model.npz     採譜モデルの結果(音符・ペダル・見落としの候補・フレームごとの出力)。採譜し直すと前のものは model.npz.bak
   score.xml     楽譜(MusicXML の複製。指定したときだけ)
   start.mid     出発点の MIDI の複製(作るときに MIDI を指定したときだけ。start.py)。画面の最初の音符・ペダルはこれ
-  project.json  修正後の音符・ペダル・削除した音・違いごとの判定・保存時刻
+  project.json  修正後の音符・ペダル・削除した音・違いごとの判定・発音時刻の確認(onset_checks、onset_eval.py)・保存時刻
   meta.json     処理条件と修正の件数: "transcription"(採譜のとき)・"edits"(保存のとき)・"exports"(MIDI の書き出し)・
-                "mix_exports"(合成音源の書き出し)・"start"(出発点の MIDI の元のパス・ずれの推定と補正)。互いに消さない。
+                "mix_exports"(合成音源の書き出し)・"start"(出発点の MIDI の元のパス・ずれの推定と補正)・
+                "onset_eval"(発音時刻の確認の件数と、手法ごとの人の時刻との差の中央値。保存のとき)。互いに消さない。
                 採譜し直すと、前の "transcription" を "transcription_history" に積む
   <名前>.mid    保存した MIDI
 標準ライブラリの http.server だけで動く。外部に公開しない(127.0.0.1 で待ち受ける)前提。
@@ -49,7 +50,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
 
 from music_io import audio, files, midi, webutil
-from piano_transcribe import onset_check, refine
+from piano_transcribe import onset_check, onset_eval, refine
 from piano_transcribe.editor import edits, start
 
 STATIC = os.path.abspath(os.path.join(os.path.dirname(__file__), 'static'))
@@ -605,6 +606,13 @@ class Store:
         res.update(original_svg=svgs[0], performance_svg=svgs[1], seconds=round(time.time() - t0, 2))
         return res
 
+    def audio_sha1(self, name):
+        """録音の識別(source.json の SHA-1。なければ None。古いプロジェクトでも audio.wav を読み直しはしない)"""
+        try:
+            return json.load(open(self.path(name, 'source.json'), encoding='utf-8')).get('sha1')
+        except (OSError, ValueError):
+            return None
+
     def save(self, name, body):
         """project.json と MIDI を保存する。body の base_mtime(読み込んだときの saved_mtime)が
         今の project.json の更新時刻と違えば FileExists(overwrite が真なら確かめずに保存する)。
@@ -619,6 +627,8 @@ class Store:
                 saved_at = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(now))
                 raise files.FileExists(pj, f'別の画面で保存されています({saved_at})', suggestion=None)
         body['saved_at'] = time.strftime('%Y-%m-%d %H:%M:%S')
+        if 'onset_checks' in body:  # 消した音の確認を落とし、音高・ベロシティ・録音の識別を補い、確認の後に動いた音に印を付ける
+            body['onset_checks'] = onset_eval.normalize_checks(body['onset_checks'], body['notes'], self.audio_sha1(name))
         if not auto:
             files.backup(pj)
         files.write_text(pj, json.dumps(body, ensure_ascii=False), overwrite=True)
@@ -641,6 +651,9 @@ class Store:
                 counts['base'] = 'start'
             counts['saved_at'] = body['saved_at']
             self.update_meta(name, 'edits', counts)
+            if body.get('onset_checks') is not None:
+                self.update_meta(name, 'onset_eval', dict(onset_eval.meta_summary(body['onset_checks']),
+                                                          saved_at=body['saved_at']))
         except Exception:
             traceback.print_exc()
         return dict(edits=counts, saved_at=body['saved_at'], saved_mtime=os.path.getmtime(pj),

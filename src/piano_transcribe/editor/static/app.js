@@ -766,7 +766,7 @@ async function refine(ids) {
     for (const n of S.notes) {
       const r = res[n.id];
       if (!r) continue;
-      const keep = S.onsetChecks[n.id] && !S.onsetChecks[n.id].unclear;   // 欄で確認した発音時刻は動かさない
+      const c = S.onsetChecks[n.id], keep = c && !c.unclear && !onsetMoved(n, c);   // 欄で確認した発音時刻は動かさない
       moved.push(keep ? 0 : Math.abs(r.on - n.on) * 1000);
       if (!keep) n.on = r.on;
       if (r.off !== undefined) n.off = keep ? Math.max(r.off, n.on + 0.02) : r.off;
@@ -1699,8 +1699,10 @@ async function retranscribeProject() {
 
 // ---- 発音時刻の確認(T10b): 選んだ1音の発音の前後を、拡大した波形とスペクトログラムで確かめて直す
 // 波形は画面が持っている録音(S.peaks.x)から描く。スペクトログラムと手法ごとの候補時刻はサーバー(onset_check.py)から受け取る。
-// 確認の印は S.onsetChecks[id] = {before, after, candidates, unclear, how, checked_at}。保存の本文の onset_checks に入れる
-// (記録の形は T10c で仕上げる)。時刻を直す操作と印は、ピアノロールと同じ元に戻す / やり直しの履歴に入る
+// 確認の印は S.onsetChecks[id] = {before, after, candidates, info, unclear, how, checked_at}。保存の本文の onset_checks に入れる
+// (保存のときにサーバーが音高・ベロシティ・録音の識別を補う。記録の形は onset_eval.py)。時刻を直す操作と印は、
+// ピアノロールと同じ元に戻す / やり直しの履歴に入る。確認の後にピアノロールで動かした音は「確認の後に動いた」として
+// 未確認と同じに扱う(サーバーは after を今の時刻にし、moved_after_check と checked_after を付けて評価から除く)
 const ONSET = {
   WAVE_H: 80, SPEC_H: 190, AXIS_H: 18, LEFT: KEYW,    // 左の余白は周波数の目盛り
   HALF: 0.4, MIN_W: 0.04, MAX_W: 4, PLAY: 0.5, NUDGE: 0.001, NUDGE_BIG: 0.01, MIN_LEN: 0.01,
@@ -1835,11 +1837,20 @@ function onsetCandTimes(id) {
 
 // ---- 直す操作(発音時刻だけを動かす。離鍵はそのまま。離鍵より後にはできない)
 function markOnsetChecked(n, how) {
-  const prev = S.onsetChecks[n.id];
+  const prev = S.onsetChecks[n.id], ts = onsetCandTimes(n.id), cc = O.cands[n.id];
+  // 新しい記録にする(確認の後に動いた印は消える)
   S.onsetChecks[n.id] = { before: prev ? prev.before : (O.orig[n.id] ?? n.on), after: n.on,
-                          candidates: onsetCandTimes(n.id) || (prev && prev.candidates) || null,
+                          candidates: ts || (prev && prev.candidates) || null,
+                          info: ts ? ((cc.res && cc.res.info) || null) : ((prev && prev.info) || null),
                           unclear: prev ? !!prev.unclear : false, how, checked_at: new Date().toISOString() };
 }
+// 確認の後に、欄の外(ドラッグ・矢印・再調整など)で発音時刻が動いたか
+function onsetMoved(n, c = S.onsetChecks[n.id]) {
+  if (!c) return false;
+  const t = c.checked_after ?? c.after;
+  return t != null && Math.abs(n.on - t) > 0.0005;
+}
+const onsetDone = (n) => !!S.onsetChecks[n.id] && !onsetMoved(n);
 function setOnset(t, how) {
   const n = onsetTarget();
   if (!n || n.id !== O.id) return;
@@ -1883,7 +1894,7 @@ function onsetOrder() {
   const k = $('onset-order').value;
   const diffIds = new Set(S.diffs.map((d) => d.note_id).filter(Boolean));
   const f = { all: () => true, edited: (n) => n.src !== 'model' || n.edited, weak: (n) => n.weak,
-              diff: (n) => diffIds.has(n.id) || !!n.from_diff, unchecked: (n) => !S.onsetChecks[n.id] }[k] || (() => true);
+              diff: (n) => diffIds.has(n.id) || !!n.from_diff, unchecked: (n) => !onsetDone(n) }[k] || (() => true);
   return S.notes.filter(f).sort(onsetCmp);
 }
 function stepOnset(dir) {
@@ -2064,12 +2075,12 @@ function drawOnsetWave(g, w) {
 // 見出し(対象の音・状態・並びの位置)と凡例(候補の時刻と今の時刻との差。クリックでその時刻にする)
 function renderOnsetInfo(n) {
   const list = O.open ? onsetOrder() : [];
-  const done = S.notes.filter((m) => S.onsetChecks[m.id]).length;
+  const done = S.notes.filter(onsetDone).length;
   const i = n ? list.indexOf(n) : -1;
   $('onset-progress').textContent = `並び ${i >= 0 ? i + 1 : '−'}/${list.length}・確認 ${done}/${S.notes.length} 音`;
   if (!n) { $('onset-title').textContent = ''; return; }
   const c = S.onsetChecks[n.id];
-  const st = !c ? '未確認' : c.unclear ? '判定できない' : `確認済み(${ONSET.HOW[c.how] || (c.how.startsWith('candidate:') ? '候補' : c.how)})`;
+  const st = !c ? '未確認' : onsetMoved(n, c) ? '確認の後に動いた(未確認)' : c.unclear ? '判定できない' : `確認済み(${ONSET.HOW[c.how] || (c.how.startsWith('candidate:') ? '候補' : c.how)})`;
   $('onset-title').textContent = `${pitchName(n.pitch)}(${n.pitch}) 発音 ${n.on.toFixed(3)} 秒・離鍵 ${n.off.toFixed(3)} 秒・${st}`;
   $('onset-unclear').checked = !!(c && c.unclear);
   const box = $('onset-cands');

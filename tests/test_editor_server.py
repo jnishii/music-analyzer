@@ -372,3 +372,55 @@ def test_合成音源の書き出し先の既定は録音の隣の_mix_wav(edito
     d = editor_server.json('GET', '/api/projects/p')[1]
     assert d['mix_default'] == str(src / 'song_mix.wav') and d['export_default'] == str(src / 'song.mid')
     assert editor_server.json('GET', '/api/projects/q')[1]['mix_default'] == os.path.join(editor_server.root, 'q', 'q-mix.wav')
+
+
+def _check(before, after, **kw):
+    c = dict(before=before, after=after,
+             candidates=dict(model=before, kong_peak=after + 0.003, partial_flux=after - 0.002, broadband_flux=None),
+             info=dict(search=0.15), unclear=False, how='ok', checked_at='2026-12-02T00:00:00Z')
+    c.update(kw)
+    return c
+
+
+def test_発音時刻の確認_削除した音の確認は落ち_音高とベロシティと録音の識別が補われる(editor_server):
+    import os
+    d = make_project(editor_server.root, 'oc')
+    json.dump(dict(path='/x/rec.wav', sha1='abc123'), open(os.path.join(d, 'source.json'), 'w'))
+    notes = [dict(id='m0', on=0.1, off=0.8, pitch=69, vel=64)]  # u1 は確認した後に削除した
+    checks = {'m0': _check(0.105, 0.1), 'u1': _check(0.5, 0.52)}
+    st, r = editor_server.json('POST', '/api/projects/oc/save', dict(notes=notes, candidates=[], deleted=[],
+                                                                      onset_checks=checks))
+    assert st == 200 and r['edits']['onset_checks'] == 1
+    saved = json.load(open(os.path.join(d, 'project.json')))['onset_checks']
+    assert set(saved) == {'m0'}
+    c = saved['m0']
+    assert c['pitch'] == 69 and c['vel'] == 64 and c['audio_sha1'] == 'abc123' and c['info']['search'] == 0.15
+    assert 'moved_after_check' not in c and c['after'] == 0.1
+    ev = json.load(open(os.path.join(d, 'meta.json')))['onset_eval']
+    assert ev['checks'] == 1 and ev['used'] == 1
+    assert ev['methods']['kong_peak']['median_ms'] == 3.0 and ev['methods']['partial_flux']['median_ms'] == -2.0
+    assert ev['methods']['broadband_flux']['n'] == 0 and ev['methods']['broadband_flux']['missing'] == 1
+
+
+def test_発音時刻の確認_確認の後に動かした音は印が付き_評価から除かれ_戻せば印が消える(editor_server):
+    import os
+    d = make_project(editor_server.root, 'mv')
+    checks = {'m0': _check(0.105, 0.1)}
+    # 確認した後、ピアノロールで 20ms 動かした(画面の記録の after は確認したときの 0.1 のまま)
+    notes = [dict(id='m0', on=0.12, off=0.8, pitch=69, vel=64)]
+    st, r = editor_server.json('POST', '/api/projects/mv/save', dict(notes=notes, candidates=[], deleted=[],
+                                                                      onset_checks=checks))
+    assert st == 200
+    c = json.load(open(os.path.join(d, 'project.json')))['onset_checks']['m0']
+    assert c['moved_after_check'] is True and c['after'] == 0.12 and c['checked_after'] == 0.1
+    ev = json.load(open(os.path.join(d, 'meta.json')))['onset_eval']
+    assert ev['checks'] == 1 and ev['moved_after_check'] == 1 and ev['used'] == 0
+    assert ev['methods']['partial_flux']['median_ms'] is None
+    # 読み直した記録のまま、確認したときの時刻に戻すと、印は消える
+    notes[0]['on'] = 0.1
+    st, r = editor_server.json('POST', '/api/projects/mv/save', dict(notes=notes, candidates=[], deleted=[],
+                                                                      onset_checks={'m0': c}, overwrite=True))
+    assert st == 200
+    c2 = json.load(open(os.path.join(d, 'project.json')))['onset_checks']['m0']
+    assert 'moved_after_check' not in c2 and 'checked_after' not in c2 and c2['after'] == 0.1
+    assert json.load(open(os.path.join(d, 'meta.json')))['onset_eval']['used'] == 1
