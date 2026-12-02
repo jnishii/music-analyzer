@@ -76,7 +76,10 @@ def test_プロジェクト一覧(editor_server):
     make_project(editor_server.root, 'demo')
     status, body = editor_server.json('GET', '/api/projects')
     assert status == 200
-    assert body == [dict(name='demo', ready=True, saved=False)]
+    assert len(body) == 1
+    p = body[0]
+    assert {k: p[k] for k in ('name', 'ready', 'saved', 'score', 'start')} == dict(name='demo', ready=True, saved=False, score=False, start=False)
+    assert isinstance(p['mtime'], float) and p['source'] == ''
 
 
 @pytest.mark.parametrize('host', ['evil.example', 'evil.example:8765', 'localhost.evil.example'])

@@ -92,6 +92,16 @@ class Store:
                 continue
             info = dict(name=name, ready=os.path.exists(os.path.join(d, 'model.npz')),
                         saved=os.path.exists(os.path.join(d, 'project.json')))
+            # 「開く」画面の一覧用: 元の録音のファイル名、楽譜・出発点の MIDI の有無、最後に触った時刻
+            info['score'] = os.path.exists(os.path.join(d, 'score.xml'))
+            info['start'] = os.path.exists(os.path.join(d, 'start.mid'))
+            try:
+                info['source'] = os.path.basename(json.load(open(os.path.join(d, 'source.json'), encoding='utf-8')).get('path') or '')
+            except (OSError, ValueError):
+                info['source'] = ''
+            times = [os.path.getmtime(os.path.join(d, f)) for f in ('project.json', 'model.npz', 'audio.wav')
+                     if os.path.exists(os.path.join(d, f))]
+            info['mtime'] = max(times) if times else None
             job = self.jobs.get(name)
             if job and job['state'] != 'ready':
                 info['state'] = job['state']

@@ -13,21 +13,44 @@
   --hl: rgba(237, 161, 0, .28);
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; }
 body {
   display: flex; flex-direction: column; background: var(--surface); color: var(--text);
   font: 13px/1.45 "Hiragino Sans", "Noto Sans CJK JP", system-ui, sans-serif;
 }
+/* 上の行: 開く・今のプロジェクト | 元に戻す・保存・書き出す。2行目: 作業の道具(再生・表示・修正・楽譜) */
 header, #toolbar {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px;
-  padding: 8px 12px; border-bottom: 1px solid var(--border);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+  padding: 7px 12px; border-bottom: 1px solid var(--border);
 }
-header h1 { font-size: 15px; margin: 0 8px 0 0; font-weight: 600; }
+header { background: #fff; }
+header h1 { font-size: 15px; margin: 0 4px 0 0; font-weight: 600; }
+.spacer { flex: 1; }
+#toolbar { gap: 6px 0; padding: 5px 12px; }
+.tgroup { display: flex; align-items: center; gap: 6px; padding: 0 12px; border-left: 1px solid var(--border); }
+.tgroup:first-child { padding-left: 0; border-left: none; }
+.tgroup .cap { font-size: 11px; color: var(--muted); }
+/* プロジェクトを開いていないときは、プロジェクトに対する操作を薄くして押せなくする */
+body.noproj .needs-proj { opacity: .4; pointer-events: none; }
+/* 書き出すのメニュー */
+.menu { position: relative; }
+.menu-list {
+  position: absolute; right: 0; top: calc(100% + 4px); z-index: 8; min-width: 300px; display: flex; flex-direction: column;
+  background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 4px; box-shadow: 0 6px 20px rgba(0, 0, 0, .12);
+}
+.menu-list[hidden] { display: none; }
+.menu-list button, .menu-list a { border: none; text-align: left; border-radius: 5px; padding: 5px 9px; background: none; display: block; color: var(--text); }
+.menu-list button:hover, .menu-list a:hover { background: var(--surface-2); }
+.menu-list small { display: block; color: var(--text-2); font-size: 11px; }
+.menu-list hr { border: none; border-top: 1px solid var(--border); margin: 4px 0; }
+.menu-list a.disabled::after { content: "(保存すると使える)"; }
 #dirty::after { content: ""; }
 #dirty.on::after { content: " ●"; color: var(--user); }
-#proj-name { color: var(--text-2); margin-left: auto; }
+#proj-name { color: var(--text); }
+#proj-name.none { color: var(--muted); }
 .group { display: flex; align-items: center; gap: 4px; }
-button, select, input[type=text], input[type=number], .file-btn, #link-midi, #link-viewer {
+button, select, input[type=text], input[type=number], .file-btn, #link-viewer {
   font: inherit; color: var(--text); background: #fff; border: 1px solid var(--border);
   border-radius: 6px; padding: 4px 9px; cursor: pointer; text-decoration: none;
 }
@@ -37,6 +60,7 @@ button:disabled { color: var(--muted); cursor: default; background: #fff; }
 button.primary { border-color: var(--model); color: var(--model); font-weight: 600; }
 .file-btn input { display: none; }
 #link-midi.disabled, #link-viewer.disabled { color: var(--muted); pointer-events: none; }
+button.primary:disabled { border-color: var(--border); color: var(--muted); }
 .slider { display: flex; align-items: center; gap: 4px; color: var(--text-2); }
 .slider input { width: 80px; }
 label { color: var(--text-2); user-select: none; }
@@ -210,3 +234,42 @@ footer { padding: 5px 12px; border-top: 1px solid var(--border); color: var(--te
 .onset-chip .line { width: 16px; height: 0; border-top: 2px dashed; flex: none; }
 .onset-chip .line.solid { border-top-style: solid; border-top-width: 3px; }
 .onset-chip .line.dotted { border-top-style: dotted; border-top-width: 3px; }
+
+/* 開く画面(作ったプロジェクトの一覧と、録音から新しく作る欄。ファイルの選択より奥に出す) */
+#open {
+  position: fixed; inset: 0; background: rgba(252, 252, 251, .85); display: flex;
+  align-items: center; justify-content: center; z-index: 12;
+}
+#open[hidden] { display: none; }
+#open .box {
+  background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 18px 22px; width: 680px;
+  max-width: 94vw; max-height: 92vh; overflow-y: auto; box-shadow: 0 10px 40px rgba(0, 0, 0, .10);
+}
+.dlg-title { font-weight: 600; font-size: 15px; margin-bottom: 8px; }
+#open h3 { font-size: 13px; margin: 12px 0 6px; }
+#open-list { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow-y: auto; border: 1px solid var(--border); border-radius: 6px; }
+#open-list li { display: flex; gap: 8px; align-items: baseline; padding: 6px 10px; cursor: pointer; border-top: 1px solid var(--surface-2); }
+#open-list li:first-child { border-top: none; }
+#open-list li:hover { background: var(--surface-2); }
+#open-list li.cur { background: #eef4fc; }
+#open-list li.dim { color: var(--text-2); cursor: default; }
+#open-list li.dim:hover { background: none; }
+#open-list .pname { font-weight: 600; }
+#open-list .src { flex: 1; color: var(--text-2); font-size: 12px; word-break: break-all; }
+#open-list .meta { font-size: 11px; color: var(--text-2); flex: none; font-variant-numeric: tabular-nums; }
+.ptag { font-size: 11px; border: 1px solid var(--border); border-radius: 8px; padding: 0 6px; color: var(--text-2); flex: none; }
+.ptag.saved { color: var(--cand); border-color: var(--cand); }
+.ptag.score { color: var(--score); border-color: var(--score); }
+.ptag.busy { color: var(--model); border-color: var(--model); }
+.ptag.err { color: #b3261e; border-color: #b3261e; }
+.open-grid { display: grid; grid-template-columns: auto 1fr auto; gap: 6px 8px; align-items: center; }
+.open-grid label { color: var(--text); white-space: nowrap; }
+.open-grid input { width: 100%; }
+.req, .opt { font-size: 10px; border-radius: 3px; padding: 0 4px; margin-left: 2px; vertical-align: 1px; }
+.req { color: #fff; background: var(--user); }
+.opt { color: var(--text-2); border: 1px solid var(--border); }
+#open .buttons { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+#open > .box > .buttons { justify-content: flex-end; border-top: 1px solid var(--border); padding-top: 12px; }
+#browse-path { flex: 1; margin-right: 8px; }
+#browse-foot { gap: 8px; }
+#diff-empty button { margin-top: 8px; }

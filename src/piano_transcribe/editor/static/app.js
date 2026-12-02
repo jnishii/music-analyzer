@@ -164,10 +164,13 @@ function askConflict(info, title, labels) {
   });
 }
 
-// ---- ファイルの選択(/api/browse)。録音・楽譜を選ぶと入力欄にパスが入る(読み込みは今のボタンで)
+// ---- ファイルの選択(/api/browse)。何を選ぶか(B.kind)を決めて開き、その種類のファイルだけを選べるようにする。
+//   audio / score / midi: 「開く」画面の新しく作る欄に入れる。set-score: 開いているプロジェクトの楽譜にする
 const BROWSE_KEY = 'editor.browseDir';
 const joinPath = (dir, name) => dir.replace(/[\\/]$/, '') + (dir.includes('\\') && !dir.includes('/') ? '\\' : '/') + name;
-let browseOnKey = null;
+const B = { kind: null, onKey: null };
+const BROWSE_TITLE = { audio: '録音を選ぶ', score: '楽譜(MusicXML)を選ぶ', midi: '出発点の MIDI を選ぶ', 'set-score': 'このプロジェクトの楽譜を選ぶ' };
+const fileKind = (k) => (k === 'set-score' ? 'score' : k);
 
 async function browseTo(dir) {
   const err = $('browse-error');
@@ -194,38 +197,78 @@ async function browseTo(dir) {
   };
   for (const n of d.dirs) add('dir', 'フォルダ', n + '/', [], () => browseTo(joinPath(d.dir, n)));
   const TAG = { audio: '録音', score: '楽譜', midi: 'MIDI' };
-  for (const f of d.files) {
+  const want = fileKind(B.kind);
+  // 選べる種類を先に、ほかの種類は薄く(選べない)
+  const files = [...d.files.filter((f) => f.kind === want), ...d.files.filter((f) => f.kind !== want)];
+  for (const f of files) {
     const extra = [['meta', `${fmtSize(f.size)}  ${fmtDate(f.mtime)}`]];
     if (f.project) extra.unshift(['proj', 'プロジェクト: ' + f.project]);
-    add(f.kind, TAG[f.kind], f.name, extra, () => pickFile(f.kind, joinPath(d.dir, f.name)));
+    add(f.kind, TAG[f.kind], f.name, extra, f.kind === want ? () => pickFile(joinPath(d.dir, f.name), f) : null);
   }
-  if (!ul.children.length) add('', '', '(録音・楽譜・MIDI・フォルダはありません)', [], null);
+  if (!ul.children.length) add('', '', '(フォルダも、録音・楽譜・MIDI もありません)', [], null);
   ul.scrollTop = 0;
 }
 
-function pickFile(kind, path) {
-  // 録音は録音の欄へ。楽譜は、プロジェクトを開いていれば「楽譜を指定」の欄、なければ読み込み用の欄へ。
-  // MIDI は読み込み用の「MIDI(任意)」の欄へ(新しいプロジェクトを作るときの出発点)
-  const id = kind === 'audio' ? 'wav-path' : kind === 'midi' ? 'midi-path-new' : S.name ? 'score-path' : 'score-path-new';
-  $(id).value = path;
+function pickFile(path, f) {
+  const kind = B.kind;
   closeBrowse();
-  status(`${path} を入力欄に入れました。` + (kind === 'audio' ? '「読み込む」で開きます。' : kind === 'midi' ? '「読み込む」で録音と一緒に開くと、この MIDI の音符を出発点にします。' : S.name ? '「楽譜を指定」で指定します。' : '「読み込む」で録音と一緒に開きます。'));
+  if (kind === 'set-score') { setScore({ path }); return; }
+  // 同じ録音から作ったプロジェクトがあれば、作り直さずにそれを開けるようにする
+  if (kind === 'audio' && f && f.project && confirm(`この録音からはプロジェクト「${f.project}」を作ってあります。それを開きますか?\n(キャンセルすると、新しく作る欄に入れます)`)) {
+    openProject(f.project); return;
+  }
+  $({ audio: 'wav-path', score: 'score-path-new', midi: 'midi-path-new' }[kind]).value = path;
+  updateOpenButton();
+  if (kind === 'audio') $('btn-open-path').focus();
 }
 
 function closeBrowse() {
   $('browse').hidden = true;
-  if (browseOnKey) { window.removeEventListener('keydown', browseOnKey, true); browseOnKey = null; }
+  if (B.onKey) { window.removeEventListener('keydown', B.onKey, true); B.onKey = null; }
 }
 
-async function openBrowse() {
-  browseOnKey = (e) => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); closeBrowse(); } };
-  window.addEventListener('keydown', browseOnKey, true);
+async function openBrowse(kind) {
+  B.kind = kind;
+  $('browse-title').textContent = BROWSE_TITLE[kind];
+  $('browse-upload').hidden = kind !== 'set-score';
+  $('browse-path').value = '';
+  B.onKey = (e) => {
+    if (!$('confirm').hidden) return;
+    e.stopPropagation();
+    if (e.key === 'Escape') { e.preventDefault(); closeBrowse(); }
+    if (e.key === 'Enter' && e.target.id === 'browse-path' && e.target.value.trim()) { e.preventDefault(); pickFile(e.target.value.trim()); }
+  };
+  window.addEventListener('keydown', B.onKey, true);
   $('browse').hidden = false;
   await browseTo(localStorage.getItem(BROWSE_KEY) || '');
   if ($('browse-error').textContent && localStorage.getItem(BROWSE_KEY)) {   // 覚えていたフォルダが消えていたら起点へ
     localStorage.removeItem(BROWSE_KEY);
     await browseTo('');
   }
+}
+
+// ---- 「開く」画面: 作ったプロジェクトの一覧と、録音から新しく作る欄
+let openOnKey = null;
+const updateOpenButton = () => { $('btn-open-path').disabled = !$('wav-path').value.trim(); };
+
+function showOpen() {
+  if (!$('open').hidden) return;
+  $('open').hidden = false;
+  $('open-close').parentNode.hidden = !S.name;   // 何も開いていないときは閉じても何もできないので出さない
+  updateOpenButton();
+  refreshProjects().catch((err) => status('サーバーに接続できません: ' + err.message));
+  openOnKey = (e) => {
+    if (!$('browse').hidden || !$('confirm').hidden) return;   // 手前の画面が受け取る
+    e.stopPropagation();
+    if (e.key === 'Escape' && S.name) { e.preventDefault(); closeOpen(); }
+    if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.type === 'text' && !$('btn-open-path').disabled) { e.preventDefault(); createFromPath(); }
+  };
+  window.addEventListener('keydown', openOnKey, true);
+}
+
+function closeOpen() {
+  $('open').hidden = true;
+  if (openOnKey) { window.removeEventListener('keydown', openOnKey, true); openOnKey = null; }
 }
 
 // ---- 座標
@@ -694,6 +737,7 @@ window.addEventListener('keydown', (e) => {
   if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redoAct() : undo(); return; }
   if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redoAct(); return; }
   if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); save(); return; }
+  if (mod && e.key.toLowerCase() === 'o') { e.preventDefault(); showOpen(); return; }
   if (mod) return;
   if (e.key === ' ') { e.preventDefault(); ensureAudio(); player.playing ? player.stop() : player.play(S.cursor); return; }
   if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); S.pedalSel !== null ? deletePedal() : deleteSelected(); return; }
@@ -960,16 +1004,35 @@ $('sel-vel').addEventListener('change', (e) => {
 });
 
 // ---- プロジェクトの読み込み・保存
-async function refreshProjects(select) {
+async function refreshProjects() {
   const list = await (await api('/api/projects')).json();
-  const sel = $('projects');
-  sel.innerHTML = list.length ? '' : '<option value="">(なし)</option>';
-  for (const p of list) {
-    const o = document.createElement('option');
-    o.value = p.name; o.textContent = p.name + (p.saved ? '(保存あり)' : p.ready ? '' : '(採譜中)');
-    sel.appendChild(o);
+  list.sort((x, y) => (y.mtime || 0) - (x.mtime || 0));   // 新しく触ったものから
+  const ul = $('open-list');
+  ul.innerHTML = '';
+  if (!list.length) {
+    const li = document.createElement('li'); li.className = 'dim';
+    li.textContent = 'まだありません。下の「録音から新しく作る」で作ってください。';
+    ul.appendChild(li);
   }
-  if (select) sel.value = select;
+  for (const p of list) {
+    const li = document.createElement('li');
+    if (p.name === S.name) li.classList.add('cur');
+    const n = document.createElement('span'); n.className = 'pname'; n.textContent = p.name;
+    const src = document.createElement('span'); src.className = 'src'; src.textContent = p.source || '';
+    li.append(n, src);
+    const tags = [];
+    if (p.state === 'error') tags.push(['err', '失敗']);
+    else if (!p.ready) tags.push(['busy', '採譜中']);
+    if (p.saved) tags.push(['saved', '保存あり']);
+    if (p.score) tags.push(['score', '楽譜あり']);
+    if (p.start) tags.push(['', 'MIDI から']);
+    for (const [c, t] of tags) { const e = document.createElement('span'); e.className = 'ptag ' + c; e.textContent = t; li.appendChild(e); }
+    const m = document.createElement('span'); m.className = 'meta'; m.textContent = p.mtime ? fmtDate(p.mtime) : '';
+    li.appendChild(m);
+    li.title = p.name === S.name ? '今開いているプロジェクト' : 'クリックで開く';
+    li.onclick = () => openProject(p.name);
+    ul.appendChild(li);
+  }
 }
 
 async function waitReady(name) {
@@ -990,6 +1053,7 @@ async function waitReady(name) {
 
 async function openProject(name) {
   if (S.dirty && !confirm('保存していない変更があります。破棄して開きますか?')) return;
+  closeOpen();
   try {
     player.stop();
     await waitReady(name);
@@ -1021,13 +1085,15 @@ async function openProject(name) {
     clampView(); setDirty(false);
     history.replaceState(null, '', `?p=${encodeURIComponent(d.name)}`);
     $('proj-name').textContent = `${d.name}(${Math.round(d.duration)} 秒)` + (sv ? ` 保存 ${sv.saved_at}` : '') + startLabel(d.start);
+    $('proj-name').classList.remove('none');
+    document.body.classList.remove('noproj');
+    $('btn-open').classList.remove('primary');
     $('link-midi').classList.toggle('disabled', !sv);
     $('link-midi').href = `/api/projects/${encodeURIComponent(d.name)}/midi`;
     S.viewer = d; S.score = !!d.score; S.judg = (sv && sv.judgments) || {}; S.diffs = []; S.measures = []; S.active = null; S.ghost = null;
     $('sheet-orig').innerHTML = ''; $('sheet-perf').innerHTML = '';
     showScorePanel(); renderDiffs(); updateViewerLink();
     updatePanel(); draw();
-    await refreshProjects(d.name);
     const [ab, rr] = await Promise.all([api(`/api/projects/${encodeURIComponent(name)}/audio`),
                                         api(`/api/projects/${encodeURIComponent(name)}/roll`)]);
     buildRoll(await rr.arrayBuffer(), +rr.headers.get('X-Frames'), +rr.headers.get('X-Keys'), +rr.headers.get('X-Fps'));
@@ -1036,7 +1102,10 @@ async function openProject(name) {
     status(`${d.name}: ${S.notes.length} 音。スペースで再生、ダブルクリックで音を追加、Delete で削除。` +
            (S.score ? ' 楽譜と照合しています…' : ' 楽譜を指定すると、楽譜との違いを確認できます。'));
     if (S.score) await compareScore();
-  } catch (err) { status('開けませんでした: ' + err.message); }
+  } catch (err) {
+    status('開けませんでした: ' + err.message);
+    if (!S.name) showOpen();   // 何も開いていなければ「開く」画面に戻る
+  }
 }
 
 // ---- 既存の MIDI を出発点にしたプロジェクト(start.mid)。音の由来は 'start'(id は i<番号>)
@@ -1401,6 +1470,9 @@ function showScorePanel() {
   $('score-panel').style.height = hpct + '%';
   $('diff-empty').hidden = S.score;
   $('diff-tools').hidden = !S.score;
+  $('score-tools').hidden = !S.score;
+  $('btn-score').textContent = S.score ? '楽譜を差し替える…' : '楽譜を指定…';
+  $('btn-score').classList.toggle('primary', !S.score && !!S.name);
   resize();
 }
 
@@ -2258,12 +2330,22 @@ $('wave-gain').onchange = draw;
 $('diff-status').onchange = renderDiffs;
 $('diff-sort').onchange = renderDiffs;
 $('btn-apply-shown').onclick = applyShown;
-$('btn-score-path').onclick = () => { const p = $('score-path').value.trim(); if (p) setScore({ path: p }); };
-$('score-file').onchange = (e) => { const f = e.target.files[0]; if (f) setScore(f); e.target.value = ''; };
-$('btn-browse').onclick = openBrowse;
+$('score-file').onchange = (e) => { const f = e.target.files[0]; if (f) { closeBrowse(); setScore(f); } e.target.value = ''; };
+$('btn-score').onclick = $('btn-score2').onclick = () => openBrowse('set-score');
 $('browse-close').onclick = closeBrowse;
-$('btn-open-project').onclick = () => { const n = $('projects').value; if (n) openProject(n); };
-$('btn-open-path').onclick = async () => {
+$('btn-open').onclick = showOpen;
+$('open-close').onclick = closeOpen;
+$('pick-audio').onclick = () => openBrowse('audio');
+$('pick-score').onclick = () => openBrowse('score');
+$('pick-midi').onclick = () => openBrowse('midi');
+$('wav-path').oninput = updateOpenButton;
+// 書き出しのメニュー(項目を選ぶか、外をクリックすると閉じる)
+const exportMenu = (open) => { $('export-menu').hidden = !open; $('btn-export-menu').setAttribute('aria-expanded', String(open)); };
+$('btn-export-menu').onclick = (e) => { e.stopPropagation(); exportMenu($('export-menu').hidden); };
+$('export-menu').addEventListener('click', () => exportMenu(false));
+window.addEventListener('click', () => exportMenu(false));
+$('btn-open-path').onclick = () => createFromPath();
+async function createFromPath() {
   const path = $('wav-path').value.trim();
   if (!path) return;
   try {
@@ -2274,16 +2356,16 @@ $('btn-open-path').onclick = async () => {
                                                                body: JSON.stringify({ path, score, midi, overwrite: !!o.overwrite }) }),
     { labels: { overwrite: '差し替える', cancel: 'やめる' }, onCancel: (info) => { name = info.name; } });
     if (res) name = (await res.json()).name;
-    if (name) { await refreshProjects(name); await openProject(name); }
+    if (name) await openProject(name);
   } catch (err) { status('読み込めませんでした: ' + err.message); }
-};
+}
 $('wav-file').onchange = async (e) => {
   const f = e.target.files[0];
   if (!f) return;
   status(`${f.name} を送信中…`);
   try {
     const r = await (await api(`/api/upload?name=${encodeURIComponent(f.name)}`, { method: 'POST', body: f })).json();
-    await refreshProjects(r.name); openProject(r.name);
+    openProject(r.name);
   } catch (err) { status('読み込めませんでした: ' + err.message); }
   e.target.value = '';
 };
@@ -2292,7 +2374,9 @@ window.addEventListener('resize', resize);
 canvas.tabIndex = 0;
 resize();
 updatePanel();
-refreshProjects().then(() => {
-  const p = new URLSearchParams(location.search).get('p');   // ?p=名前 でそのプロジェクトを開く
-  if (p) openProject(p);
-}).catch((err) => status('サーバーに接続できません: ' + err.message));
+document.body.classList.add('noproj');
+showScorePanel();
+{
+  const p = new URLSearchParams(location.search).get('p');   // ?p=名前 でそのプロジェクトを開く。なければ「開く」画面から
+  if (p) openProject(p); else showOpen();
+}

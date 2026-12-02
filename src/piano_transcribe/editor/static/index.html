@@ -8,80 +8,79 @@
 <body>
 <header>
   <h1>採譜の確認・修正<span id="dirty" title="保存していない変更があります"></span></h1>
-  <div class="group">
-    <select id="projects" title="作ったことのあるプロジェクト"></select>
-    <button id="btn-open-project">開く</button>
-  </div>
-  <div class="group">
-    <input id="wav-path" type="text" placeholder="録音のパス(WAV, FLAC, MP3, M4A など)" size="24">
-    <input id="score-path-new" type="text" placeholder="楽譜(MusicXML)のパス(任意)" size="22">
-    <input id="midi-path-new" type="text" placeholder="MIDI(任意)" size="14" title="指定すると、採譜モデルの音符の代わりにこの MIDI の音符・ペダルを出発点にする(MIDI は書き換えない)">
-    <button id="btn-open-path">読み込む</button>
-    <button id="btn-browse" title="フォルダを開いて、録音・楽譜を選ぶ">ファイルを選ぶ…</button>
-  </div>
-  <div class="group">
-    <label class="file-btn">録音を選ぶ<input id="wav-file" type="file" accept=".wav,.aif,.aiff,.flac,.mp3,.m4a,.aac,.ogg,.opus,audio/*"></label>
-  </div>
-  <div class="group" id="score-group" title="開いているプロジェクトに楽譜を指定する">
-    <input id="score-path" type="text" placeholder="楽譜(MusicXML)のパス" size="20">
-    <button id="btn-score-path">楽譜を指定</button>
-    <label class="file-btn">MusicXML を選ぶ<input id="score-file" type="file" accept=".xml,.musicxml,.mxl"></label>
-  </div>
-  <div id="proj-name"></div>
-</header>
-
-<div id="toolbar">
-  <button id="btn-play" title="スペース">▶ 再生</button>
-  <div class="group" role="radiogroup" title="再生する音">
-    <label><input type="radio" name="mode" value="audio">録音</label>
-    <label><input type="radio" name="mode" value="midi">MIDI</label>
-    <label><input type="radio" name="mode" value="both" checked>両方</label>
-  </div>
-  <label class="slider">録音<input id="vol-audio" type="range" min="0" max="1" step="0.05" value="0.8"></label>
-  <label class="slider">MIDI<input id="vol-midi" type="range" min="0" max="1" step="0.05" value="0.6"></label>
-  <div class="group">
-    <button id="btn-zoom-out" title="Ctrl/⌘ + ホイール でも拡大縮小">－</button>
-    <button id="btn-zoom-in">＋</button>
-  </div>
-  <label>波形の縦
-    <select id="wave-gain"><option value="1">×1</option><option value="4" selected>×4</option><option value="16">×16</option></select>
-  </label>
-  <label><input id="show-roll" type="checkbox" checked>モデルの出力</label>
-  <label><input id="show-cand" type="checkbox">見落としの候補</label>
-  <button id="btn-onset" title="T: 選んだ音の発音時刻を、拡大した波形とスペクトログラムで確かめて直す">発音時刻の確認</button>
-  <div class="group">
-    <button id="btn-refine-sel" title="R">選択した音を再調整</button>
-    <button id="btn-refine-all" title="Shift+R">修正した音をすべて再調整</button>
-    <button id="btn-refine-pedal" title="選んだペダルの区間の両端を、モデルのペダルの出力の変わり目(±150ms)に合わせる(ペダルを選んで R)" hidden>ペダルを再調整</button>
-  </div>
-  <div class="group">
-    <button id="btn-compare" title="楽譜と照合して違いを出し直す">楽譜と照合</button>
-    <label title="編集のたびに少し待ってから照合し直す"><input id="auto-compare" type="checkbox" checked>編集のたびに照合</label>
-    <label>楽譜の段
-      <select id="score-height"><option value="0">隠す</option><option value="34" selected>小</option><option value="50">大</option></select>
-    </label>
-  </div>
-  <div class="group">
+  <button id="btn-open" class="primary" title="作ったプロジェクトを開く / 録音から新しく作る(⌘/Ctrl+O)">開く…</button>
+  <div id="proj-name" class="none">プロジェクトを開いていません</div>
+  <div class="spacer"></div>
+  <div class="group needs-proj">
     <button id="btn-undo" title="⌘/Ctrl+Z">元に戻す</button>
     <button id="btn-redo" title="⌘/Ctrl+Shift+Z">やり直し</button>
   </div>
-  <div class="group">
-    <button id="btn-save" class="primary" title="⌘/Ctrl+S">保存</button>
-    <button id="btn-export" title="今の画面の音符とペダルを、好きな場所に MIDI として書き出す(保存はしない)">MIDI を書き出す…</button>
-    <button id="btn-export-mix" title="録音と MIDI の合成音を、今の音量の比で重ねた WAV として書き出す(保存はしない)">合成音源を書き出す…</button>
-    <button id="btn-export-view" title="ピアノロール・違いの一覧と判定・楽譜を、見るだけの1枚の HTML として書き出す(サーバーなしで開ける。保存はしない)">共有用 HTML を書き出す…</button>
-    <a id="link-midi" href="#" class="disabled">MIDI をダウンロード</a>
-    <a id="link-viewer" href="#" target="_blank" rel="noopener" class="disabled">楽譜と比べる</a>
+  <div class="group needs-proj">
+    <button id="btn-save" class="primary" title="⌘/Ctrl+S(変更は5秒ごとにも自動で保存します)">保存</button>
+    <div class="menu">
+      <button id="btn-export-menu" aria-haspopup="menu" aria-expanded="false" title="今の画面の音符を、ファイルとして書き出す(保存はしない)">書き出す ▾</button>
+      <div class="menu-list" id="export-menu" role="menu" hidden>
+        <button id="btn-export" role="menuitem">MIDI…<small>今の音符とペダル</small></button>
+        <button id="btn-export-mix" role="menuitem">合成音源(WAV)…<small>録音と MIDI の合成音を今の音量の比で重ねる</small></button>
+        <button id="btn-export-view" role="menuitem">共有用 HTML…<small>ピアノロール・違いと判定・楽譜を見るだけの1枚に(サーバーなしで開ける)</small></button>
+        <hr>
+        <a id="link-midi" href="#" class="disabled" role="menuitem">保存した MIDI をダウンロード</a>
+      </div>
+    </div>
+    <a id="link-viewer" href="#" target="_blank" rel="noopener" class="disabled">楽譜と比べる ↗</a>
+    <button id="btn-retranscribe" title="しきい値やデバイスを変えて採譜し直す(人の修正は引き継ぐ)">採譜し直す…</button>
   </div>
-  <div class="group">
-    <button id="btn-retranscribe" title="しきい値やデバイスを変えて採譜し直す">採譜し直す…</button>
+</header>
+
+<div id="toolbar" class="needs-proj">
+  <div class="tgroup">
+    <span class="cap">再生</span>
+    <button id="btn-play" title="スペース">▶ 再生</button>
+    <div class="group" role="radiogroup" title="再生する音">
+      <label><input type="radio" name="mode" value="audio">録音</label>
+      <label><input type="radio" name="mode" value="midi">MIDI</label>
+      <label><input type="radio" name="mode" value="both" checked>両方</label>
+    </div>
+    <label class="slider" title="録音の音量">録音<input id="vol-audio" type="range" min="0" max="1" step="0.05" value="0.8"></label>
+    <label class="slider" title="MIDI の合成音の音量">MIDI<input id="vol-midi" type="range" min="0" max="1" step="0.05" value="0.6"></label>
+  </div>
+  <div class="tgroup">
+    <span class="cap">表示</span>
+    <div class="group">
+      <button id="btn-zoom-out" title="縮小(Ctrl/⌘ + ホイール でも拡大縮小)">－</button>
+      <button id="btn-zoom-in" title="拡大">＋</button>
+    </div>
+    <label>波形
+      <select id="wave-gain" title="波形の縦の倍率"><option value="1">×1</option><option value="4" selected>×4</option><option value="16">×16</option></select>
+    </label>
+    <label title="背景の青: モデルが「鳴っている」と判断した度合い"><input id="show-roll" type="checkbox" checked>モデルの出力</label>
+    <label title="モデルが音符にしなかった弱い反応(点線)"><input id="show-cand" type="checkbox">見落としの候補</label>
+  </div>
+  <div class="tgroup">
+    <span class="cap">修正</span>
+    <button id="btn-onset" title="T: 選んだ音の発音時刻を、拡大した波形とスペクトログラムで確かめて直す">発音時刻の確認</button>
+    <button id="btn-refine-sel" title="R: 選んだ音の時刻とベロシティを録音に合わせ直す">選んだ音を再調整</button>
+    <button id="btn-refine-all" title="Shift+R">修正した音をすべて再調整</button>
+    <button id="btn-refine-pedal" title="選んだペダルの区間の両端を、モデルのペダルの出力の変わり目(±150ms)に合わせる(ペダルを選んで R)" hidden>ペダルを再調整</button>
+  </div>
+  <div class="tgroup">
+    <span class="cap">楽譜</span>
+    <button id="btn-score" title="楽譜(MusicXML)を選ぶ。楽譜との違いを確認できるようになる">楽譜を指定…</button>
+    <span id="score-tools" class="group" hidden>
+      <button id="btn-compare" title="楽譜と照合して違いを出し直す">照合</button>
+      <label title="編集のたびに少し待ってから照合し直す"><input id="auto-compare" type="checkbox" checked>自動</label>
+      <label>楽譜の段
+        <select id="score-height"><option value="0">隠す</option><option value="34" selected>小</option><option value="50">大</option></select>
+      </label>
+    </span>
   </div>
 </div>
 
 <main>
   <aside id="diff-aside">
     <h2>楽譜との違い</h2>
-    <div id="diff-empty" class="note">楽譜を指定すると、楽譜と照合した違いと補正の提案がここに出ます。</div>
+    <div id="diff-empty" class="note">楽譜を指定すると、楽譜と照合した違いと補正の提案がここに出ます。
+      <div><button id="btn-score2" class="needs-proj">楽譜を指定…</button></div></div>
     <div id="diff-tools" hidden>
       <div id="diff-summary"></div>
       <div class="filters" id="diff-kinds"></div>
@@ -196,7 +195,7 @@
     </section>
   </aside>
 </main>
-<footer id="status">録音(WAV)を読み込むか、プロジェクトを開いてください。</footer>
+<footer id="status">「開く…」から、作ったプロジェクトを開くか、録音から新しく作ってください。</footer>
 
 <div id="overlay" hidden>
   <div class="box">
@@ -205,8 +204,38 @@
     <div id="overlay-detail"></div>
   </div>
 </div>
-<div id="browse" class="dialog" hidden role="dialog" aria-modal="true" aria-labelledby="browse-dir">
+<div id="open" class="dialog" hidden role="dialog" aria-modal="true" aria-labelledby="open-title">
   <div class="box">
+    <div class="dlg-title" id="open-title">開く</div>
+    <section>
+      <h3>作ったプロジェクトを開く</h3>
+      <ul id="open-list"></ul>
+    </section>
+    <section>
+      <h3>録音から新しく作る</h3>
+      <div class="open-grid">
+        <label for="wav-path">録音 <span class="req">必須</span></label>
+        <input id="wav-path" type="text" spellcheck="false" placeholder="「選ぶ…」で選ぶか、パスを入力(WAV・FLAC・MP3・M4A など)">
+        <button id="pick-audio">選ぶ…</button>
+        <label for="score-path-new">楽譜 <span class="opt">任意</span></label>
+        <input id="score-path-new" type="text" spellcheck="false" placeholder="MusicXML(.xml・.musicxml・.mxl)。後からでも指定できる">
+        <button id="pick-score">選ぶ…</button>
+        <label for="midi-path-new">出発点の MIDI <span class="opt">任意</span></label>
+        <input id="midi-path-new" type="text" spellcheck="false" placeholder="指定すると、採譜モデルの音符の代わりにこの MIDI を直していく">
+        <button id="pick-midi">選ぶ…</button>
+      </div>
+      <div class="buttons">
+        <label class="file-btn" title="サーバーの見えない場所にある録音を、ブラウザから送って作る(楽譜・MIDI は後で)">このコンピュータから録音を送る…<input id="wav-file" type="file" accept=".wav,.aif,.aiff,.flac,.mp3,.m4a,.aac,.ogg,.opus,audio/*"></label>
+        <span class="spacer"></span>
+        <button id="btn-open-path" class="primary" disabled>作る(採譜を始める)</button>
+      </div>
+    </section>
+    <div class="buttons"><button id="open-close">閉じる</button></div>
+  </div>
+</div>
+<div id="browse" class="dialog" hidden role="dialog" aria-modal="true" aria-labelledby="browse-title">
+  <div class="box">
+    <div class="dlg-title" id="browse-title">ファイルを選ぶ</div>
     <div id="browse-head">
       <button id="browse-up" title="1つ上のフォルダ">↑ 上へ</button>
       <span id="browse-dir"></span>
@@ -214,8 +243,9 @@
     <div id="browse-error"></div>
     <ul id="browse-list"></ul>
     <div id="browse-foot">
-      <span class="note">録音・楽譜・MIDI を選ぶと、読み込みの欄に入ります。MIDI は出発点にする音符(任意)です。</span>
-      <button id="browse-close" class="primary">閉じる</button>
+      <input id="browse-path" type="text" spellcheck="false" placeholder="パスを直接入力して Enter">
+      <label id="browse-upload" class="file-btn" hidden title="ブラウザから楽譜を送る">このコンピュータから送る…<input id="score-file" type="file" accept=".xml,.musicxml,.mxl"></label>
+      <button id="browse-close">閉じる</button>
     </div>
   </div>
 </div>
