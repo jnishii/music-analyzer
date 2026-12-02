@@ -10,6 +10,7 @@ from music_io import pedb, roles
 from score_analysis import melody
 
 from alignment import align
+from performance_analysis import tempo
 
 COLS = ['performance', 'note_id', 'bar', 'beat', 'staff', 'voice', 'pitch', 'pitch_name',
         'chord_role', 'chord_size', 'staff_role', 'dur_beats', 'ornament', 'melody', 'status', 'n_perf_notes',
@@ -17,67 +18,32 @@ COLS = ['performance', 'note_id', 'bar', 'beat', 'staff', 'voice', 'pitch', 'pit
         'event_dev_ms', 'chord_async_ms', 'articulation']
 
 
-def local_fit(x, y, x0, half):
-    """x0 の周り ±half の範囲で三重立方重み付きの局所線形回帰。(予測値, 傾き) を返す"""
-    d = np.abs(x - x0)
-    h = half
-    while (d < h).sum() < 3 and h < 1e4:
-        h *= 1.5
-    w = np.clip(1 - (d / h) ** 3, 0, None) ** 3
-    sw = w.sum()
-    mx, my = (w * x).sum() / sw, (w * y).sum() / sw
-    vx = (w * (x - mx) ** 2).sum()
-    b = (w * (x - mx) * (y - my)).sum() / vx if vx > 0 else 0.0
-    return my + b * (x0 - mx), b
-
-
-def analyze(root, perf, half_beats=4.0):
+def analyze(root, perf, half_beats=4.0, tempo_method='adaptive'):
     """PEDB の1演奏について、matchファイル(人手で修正済みの対応付け)から表を作る"""
     f = pedb.perf_files(root, perf)
     tpqn, score, dups = pedb.load_fmt3x(f['fmt3x'])
     match, missing = pedb.load_match(f['match'])
-    return analyze_match(perf, tpqn, score, dups, match, missing, half_beats)
+    return analyze_match(perf, tpqn, score, dups, match, missing, half_beats, tempo_method)
 
 
-def analyze_midi(perf, fmt3x_path, notes, half_beats=4.0, params=None):
+def analyze_midi(perf, fmt3x_path, notes, half_beats=4.0, params=None, tempo_method='adaptive'):
     """演奏の音符の配列 [発音秒, 離鍵秒, 音高, ベロシティ](MIDI や採譜の結果)を楽譜と対応付けてから表を作る。
     戻り値: (行のリスト, 要約, 対応付けの結果(演奏音のリスト, 弾かれなかった楽譜音ID))"""
     tpqn, gscore, dups = pedb.load_fmt3x(fmt3x_path, grace=True)
     match, missing = align.align(tpqn, gscore, dups, notes, params)
     _, score, _ = pedb.load_fmt3x(fmt3x_path)
-    rows, summ = analyze_match(perf, tpqn, score, dups, match, missing, half_beats)
+    rows, summ = analyze_match(perf, tpqn, score, dups, match, missing, half_beats, tempo_method)
     return rows, summ, (match, missing)
 
 
-def analyze_match(perf, tpqn, score, dups, match, missing, half_beats=4.0):
+def analyze_match(perf, tpqn, score, dups, match, missing, half_beats=4.0, tempo_method='adaptive'):
     """1演奏分の表(行のリスト)と要約を返す。match, missing は load_match の形。
-    half_beats: テンポを平滑化する窓の半幅(四分音符)"""
-
-    # 楽譜音符ごとに演奏音を集める(装飾音は複数の演奏音が1つの楽譜音に対応)
-    by_id = {}
-    for p in match:
-        if p['note_id'] != '*':
-            by_id.setdefault(p['note_id'], []).append(p)
-    shared = set()
-    for group in dups:  # 共有音は、弾かれた方の演奏音を他方にも割り当てる
-        played = [i for i in group if i in by_id]
-        for i in group:
-            if i not in by_id and played:
-                by_id[i] = by_id[played[0]]
-                shared.add(i)
-
-    # 拍位置ごとの「出来事の時刻」= 正しく弾かれた非装飾音の発音時刻の中央値
-    ev = {}
-    for ps in by_id.values():
-        for p in ps:
-            if p['status'] == 0 and p['err'] == 0:
-                ev.setdefault(p['stime'], []).append(p['on'])
-    st = np.array(sorted(ev))
-    et = np.array([np.median(ev[s]) for s in st])
-    beats = st / tpqn  # 四分音符単位
-    pred, slope = {}, {}
-    for s, b in zip(st, beats):
-        pred[s], slope[s] = local_fit(beats, et, b, half_beats)
+    half_beats: テンポを平滑化する窓の半幅(四分音符)。tempo_method: 局所テンポの推定法(tempo.METHODS)"""
+    by_id, shared = group_by_note(match, dups)
+    st, et = event_times(by_id)
+    fer = sorted({n['stime'] / tpqn for n in score.values() if 'Fer' in (n['ornament'] or '')})
+    p_, s_, _ = tempo.fit_tempo(st / tpqn, et, half_beats, tempo_method, fer)
+    pred, slope = dict(zip(st, p_)), dict(zip(st, s_))
     ev_time = dict(zip(st, et))
 
     vel_all = np.array([p['vel'] for p in match if p['note_id'] != '*'], float)
@@ -123,6 +89,33 @@ def analyze_match(perf, tpqn, score, dups, match, missing, half_beats=4.0):
                    mean_tempo_bpm=60 / np.median([slope[s] for s in st if slope[s] > 0]),
                    vel_mean=vmu, vel_sd=vsd)
     return rows, summary
+
+
+def group_by_note(match, dups):
+    """楽譜音符ごとに演奏音を集める(装飾音は複数の演奏音が1つの楽譜音に対応)。(音符ID -> 演奏音のリスト, 共有音のID)"""
+    by_id = {}
+    for p in match:
+        if p['note_id'] != '*':
+            by_id.setdefault(p['note_id'], []).append(p)
+    shared = set()
+    for group in dups:  # 共有音は、弾かれた方の演奏音を他方にも割り当てる
+        played = [i for i in group if i in by_id]
+        for i in group:
+            if i not in by_id and played:
+                by_id[i] = by_id[played[0]]
+                shared.add(i)
+    return by_id, shared
+
+
+def event_times(by_id):
+    """拍位置ごとの「出来事の時刻」= 正しく弾かれた非装飾音の発音時刻の中央値。(楽譜時刻の配列, 秒の配列)"""
+    ev = {}
+    for ps in by_id.values():
+        for p in ps:
+            if p['status'] == 0 and p['err'] == 0:
+                ev.setdefault(p['stime'], []).append(p['on'])
+    st = np.array(sorted(ev))
+    return st, np.array([np.median(ev[s]) for s in st])
 
 
 def fmt(v):
