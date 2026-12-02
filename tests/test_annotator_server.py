@@ -561,3 +561,20 @@ def test_元からあるファイルは上書きできない_このアプリが�
     st, r = annotator_server.json('POST', '/api/projects/h/export', dict(notes=_notes(), path=dst))
     assert st == 409 and r['overwritable'] is True
     assert annotator_server.json('POST', '/api/projects/h/export', dict(notes=_notes(), path=dst, overwrite=True))[0] == 200
+
+
+def test_照合で音符の対応と1段の楽譜が返る(annotator_server):
+    """楽譜の音符と演奏の音の対応(links)と、改行なしの1段の楽譜(音符に n-<音符ID> の id が付く)(T20)"""
+    import importlib.util
+    if not (importlib.util.find_spec('music21') and importlib.util.find_spec('verovio')):
+        pytest.skip('music21 と verovio が必要')
+    make_project(annotator_server.root, 'k')
+    st, raw = annotator_server.request('POST', '/api/projects/k/score?name=t.xml', VIEW_SCORE.encode('utf-8'))
+    assert st == 200, raw
+    notes = [dict(id='m0', on=0.1, off=0.5, pitch=60, vel=60), dict(id='m1', on=0.6, off=1.0, pitch=64, vel=60)]
+    st, r = annotator_server.json('POST', '/api/projects/k/compare', dict(notes=notes))
+    assert st == 200, r
+    assert sorted((l['s'], l['n']) for l in r['links']) == [('P1-1-1', 'm0'), ('P1-1-2', 'm1')]
+    svg = r['strip_svg']
+    assert svg.count('<svg') >= 1 and 'id="n-P1-1-1"' in svg and 'id="n-P1-1-2"' in svg
+    assert 'id="n-P1-1-1"' in r['original_svg']   # ページの楽譜でも音符を探せる

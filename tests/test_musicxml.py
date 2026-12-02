@@ -60,3 +60,11 @@ def test_broken_zip():
 def test_zip_without_score():
     with pytest.raises(ValueError, match='楽譜'):
         musicxml.extract_mxl(_zip({'readme.txt': b'x'}))
+
+
+def test_colored_ids(tmp_path):
+    p = tmp_path / 'd.xml'
+    p.write_bytes(XML)
+    s = musicxml.colored(str(p), {}, ids=True)
+    assert 'id="n-P1-1-1"' in s and 'id="n-P1-1-2"' in s
+    assert 'id="n-' not in musicxml.colored(str(p), {})

@@ -217,13 +217,16 @@ def load_musicxml(path, grace=True):
     return tpqn, notes, dups
 
 
-def colored(path, colors):
-    """音符ID -> 色(#RRGGBB)の辞書に従って note 要素に color 属性を付けた MusicXML の文字列"""
+def colored(path, colors, ids=False):
+    """音符ID -> 色(#RRGGBB)の辞書に従って note 要素に color 属性を付けた MusicXML の文字列。
+    ids が真なら、note 要素に id 属性(n-<音符ID>)も付ける(Verovio の SVG で音符を探せるように)"""
     root = _root(path)
     for pi, part in enumerate(root.findall('part'), 1):
         for mk, m in enumerate(part.findall('measure'), 1):
             mnum = _measure_number(m, mk)
             for k, el in enumerate(m.findall('note'), 1):
+                if ids:
+                    el.set('id', f'n-P{pi}-{mnum}-{k}')
                 c = colors.get(f'P{pi}-{mnum}-{k}')
                 if c:
                     el.set('color', c)

@@ -51,7 +51,7 @@
       <button id="btn-zoom-in" title="拡大">＋</button>
     </div>
     <label>波形
-      <select id="wave-gain" title="波形の縦の倍率"><option value="1">×1</option><option value="4" selected>×4</option><option value="16">×16</option></select>
+      <select id="wave-gain" title="波形の縦の倍率。×1 は録音のほぼ全体(山の 99.5%)が収まる。×4・×16 は弱い音を見るため(切れた所は端が赤)。dB は強い音と弱い音を一度に見る"><option value="1" selected>×1</option><option value="4">×4</option><option value="16">×16</option><option value="db">dB</option></select>
     </label>
     <label title="背景の青: モデルが「鳴っている」と判断した度合い"><input id="show-roll" type="checkbox" checked>モデルの出力</label>
     <label title="モデルが音符にしなかった弱い反応(点線)"><input id="show-cand" type="checkbox">見落としの候補</label>
@@ -69,8 +69,9 @@
     <span id="score-tools" class="group" hidden>
       <button id="btn-compare" title="楽譜と照合して違いを出し直す">照合</button>
       <label title="編集のたびに少し待ってから照合し直す"><input id="auto-compare" type="checkbox" checked>自動</label>
-      <label>楽譜の段
-        <select id="score-height"><option value="0">隠す</option><option value="34" selected>小</option><option value="50">大</option></select>
+      <label title="波形の上に、表示している時間に合わせた1段の楽譜を出す。楽譜の音符と演奏の音を線で結ぶ"><input id="show-strip" type="checkbox" checked>1段の楽譜</label>
+      <label title="元の楽譜と、MIDI から書き起こした楽譜を、ページの形で下に出す">ページの楽譜
+        <select id="score-height"><option value="0" selected>隠す</option><option value="34">小</option><option value="50">大</option></select>
       </label>
     </span>
   </div>
@@ -98,6 +99,11 @@
     <ol id="diff-list"></ol>
   </aside>
   <div id="center">
+    <div id="strip" hidden>
+      <div class="strip-label">楽譜</div>
+      <div id="strip-view" title="音符をクリックすると、対応する演奏の音を選ぶ(対応する音がない音符は、その違いを開く)"></div>
+      <canvas id="strip-links"></canvas>
+    </div>
     <div id="roll-wrap"><canvas id="roll"></canvas></div>
     <section id="onset-panel" hidden tabindex="-1" aria-label="発音時刻の確認">
       <div class="onset-row head">

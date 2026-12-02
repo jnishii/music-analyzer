@@ -4,7 +4,7 @@
 
 const $ = (id) => document.getElementById(id);
 const LO = 21, HI = 108;            // ピアノの音域
-const KEYW = 46, RULER = 22, WAVE = 56, PEDAL = 26;
+const KEYW = 46, RULER = 22, WAVE = 72, PEDAL = 26;
 const PEDAL_Y = RULER + WAVE, TOP = PEDAL_Y + PEDAL;   // TOP より上が目盛り・波形・ペダルの帯
 const COLOR = { model: '#2a78d6', user: '#eb6834', cand: '#1baf7a', score: '#6250d6', muted: '#8a8983', weak: '#e34948',
                 text: '#0b0b0b', text2: '#52514e', grid: '#e9e8e4', black: '#f1f0ec', surface: '#fcfcfb' };
@@ -442,6 +442,7 @@ function render() {
     ctx2.fillRect(Math.round(xc), 0, 1.5, H);
   }
   onsetPlayCursor();
+  updateStrip();
 }
 
 function roundRect(x, y, w, h, r) {
@@ -1159,6 +1160,7 @@ async function openProject(name) {
     $('link-midi').classList.toggle('disabled', !sv);
     $('link-midi').href = `/api/projects/${encodeURIComponent(d.name)}/midi`;
     S.viewer = d; S.score = !!d.score; S.judg = (sv && sv.judgments) || {}; S.diffs = []; S.measures = []; S.active = null; S.ghost = null;
+    setLinks([]); setStrip('');
     $('sheet-orig').innerHTML = ''; $('sheet-perf').innerHTML = '';
     showScorePanel(); renderDiffs(); updateViewerLink();
     updatePanel(); draw();
@@ -1462,7 +1464,10 @@ function buildPeaks() {
     for (let j = i * B, e = Math.min(x.length, j + B); j < e; j++) { const v = x[j]; if (v < a) a = v; if (v > b) b = v; }
     mn[i] = a; mx[i] = b; peak = Math.max(peak, -a, b);
   }
-  S.peaks = { B, mn, mx, peak, sr: S.audioBuf.sampleRate, x };
+  // 縦の倍率の基準は、256 標本ごとの山の 99.5% 点(1つだけ飛び抜けた山で全体が小さくならないように)
+  const amps = Float32Array.from(mx, (v, i) => Math.max(v, -mn[i])).sort();
+  const ref = Math.max(1e-6, amps[Math.min(amps.length - 1, Math.floor(amps.length * 0.995))] || peak);
+  S.peaks = { B, mn, mx, peak, ref, sr: S.audioBuf.sampleRate, x };
 }
 
 function drawWave() {
@@ -1476,7 +1481,12 @@ function drawWave() {
   ctx2.fillStyle = 'rgba(237, 161, 0, .22)';
   for (const [a, b] of spans) ctx2.fillRect(xOf(a), y0, Math.max(2, (b - a) * S.view.pps), h - 1);
   if (!S.peaks) return;
-  const P = S.peaks, gain = +$('wave-gain').value, amp = (h / 2 - 3) * gain / P.peak;
+  // 縦の倍率: ×1 は録音のほぼ全体(山の 99.5%)が収まる。×4・×16 は弱い音を見るため。収まらない所は上下の端を赤くする。
+  // dB は録音全体の最大からの dB(-40dB で 0)で、強い音の山と弱い音を一度に見る
+  const P = S.peaks, mode = $('wave-gain').value, gain = mode === 'db' ? 1 : +mode, amp = (h / 2 - 3) * gain / P.ref;
+  const DB = 40, dbv = (v) => { const r = Math.abs(v) / P.peak; return r <= 0 ? 0 : Math.sign(v) * Math.max(0, 1 + 20 * Math.log10(r) / DB); };
+  const yOfV = mode === 'db' ? (v) => mid - dbv(v) * (h / 2 - 3) : (v) => mid - v * amp;
+  const clipped = [];
   const spp = P.sr / S.view.pps;   // 1 画素あたりの標本数
   ctx2.fillStyle = COLOR.text2;
   for (let px = KEYW; px < W; px++) {
@@ -1491,9 +1501,18 @@ function drawWave() {
       for (let j = Math.max(0, s0), e = Math.min(P.x.length, Math.max(s1, s0 + 1)); j < e; j++) { const v = P.x[j]; if (v < a) a = v; if (v > b) b = v; }
     }
     if (b < a) continue;
-    const yt = Math.max(y0 + 1, mid - b * amp), yb = Math.min(y0 + h - 2, mid - a * amp);
+    const yt0 = yOfV(b), yb0 = yOfV(a);
+    const yt = Math.max(y0 + 1, yt0), yb = Math.min(y0 + h - 2, yb0);
     ctx2.fillRect(px, yt, 1, Math.max(1, yb - yt));
+    if (yt0 < y0 + 1 || yb0 > y0 + h - 2) clipped.push(px);
   }
+  if (clipped.length) {   // 表示の枠に収まらない(切れている)所
+    ctx2.fillStyle = COLOR.weak;
+    for (const px of clipped) { ctx2.fillRect(px, y0, 1, 2); ctx2.fillRect(px, y0 + h - 3, 1, 2); }
+  }
+  // 倍率の表示
+  ctx2.fillStyle = COLOR.text2; ctx2.font = '10px "Hiragino Sans", sans-serif'; ctx2.textBaseline = 'top';
+  ctx2.fillText(mode === 'db' ? `dB(最大 0 〜 -${DB})` : `×${gain}`, KEYW + 4, y0 + 2);
 }
 
 // ---- 楽譜との照合
@@ -1519,6 +1538,7 @@ async function compareScore() {
     const r = await (await api(`/api/projects/${encodeURIComponent(S.name)}/compare`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notes }) })).json();
     S.diffs = r.diffs; S.measures = r.measures; lastFollow = null;
+    setLinks(r.links); setStrip(r.strip_svg);
     for (const [id, svg] of [['sheet-orig', r.original_svg], ['sheet-perf', r.performance_svg]]) {
       const el = $(id), top = el.scrollTop;
       el.innerHTML = svg; el.scrollTop = top;
@@ -1536,6 +1556,7 @@ function showScorePanel() {
   const hpct = +$('score-height').value;
   $('score-panel').hidden = !S.score || !hpct;
   $('score-panel').style.height = hpct + '%';
+  $('strip').hidden = !S.score || !$('show-strip').checked || !STRIP.svg;
   $('diff-empty').hidden = S.score;
   $('diff-tools').hidden = !S.score;
   $('score-tools').hidden = !S.score;
@@ -1738,6 +1759,7 @@ function followScore() {
 }
 for (const id of ['sheet-orig', 'sheet-perf']) {
   $(id).addEventListener('click', (e) => {
+    if (id === 'sheet-orig' && clickScoreNote(e)) return;
     const g = e.target.closest('g.measure');
     if (!g) return;
     const m = S.measures.find((x) => String(x.n) === g.dataset.n);
@@ -1748,6 +1770,160 @@ for (const id of ['sheet-orig', 'sheet-perf']) {
     if (player.playing) player.play(S.cursor);
   });
 }
+
+// ---- 1段の楽譜(波形の上の帯)と、楽譜の音符と演奏の音の対応(照合の結果)
+// 楽譜は横に送って、表示している時間の中央で、楽譜の位置と録音の時刻が揃うように置く。
+// 倍率は、表示している時間の範囲の楽譜がおおよそ画面の幅に入るように選ぶ(ただし読める範囲に限る)。
+// 楽譜と時刻の対応は、照合で対応した音符の「楽譜の横位置 -> 演奏の発音時刻」を、横位置も時刻も増える点だけ残して結ぶ。
+const STRIP = { text: '', svg: null, vbW: 0, vbH: 0, k0: 1, noteX: new Map(), anchors: [], seq: -1, k: 1, left: 0, selKey: '' };
+const STRIP_H = 110, LINK_H = 26;
+const STRIP_RATIO = 120 / 110;   // 楽譜の幅は 1秒 = 段の高さ × これ(サーバーの描画と同じ。score.py の STRIP_RATIO)
+const LINK = { list: [], byNote: new Map(), byScore: new Map() };
+const pushMap = (m, k, v) => { if (!m.has(k)) m.set(k, []); m.get(k).push(v); };
+
+function setLinks(links) {
+  LINK.list = links || []; LINK.byNote = new Map(); LINK.byScore = new Map();
+  for (const l of LINK.list) { pushMap(LINK.byNote, l.n, l.s); pushMap(LINK.byScore, l.s, l.n); }
+  STRIP.seq = -1; STRIP.selKey = '';
+}
+
+function setStrip(text) {
+  STRIP.text = text || '';
+  const view = $('strip-view');
+  view.innerHTML = STRIP.text;
+  STRIP.svg = view.querySelector('svg');
+  const wasHidden = $('strip').hidden;
+  $('strip').hidden = !S.score || !$('show-strip').checked || !STRIP.svg;
+  if (wasHidden !== $('strip').hidden) resize();   // ピアノロールの高さが変わる
+  STRIP.noteX = new Map(); STRIP.seq = -1; STRIP.selKey = '';
+  if (!STRIP.svg || $('strip').hidden) return;
+  const svg = STRIP.svg;
+  const vb = svg.getAttribute('viewBox').split(/\s+/).map(Number);
+  STRIP.vbW = vb[2]; STRIP.vbH = vb[3]; STRIP.k0 = (STRIP_H - 12) / STRIP.vbH;   // 上下に余白(符尾・連桁が切れないように)
+  // 1 単位 = 1 画素で置いて、音符の横位置(符頭の中央)を測る
+  svg.style.width = STRIP.vbW + 'px'; svg.style.height = STRIP.vbH + 'px'; svg.style.left = '0px';
+  const base = svg.getBoundingClientRect().left;
+  for (const g of svg.querySelectorAll('g.note[id^="n-"]')) {
+    const r = (g.querySelector('.notehead') || g).getBoundingClientRect();
+    if (r.width) STRIP.noteX.set(g.id.slice(2), r.left - base + r.width / 2);
+  }
+  draw();
+}
+
+// 楽譜の横位置(単位)と時刻の対応点。音を直すと変わるので、編集のたびに作り直す
+function stripAnchors() {
+  if (STRIP.seq === (S.editSeq || 0)) return STRIP.anchors;
+  const on = new Map(S.notes.map((n) => [n.id, n.on]));
+  const pts = [];
+  for (const l of LINK.list) {
+    const x = STRIP.noteX.get(l.s), t = on.get(l.n);
+    if (x !== undefined && t !== undefined) pts.push([t, x]);
+  }
+  pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const out = [];
+  for (const p of pts) {   // 時刻も横位置も増える点だけ(和音のずれ・装飾音で戻る点は除く)
+    const q = out[out.length - 1];
+    if (!q || (p[0] > q[0] + 0.02 && p[1] > q[1] + 1)) out.push(p);
+  }
+  STRIP.anchors = out; STRIP.seq = S.editSeq || 0;
+  return out;
+}
+// 時刻 -> 楽譜の横位置(対応点の間は直線で結ぶ。外側は既定の比 STRIP_RATIO で延ばす)
+function stripX(t) {
+  const a = STRIP.anchors, n = a.length;
+  const r = STRIP.vbH * STRIP_RATIO;
+  if (!n) return t * r;
+  if (t <= a[0][0]) return a[0][1] + (t - a[0][0]) * r;
+  if (t >= a[n - 1][0]) return a[n - 1][1] + (t - a[n - 1][0]) * r;
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (a[m][0] <= t) lo = m; else hi = m; }
+  const [t0, x0] = a[lo], [t1, x1] = a[hi];
+  return x0 + (x1 - x0) * (t - t0) / (t1 - t0);
+}
+
+function updateStrip() {
+  if (!STRIP.svg || $('strip').hidden) return;
+  stripAnchors();
+  const vw = W - KEYW, tl = S.view.t0, tr = tOf(W), tc = (tl + tr) / 2;
+  const span = Math.max(1, stripX(tr) - stripX(tl));
+  const k = Math.min(STRIP.k0, Math.max(STRIP.k0 * 0.45, vw / span));   // 段が帯より高くならず、小さすぎない
+  const left = vw / 2 - stripX(tc) * k;
+  STRIP.k = k; STRIP.left = left;
+  const st = STRIP.svg.style;
+  st.width = STRIP.vbW * k + 'px'; st.height = STRIP.vbH * k + 'px';
+  st.left = left + 'px'; st.top = (STRIP_H - STRIP.vbH * k) / 2 + 'px';
+  // 選んだ音に対応する音符の強調
+  const selKey = [...S.sel].join(',');
+  if (selKey !== STRIP.selKey) {
+    STRIP.selKey = selKey;
+    for (const box of [$('strip-view'), $('sheet-orig')]) {
+      for (const g of box.querySelectorAll('g.note.sel')) g.classList.remove('sel');
+      for (const id of S.sel) for (const sid of LINK.byNote.get(id) || []) {
+        const g = box.querySelector(`[id="n-${CSS.escape(sid)}"]`);
+        if (g) g.classList.add('sel');
+      }
+    }
+  }
+  drawLinks();
+}
+
+// 楽譜の音符(帯の下端)と演奏の音の発音時刻(目盛りの上端)を結ぶ線
+function drawLinks() {
+  const c = $('strip-links'), dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = LINK_H;
+  if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+  const g = c.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  const byId = new Map(S.notes.map((n) => [n.id, n]));
+  const sx = (x) => KEYW + STRIP.left + x * STRIP.k;
+  const sel = [];
+  g.lineWidth = 1;
+  for (const l of LINK.list) {
+    const x = STRIP.noteX.get(l.s), n = byId.get(l.n);
+    if (x === undefined || !n) continue;
+    const a = sx(x), b = xOf(n.on);
+    if ((a < KEYW && b < KEYW) || (a > w && b > w)) continue;
+    if (S.sel.has(n.id)) { sel.push([a, b]); continue; }
+    g.strokeStyle = l.err ? 'rgba(235,104,52,.8)' : 'rgba(82,81,78,.35)';
+    g.beginPath(); g.moveTo(a, 0); g.lineTo(b, h); g.stroke();
+  }
+  g.strokeStyle = COLOR.user; g.lineWidth = 2;
+  for (const [a, b] of sel) { g.beginPath(); g.moveTo(a, 0); g.lineTo(b, h); g.stroke(); }
+  g.fillStyle = '#fff'; g.fillRect(0, 0, KEYW, h);
+}
+
+// 楽譜の音符のクリック: 対応する演奏の音を選ぶ。対応する音がなければ、その音符の違い(抜けなど)を開く
+function clickScoreNote(e) {
+  const g = e.target.closest('g.note[id^="n-"]');
+  if (!g) return false;
+  const sid = g.id.slice(2);
+  const ids = (LINK.byScore.get(sid) || []).filter((id) => S.notes.some((n) => n.id === id));
+  if (ids.length) {
+    const ns = S.notes.filter((n) => ids.includes(n.id));
+    S.sel = new Set(ids); S.pedalSel = null;
+    const t = Math.min(...ns.map((n) => n.on)), span = (W - KEYW) / S.view.pps;
+    if (t < S.view.t0 || t > S.view.t0 + span) S.view.t0 = t - span * 0.35;
+    const p = ns[0].pitch, y = yOf(p);
+    if (y < TOP || y + S.view.rowH > rollBottom()) S.view.y0 = (HI - p) * S.view.rowH - (rollBottom() - TOP) / 2;
+    S.cursor = Math.max(0, t - 0.3);
+    clampView(); updatePanel(); draw();
+    status(`楽譜の音符 ${sid} に対応する音を選びました。`);
+    return true;
+  }
+  const d = S.diffs.find((x) => (x.score_ids || []).includes(sid));
+  if (d) { selectDiff(d); return true; }
+  status(`楽譜の音符 ${sid} には、対応する演奏の音がありません。`);
+  return true;
+}
+$('strip-view').addEventListener('click', (e) => {
+  if (clickScoreNote(e)) return;
+  const g = e.target.closest('g.measure');   // 音符以外: その小節の始めへ
+  const m = g && S.measures.find((x) => String(x.n) === g.dataset.n);
+  if (!m) return;
+  S.cursor = m.t0; lastFollow = null; followScore(); draw();
+  if (player.playing) player.play(S.cursor);
+});
 
 // 楽譜を指定する。src は {path}(サーバーの側のパス)か File。すでに楽譜があれば差し替えるかを確かめる
 async function setScore(src) {
@@ -2394,6 +2570,7 @@ $('btn-export-view').onclick = exportView;
 $('btn-compare').onclick = compareScore;
 $('auto-compare').onchange = (e) => { if (e.target.checked) scheduleCompare(); };
 $('score-height').onchange = showScorePanel;
+$('show-strip').onchange = () => { showScorePanel(); setStrip(STRIP.text); };
 $('wave-gain').onchange = draw;
 $('diff-status').onchange = renderDiffs;
 $('diff-sort').onchange = renderDiffs;

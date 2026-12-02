@@ -27,7 +27,9 @@ WEAK = 0.02   # これ未満は録音に発音の手がかりがない(refine.py
 
 def analyze(xml_path, notes, out):
     """notes: [{id, on, off, pitch, vel}], out: 採譜モデルのフレームごとの出力。
-    戻り値: dict(diffs, measures, original_xml, performance_xml)"""
+    戻り値: dict(diffs, measures, links, original_xml, performance_xml)
+      links: 楽譜の音符と演奏音(notes の id)の対応 [{s: 楽譜の音符ID, n: 音の id, err: 0 か 1(音高の誤り)}]
+      original_xml は音符に id(n-<音符ID>)を付けてある(画面で音符を探せるように)"""
     if not notes:
         raise ValueError('音がありません')
     arr = np.array([(n['on'], n['off'], n['pitch'], n['vel']) for n in notes], float)
@@ -86,6 +88,54 @@ def analyze(xml_path, notes, out):
         b0, b1 = m['start'] / tpqn, (m['start'] + m['length']) / tpqn
         mt.append(dict(n=m['number'], t0=beat_to_time(b0), t1=beat_to_time(b1)))
     perf_xml = notation.build_performance_score(xml_path, place, measures, tpqn)
-    orig_xml = musicxml.colored(xml_path, {i: notation.COLORS[k] for i, k in orig_kind.items()})
-    return dict(diffs=out_diffs, measures=mt, original_xml=orig_xml, performance_xml=perf_xml,
+    orig_xml = musicxml.colored(xml_path, {i: notation.COLORS[k] for i, k in orig_kind.items()}, ids=True)
+    links = [dict(s=r['note_id'], n=nid(int(r['id'])), err=int(r['err'] == 1))
+             for r in rows if r['note_id'] in score]
+    return dict(diffs=out_diffs, measures=mt, links=links, original_xml=orig_xml, performance_xml=perf_xml,
                 labels=notation.LABELS, colors=notation.COLORS)
+
+
+# 1段の楽譜(波形の上の帯)の描画。Verovio の横の間隔(spacingLinear)を、楽譜の幅が
+# 「1秒あたり段の高さの STRIP_RATIO 倍」に近くなるように選ぶ。画面では段の高さを 110px、時間を 120px/秒で
+# 表示するので、既定の拡大率で楽譜と録音の時間の幅がおおよそ揃う(曲の音の密度によらない。app.js の STRIP_RATIO と同じ)
+STRIP_RATIO = 120 / 110
+STRIP_OPTIONS = {'breaks': 'none', 'scale': 35, 'footer': 'none', 'header': 'none', 'svgViewBox': True,
+                 'svgAdditionalAttribute': ['measure@n'], 'adjustPageHeight': True, 'adjustPageWidth': True,
+                 'spacingNonLinear': 0.6, 'mnumInterval': 1}   # 小節番号は毎小節(送ると段の始めが見えないので)
+
+
+_strip_spacing = {}   # (楽譜の識別, 長さ) -> 選んだ spacingLinear(照合のたびに探し直さない)
+
+
+def render_strip(xml, seconds, key=None):
+    """改行なしの1段の SVG。seconds は楽譜全体の演奏の長さ(秒)。key は楽譜の識別(同じなら間隔の選び方を使い回す)。
+    注意: Verovio は最初に使ったスレッドでしか正しく動かないので、サーバーでは描画のスレッドから呼ぶこと"""
+    import re
+    import verovio
+    tk = verovio.toolkit()
+
+    def render(lin):
+        # 間隔の設定は読み込みのときに効く(redoLayout では変わらない)ので、そのたびに読み込む
+        tk.setOptions(dict(STRIP_OPTIONS, spacingLinear=lin))
+        if not tk.loadData(xml):
+            raise ValueError('楽譜の描画に失敗しました: ' + tk.getLog()[-300:])
+        svg = tk.renderToSVG(1)
+        w, h = map(float, re.search(r'viewBox="0 0 (\S+) (\S+)"', svg).groups())
+        return svg, w, h
+
+    ck = (key, round(seconds))
+    if ck in _strip_spacing:
+        return render(_strip_spacing[ck])[0]
+    best = (float('inf'), 0.25)
+    if seconds > 0:
+        lo, hi = 0.05, 1.0   # spacingLinear の範囲(Verovio の上限は 1)
+        for _ in range(7):   # 幅は spacingLinear に対しておおむね増えるので二分法で探す
+            mid = (lo + hi) / 2
+            _, w, h = render(mid)
+            best = min(best, (abs(w - seconds * h * STRIP_RATIO), mid))
+            if w < seconds * h * STRIP_RATIO:
+                lo = mid
+            else:
+                hi = mid
+    _strip_spacing[ck] = best[1]
+    return render(best[1])[0]

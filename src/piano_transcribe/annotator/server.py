@@ -64,6 +64,10 @@ def safe_name(s):
     return re.sub(r'[^\w.-]+', '_', s).strip('._') or 'untitled'
 
 
+# verovio は(プロセスで)最初に使ったスレッドでしか正しく動かないので、楽譜の描画はプロセスで1本のスレッドで行う
+RENDER_THREAD = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+
+
 class Store:
     """プロジェクトの保存場所と、採譜の実行(裏で1つずつ)"""
 
@@ -77,8 +81,7 @@ class Store:
         self.transcriber = None
         self.outputs = {}  # 名前 -> フレームごとの出力(最近使った2つ)
         self.audios = {}  # 名前 -> (録音の標本, 標本化周波数)(最近使った2つ。発音時刻の確認用)
-        # verovio は最初に使ったスレッドでしか正しく動かないので、楽譜の描画は1本のスレッドで行う
-        self.render_thread = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        self.render_thread = RENDER_THREAD
 
     def path(self, name, *parts):
         name = safe_name(name)
@@ -669,7 +672,7 @@ class Store:
         return dict(notes=len(notes), measures=len(measures))
 
     def compare(self, name, notes):
-        """楽譜と照合して、違い・提案・小節の時刻・楽譜2つの SVG を返す"""
+        """楽譜と照合して、違い・提案・小節の時刻・音符の対応・楽譜2つと1段の楽譜の SVG を返す"""
         from alignment import notation
         from piano_transcribe.annotator import score
         xml = self.path(name, 'score.xml')
@@ -677,8 +680,12 @@ class Store:
             raise ValueError('楽譜が指定されていません')
         t0 = time.time()
         res = score.analyze(xml, notes, self.output(name))
-        svgs = self.render_thread.submit(notation.render_svgs, [res.pop('original_xml'), res.pop('performance_xml')]).result()
-        res.update(original_svg=svgs[0], performance_svg=svgs[1], seconds=round(time.time() - t0, 2))
+        orig = res.pop('original_xml')
+        svgs = self.render_thread.submit(notation.render_svgs, [orig, res.pop('performance_xml')]).result()
+        ms = res['measures']
+        span = ms[-1]['t1'] - ms[0]['t0'] if ms else 0
+        strip = self.render_thread.submit(score.render_strip, orig, span, (xml, os.path.getmtime(xml))).result()
+        res.update(original_svg=svgs[0], performance_svg=svgs[1], strip_svg=strip, seconds=round(time.time() - t0, 2))
         return res
 
     def audio_sha1(self, name):
