@@ -36,7 +36,8 @@ def player_of(perf):
 def perf_files(root, perf):
     d = os.path.join(root, perf)
     one = lambda pat: (glob.glob(os.path.join(d, pat)) or [None])[0]
-    return dict(dir=d, wav=one('*.wav'), mid=one('*.mid'), fmt3x=one('*fmt3x.txt'), match=one('*auto_match*.txt'))
+    return dict(dir=d, wav=one('*.wav'), mid=one('*.mid'), fmt3x=one('*fmt3x.txt'), match=one('*auto_match*.txt'),
+                xml=one('*.xml'))
 
 
 NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'G#', 'A', 'Bb', 'B']

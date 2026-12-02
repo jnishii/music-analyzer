@@ -28,6 +28,7 @@ src/
     evaluate.py          推定と正解の比較(音符単位のF1、発音誤差、ベロシティ、ペダル)
   score_analysis/        楽譜の分析                            依存: music_io
     melody.py            旋律の判定(暫定: 上段の最高音)
+    harmony.py           局所の調・和声(ローマ数字・機能)・終止の自動分析と、人が直せる TSV の読み書き
   performance_analysis/  楽譜と演奏MIDIの対比                  依存: music_io, score_analysis, alignment
     viewer/              元の楽譜と演奏から書き起こした楽譜を並べて表示する GUI
     note_table.py        音符1つを1行とする表(局所テンポ、タイミングのずれ、ベロシティ など)
@@ -40,8 +41,10 @@ docs/
   kong_evaluation.md     採譜モデルの詳しい評価(打鍵・離鍵・ベロシティ・ペダル)と改善の検討
   alignment_evaluation.md  演奏MIDIと楽譜の対応付けの評価、全自動の表と人手の表の比較
   local_tempo_evaluation.md  局所テンポの推定法の比較(タイミングのずれとテンポの分け方の基準)
+  score_analysis_evaluation.md  調・和声・終止の自動分析の方法と評価(DCML の注釈との比較)、誤りの傾向
   performance/           score_viewer.py, make_note_tables.py, align_midi.py, eval_alignment.py, compare_note_tables.py,
                          check_musicxml.py, plot_tempo.py, eval_local_tempo.py
+  score/                 analyze_harmony.py, eval_harmony.py
 tests/
   test_dependencies.py   上の依存の向きが守られているかの検査
 ```
@@ -108,6 +111,15 @@ python3 scripts/performance/plot_tempo.py bac-inv001-o-p1 bac-inv001-s-p1 bac-in
 # 表の楽譜上の役割の列(装飾音は空): chord_role = 同じ時刻に始まる音の中の位置(single 単音 / top 最高音 / inner 内声 / bottom 最低音)、
 #   chord_size = 同じ時刻に始まる音の数、staff_role = 同じ譜表の中だけで見た位置(記号は chord_role と同じ)
 python3 scripts/performance/eval_local_tempo.py --split test   # 局所テンポの推定法の比較(docs/local_tempo_evaluation.md)
+# 表の楽譜分析の列: key 局所の調(大文字=長調、小文字=短調)、roman ローマ数字、function T/S/D、
+#   cadence その位置に到着する終止(PAC/IAC/HC/DC)、beats_to_cadence 次の終止までの四分音符の数、next_cadence 次の終止の種類
+
+# 楽譜分析(調・和声・終止)
+python3 scripts/score/analyze_harmony.py                    # PEDB の全楽譜 -> output/score_analysis/<楽譜名>.harmony.tsv
+python3 scripts/score/analyze_harmony.py 楽譜.xml           # 任意の MusicXML
+#   TSV は人が直せる(値の書き換え・行の追加と削除)。あれば note_table は自動分析より優先して使う。
+#   人が直したファイル(auto-sha1 の印が合わない)は書き直さない(--overwrite で書き直し、元を .bak に残す)
+python3 scripts/score/eval_harmony.py --dcml <DCML の注釈>  # DCML の注釈との比較(docs/score_analysis_evaluation.md)
 
 python3 -m pytest tests
 ```

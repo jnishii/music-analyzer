@@ -7,7 +7,7 @@ import csv
 import numpy as np
 
 from music_io import pedb, roles
-from score_analysis import melody
+from score_analysis import harmony, melody
 
 from alignment import align
 from performance_analysis import tempo
@@ -15,25 +15,44 @@ from performance_analysis import tempo
 COLS = ['performance', 'note_id', 'bar', 'beat', 'staff', 'voice', 'pitch', 'pitch_name',
         'chord_role', 'chord_size', 'staff_role', 'dur_beats', 'ornament', 'melody', 'status', 'n_perf_notes',
         'onset', 'offset', 'velocity', 'velocity_z', 'local_tempo_bpm', 'timing_dev_ms',
-        'event_dev_ms', 'chord_async_ms', 'articulation']
+        'event_dev_ms', 'chord_async_ms', 'articulation',
+        'key', 'roman', 'function', 'cadence', 'beats_to_cadence', 'next_cadence']
+# 楽譜分析(score_analysis/harmony.py)の列。key 局所の調 / roman ローマ数字 / function T S D /
+# cadence その音の位置に到着する終止(PAC IAC HC DC、なければ空) / beats_to_cadence 次の終止(その位置を含む)までの四分音符の数 /
+# next_cadence 次の終止の種類
+HARMONY_COLS = ['key', 'roman', 'function', 'cadence', 'beats_to_cadence', 'next_cadence']
 
 
-def analyze(root, perf, half_beats=4.0, tempo_method='adaptive'):
-    """PEDB の1演奏について、matchファイル(人手で修正済みの対応付け)から表を作る"""
+def analyze(root, perf, half_beats=4.0, tempo_method='adaptive', harmony_dir=None):
+    """PEDB の1演奏について、matchファイル(人手で修正済みの対応付け)から表を作る。
+    楽譜分析の列は、楽譜(MusicXML)の分析ファイル(harmony_dir、既定は output/score_analysis)があればそれを、なければ自動分析を使う"""
     f = pedb.perf_files(root, perf)
     tpqn, score, dups = pedb.load_fmt3x(f['fmt3x'])
     match, missing = pedb.load_match(f['match'])
-    return analyze_match(perf, tpqn, score, dups, match, missing, half_beats, tempo_method)
+    rows, summ = analyze_match(perf, tpqn, score, dups, match, missing, half_beats, tempo_method)
+    if f['xml']:
+        add_harmony(rows, harmony.load_or_analyze(f['xml'], out_dir=harmony_dir))
+    return rows, summ
 
 
-def analyze_midi(perf, fmt3x_path, notes, half_beats=4.0, params=None, tempo_method='adaptive'):
+def analyze_midi(perf, fmt3x_path, notes, half_beats=4.0, params=None, tempo_method='adaptive', xml_path=None, harmony_dir=None):
     """演奏の音符の配列 [発音秒, 離鍵秒, 音高, ベロシティ](MIDI や採譜の結果)を楽譜と対応付けてから表を作る。
+    xml_path(楽譜の MusicXML)を渡すと楽譜分析の列も入れる。
     戻り値: (行のリスト, 要約, 対応付けの結果(演奏音のリスト, 弾かれなかった楽譜音ID))"""
     tpqn, gscore, dups = pedb.load_fmt3x(fmt3x_path, grace=True)
     match, missing = align.align(tpqn, gscore, dups, notes, params)
     _, score, _ = pedb.load_fmt3x(fmt3x_path)
     rows, summ = analyze_match(perf, tpqn, score, dups, match, missing, half_beats, tempo_method)
+    if xml_path:
+        add_harmony(rows, harmony.load_or_analyze(xml_path, out_dir=harmony_dir))
     return rows, summ, (match, missing)
+
+
+def add_harmony(rows, h):
+    """行(beat は曲頭からの四分音符)に楽譜分析の列を足す。h: score_analysis.harmony.Harmony"""
+    for r in rows:
+        r.update(h.note_columns(r['beat']))
+    return rows
 
 
 def analyze_match(perf, tpqn, score, dups, match, missing, half_beats=4.0, tempo_method='adaptive'):

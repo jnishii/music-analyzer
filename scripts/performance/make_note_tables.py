@@ -7,6 +7,8 @@
   --source kong   採譜モデルの出力(<trans>/kong/<演奏名>.npz)を楽譜と自動で対応付ける。録音 -> 表 の全自動
   --tempo         局所テンポの推定法。adaptive(既定)は曲末・フェルマータで区切り、テンポが急に変わる所だけ窓を狭める。
                   fixed は 2026-12 までの方法(前後 --half 拍の固定の窓)。比較は docs/local_tempo_evaluation.md
+楽譜分析の列(key, roman, function, cadence, beats_to_cadence, next_cadence)は、output/score_analysis/<楽譜の名前>.harmony.tsv
+(scripts/score/analyze_harmony.py が書き、人が直せる)があればそれを、なければ自動分析を使う
 出力: <out>/notes/<演奏名>.csv, <out>/all_notes.csv, <out>/summary.csv
       自動の対応付けでは <out>/match/<演奏名>.match.txt も書く(matchファイルと同じ形式。人が確認・修正できる)
 """
@@ -46,7 +48,7 @@ for i, perf in enumerate(perfs):
         rows, summ = nt.analyze(root, perf, a.half, a.tempo)
     else:
         notes = midi.read_midi_notes(f['mid']) if a.source == 'midi' else np.load(os.path.join(a.trans, 'kong', perf + '.npz'))['notes']
-        rows, summ, (m, miss) = nt.analyze_midi(perf, f['fmt3x'], notes, a.half, tempo_method=a.tempo)
+        rows, summ, (m, miss) = nt.analyze_midi(perf, f['fmt3x'], notes, a.half, tempo_method=a.tempo, xml_path=f['xml'])
         _, score, _ = pedb.load_fmt3x(f['fmt3x'], grace=True)
         pedb.write_match(os.path.join(out, 'match', perf + '.match.txt'), m, miss, score)
     nt.write_rows(os.path.join(out, 'notes', perf + '.csv'), rows)
