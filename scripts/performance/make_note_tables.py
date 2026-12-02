@@ -5,6 +5,8 @@
   --source match  人手で修正済みの matchファイルの対応付けを使う(既定)
   --source midi   同時記録MIDIを楽譜と自動で対応付ける(performance_analysis/align.py)
   --source kong   採譜モデルの出力(<trans>/kong/<演奏名>.npz)を楽譜と自動で対応付ける。録音 -> 表 の全自動
+楽譜分析の列(key, roman, function, cadence, beats_to_cadence, next_cadence)は、output/score_analysis/<楽譜の名前>.harmony.tsv
+(scripts/score/analyze_harmony.py が書き、人が直せる)があればそれを、なければ自動分析を使う
 出力: <out>/notes/<演奏名>.csv, <out>/all_notes.csv, <out>/summary.csv
       自動の対応付けでは <out>/match/<演奏名>.match.txt も書く(matchファイルと同じ形式。人が確認・修正できる)
 """
@@ -43,7 +45,7 @@ for i, perf in enumerate(perfs):
         rows, summ = nt.analyze(root, perf, a.half)
     else:
         notes = midi.read_midi_notes(f['mid']) if a.source == 'midi' else np.load(os.path.join(a.trans, 'kong', perf + '.npz'))['notes']
-        rows, summ, (m, miss) = nt.analyze_midi(perf, f['fmt3x'], notes, a.half)
+        rows, summ, (m, miss) = nt.analyze_midi(perf, f['fmt3x'], notes, a.half, xml_path=f['xml'])
         _, score, _ = pedb.load_fmt3x(f['fmt3x'], grace=True)
         pedb.write_match(os.path.join(out, 'match', perf + '.match.txt'), m, miss, score)
     nt.write_rows(os.path.join(out, 'notes', perf + '.csv'), rows)
