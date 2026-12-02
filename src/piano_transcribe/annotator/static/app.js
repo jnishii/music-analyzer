@@ -167,11 +167,11 @@ function askConflict(info, title, labels) {
 }
 
 // ---- ファイルの選択(/api/browse)。何を選ぶか(B.kind)を決めて開き、その種類のファイルだけを選べるようにする。
-//   audio / score / midi: 「開く」画面の新しく作る欄に入れる。set-score: 開いているプロジェクトの楽譜にする
+//   folder: 「開く」画面のフォルダにする。audio / score / midi: 「開く」画面の欄に入れる。set-score: 開いているプロジェクトの楽譜にする
 const BROWSE_KEY = 'annotator.browseDir';
 const joinPath = (dir, name) => dir.replace(/[\\/]$/, '') + (dir.includes('\\') && !dir.includes('/') ? '\\' : '/') + name;
 const B = { kind: null, onKey: null };
-const BROWSE_TITLE = { audio: '録音を選ぶ', score: '楽譜(MusicXML)を選ぶ', midi: '出発点の MIDI を選ぶ', 'set-score': 'このプロジェクトの楽譜を選ぶ' };
+const BROWSE_TITLE = { folder: '録音のあるフォルダを選ぶ', audio: '録音を選ぶ', score: '楽譜(MusicXML)を選ぶ', midi: '出発点の MIDI を選ぶ', 'set-score': 'このプロジェクトの楽譜を選ぶ' };
 const fileKind = (k) => (k === 'set-score' ? 'score' : k);
 
 async function browseTo(dir) {
@@ -214,14 +214,11 @@ async function browseTo(dir) {
 function pickFile(path, f) {
   const kind = B.kind;
   closeBrowse();
+  if (kind === 'folder') { setOpenFolder(path); return; }
   if (kind === 'set-score') { setScore({ path }); return; }
-  // 同じ録音から作ったプロジェクトがあれば、作り直さずにそれを開けるようにする
-  if (kind === 'audio' && f && f.project && confirm(`この録音からはプロジェクト「${f.project}」を作ってあります。それを開きますか?\n(キャンセルすると、新しく作る欄に入れます)`)) {
-    openProject(f.project); return;
-  }
-  $({ audio: 'wav-path', score: 'score-path-new', midi: 'midi-path-new' }[kind]).value = path;
+  setPick(kind, path);
+  if (kind === 'audio') OPEN.project = (f && f.project) || null;   // 同じ録音から作ったプロジェクトがあれば「開く」になる
   updateOpenButton();
-  if (kind === 'audio') $('btn-open-path').focus();
 }
 
 function closeBrowse() {
@@ -229,10 +226,11 @@ function closeBrowse() {
   if (B.onKey) { window.removeEventListener('keydown', B.onKey, true); B.onKey = null; }
 }
 
-async function openBrowse(kind) {
+async function openBrowse(kind, startDir) {
   B.kind = kind;
   $('browse-title').textContent = BROWSE_TITLE[kind];
   $('browse-upload').hidden = kind !== 'set-score';
+  $('browse-pick-dir').hidden = kind !== 'folder';
   $('browse-path').value = '';
   B.onKey = (e) => {
     if (!$('confirm').hidden) return;
@@ -242,28 +240,96 @@ async function openBrowse(kind) {
   };
   window.addEventListener('keydown', B.onKey, true);
   $('browse').hidden = false;
-  await browseTo(localStorage.getItem(BROWSE_KEY) || '');
+  await browseTo(startDir || localStorage.getItem(BROWSE_KEY) || '');
   if ($('browse-error').textContent && localStorage.getItem(BROWSE_KEY)) {   // 覚えていたフォルダが消えていたら起点へ
     localStorage.removeItem(BROWSE_KEY);
     await browseTo('');
   }
 }
 
-// ---- 「開く」画面: 作ったプロジェクトの一覧と、録音から新しく作る欄
+// ---- 「開く」画面: 1 フォルダを選ぶ -> 2 中の録音・楽譜を自動で選ぶ(「変更…」で選び直す)-> 作る / 開く。下に最近のプロジェクト
 let openOnKey = null;
-const updateOpenButton = () => { $('btn-open-path').disabled = !$('wav-path').value.trim(); };
+const OPEN_DIR_KEY = 'annotator.openDir';
+// audio / score / midi: 選んだファイルのパス(なければ '')。project: 選んだ録音から作ってあるプロジェクトの名前
+const OPEN = { dir: '', audio: '', score: '', midi: '', project: null };
+
+// 欄にはファイル名だけを出す(フォルダの外のファイルなら、その場所も小さく)。フルパスはマウスを重ねると出る
+function setPick(kind, path) {
+  OPEN[kind] = path || '';
+  const el = $('open-' + kind);
+  el.innerHTML = '';
+  el.title = OPEN[kind];
+  if (!OPEN[kind]) return;
+  const parts = OPEN[kind].split(/[\\/]/);
+  const dir = OPEN[kind].slice(0, OPEN[kind].length - parts[parts.length - 1].length).replace(/[\\/]$/, '');
+  el.textContent = parts.pop();
+  if (dir !== OPEN.dir) { const w = document.createElement('span'); w.className = 'where'; w.textContent = dir; el.appendChild(w); }
+}
+
+function updateOpenButton() {
+  const b = $('btn-open-path');
+  b.disabled = !OPEN.audio;
+  // 出発点の MIDI を指定すると別のプロジェクトになるので、そのときは「作る」
+  const existing = OPEN.project && !OPEN.midi;
+  b.textContent = existing ? `開く(作ってあるプロジェクト「${OPEN.project}」)` : '作る(採譜を始める)';
+}
+
+// フォルダの中から、録音と楽譜を選ぶ。録音はフォルダと同じ名前のもの > 名前順の最初。
+// 楽譜は録音と名前の頭が最も長く一致するもの。MIDI は選ばない(録音と同時に記録した MIDI などを、勝手に出発点にしない)
+function autoPick(d) {
+  const stem = (n) => n.replace(/\.[^.]+$/, '');
+  const common = (x, y) => { let i = 0; while (i < x.length && i < y.length && x[i] === y[i]) i++; return i; };
+  const base = d.dir.split(/[\\/]/).pop();
+  const of = (k) => d.files.filter((f) => f.kind === k);
+  const auds = of('audio'), scores = of('score'), midis = of('midi');
+  const a = auds.find((f) => stem(f.name) === base) || auds[0] || null;
+  const key = stem((a || { name: base }).name);
+  const sc = scores.slice().sort((p, q) => common(stem(q.name), key) - common(stem(p.name), key))[0] || null;
+  return { a, sc, auds, scores, midis };
+}
+
+async function setOpenFolder(dir) {
+  const info = $('open-info');
+  let d;
+  try {
+    d = await (await api('/api/browse?dir=' + encodeURIComponent(dir))).json();
+  } catch (err) {
+    info.innerHTML = '';
+    const li = document.createElement('li'); li.className = 'warn'; li.textContent = err.message; info.appendChild(li);
+    return;
+  }
+  localStorage.setItem(OPEN_DIR_KEY, d.dir);
+  OPEN.dir = d.dir;
+  $('open-dir').value = d.dir;
+  const { a, sc, auds, scores, midis } = autoPick(d);
+  setPick('audio', a ? joinPath(d.dir, a.name) : '');
+  setPick('score', sc ? joinPath(d.dir, sc.name) : '');
+  setPick('midi', '');
+  OPEN.project = (a && a.project) || null;
+  const lines = [];
+  if (!a) lines.push(['warn', 'このフォルダには録音がありません。別のフォルダを選ぶか、録音の「変更…」で選んでください。']);
+  if (auds.length > 1) lines.push(['', `録音はほかに ${auds.length - 1} 件あります(${auds.filter((f) => f !== a).map((f) => f.name).join('、')})。`]);
+  if (scores.length > 1) lines.push(['', `楽譜はほかに ${scores.length - 1} 件あります(${scores.filter((f) => f !== sc).map((f) => f.name).join('、')})。`]);
+  if (midis.length) lines.push(['', `MIDI(${midis.map((f) => f.name).join('、')})は選んでいません。それを直していくときは、出発点の MIDI の「選ぶ…」で選びます。`]);
+  if (OPEN.project) lines.push(['proj', `この録音からはプロジェクト「${OPEN.project}」を作ってあります。開くと、その続きから作業できます。`]);
+  info.innerHTML = '';
+  for (const [c, t] of lines) { const li = document.createElement('li'); li.className = c; li.textContent = t; info.appendChild(li); }
+  updateOpenButton();
+}
 
 function showOpen() {
   if (!$('open').hidden) return;
   $('open').hidden = false;
   $('open-close').parentNode.hidden = !S.name;   // 何も開いていないときは閉じても何もできないので出さない
   updateOpenButton();
+  if (!$('open-dir').value && localStorage.getItem(OPEN_DIR_KEY)) setOpenFolder(localStorage.getItem(OPEN_DIR_KEY));   // 前回のフォルダ
   refreshProjects().catch((err) => status('サーバーに接続できません: ' + err.message));
   openOnKey = (e) => {
     if (!$('browse').hidden || !$('confirm').hidden) return;   // 手前の画面が受け取る
     e.stopPropagation();
     if (e.key === 'Escape' && S.name) { e.preventDefault(); closeOpen(); }
-    if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.type === 'text' && !$('btn-open-path').disabled) { e.preventDefault(); createFromPath(); }
+    if (e.key === 'Enter' && e.target.id === 'open-dir') { e.preventDefault(); if (e.target.value.trim()) setOpenFolder(e.target.value.trim()); return; }
+
   };
   window.addEventListener('keydown', openOnKey, true);
 }
@@ -2337,10 +2403,13 @@ $('btn-score').onclick = $('btn-score2').onclick = () => openBrowse('set-score')
 $('browse-close').onclick = closeBrowse;
 $('btn-open').onclick = showOpen;
 $('open-close').onclick = closeOpen;
-$('pick-audio').onclick = () => openBrowse('audio');
-$('pick-score').onclick = () => openBrowse('score');
-$('pick-midi').onclick = () => openBrowse('midi');
-$('wav-path').oninput = updateOpenButton;
+$('pick-dir').onclick = () => openBrowse('folder', OPEN.dir);
+$('browse-pick-dir').onclick = () => pickFile($('browse-dir').textContent);
+$('pick-audio').onclick = () => openBrowse('audio', OPEN.dir);
+$('pick-score').onclick = () => openBrowse('score', OPEN.dir);
+$('pick-midi').onclick = () => openBrowse('midi', OPEN.dir);
+$('clear-score').onclick = () => setPick('score', '');
+$('clear-midi').onclick = () => { setPick('midi', ''); updateOpenButton(); };
 // 書き出しのメニュー(項目を選ぶか、外をクリックすると閉じる)
 const exportMenu = (open) => { $('export-menu').hidden = !open; $('btn-export-menu').setAttribute('aria-expanded', String(open)); };
 $('btn-export-menu').onclick = (e) => { e.stopPropagation(); exportMenu($('export-menu').hidden); };
@@ -2348,11 +2417,11 @@ $('export-menu').addEventListener('click', () => exportMenu(false));
 window.addEventListener('click', () => exportMenu(false));
 $('btn-open-path').onclick = () => createFromPath();
 async function createFromPath() {
-  const path = $('wav-path').value.trim();
+  const path = OPEN.audio;
   if (!path) return;
   try {
-    const score = $('score-path-new').value.trim() || undefined;
-    const midi = $('midi-path-new').value.trim() || undefined;
+    const score = OPEN.score || undefined;
+    const midi = OPEN.midi || undefined;
     let name = null;
     const res = await sendChecked((o) => fetch('/api/open', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                                                                body: JSON.stringify({ path, score, midi, overwrite: !!o.overwrite }) }),

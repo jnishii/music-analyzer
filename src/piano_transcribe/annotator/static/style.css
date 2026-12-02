@@ -247,7 +247,7 @@ footer { padding: 5px 12px; border-top: 1px solid var(--border); color: var(--te
 }
 .dlg-title { font-weight: 600; font-size: 15px; margin-bottom: 8px; }
 #open h3 { font-size: 13px; margin: 12px 0 6px; }
-#open-list { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow-y: auto; border: 1px solid var(--border); border-radius: 6px; }
+#open-list { list-style: none; margin: 0; padding: 0; max-height: 170px; overflow-y: auto; border: 1px solid var(--border); border-radius: 6px; }
 #open-list li { display: flex; gap: 8px; align-items: baseline; padding: 6px 10px; cursor: pointer; border-top: 1px solid var(--surface-2); }
 #open-list li:first-child { border-top: none; }
 #open-list li:hover { background: var(--surface-2); }
@@ -273,3 +273,18 @@ footer { padding: 5px 12px; border-top: 1px solid var(--border); color: var(--te
 #browse-path { flex: 1; margin-right: 8px; }
 #browse-foot { gap: 8px; }
 #diff-empty button { margin-top: 8px; }
+#open h3 .hint, #open .hint { font-weight: normal; color: var(--text-2); font-size: 12px; margin-left: 6px; }
+.step { display: inline-block; width: 18px; height: 18px; line-height: 18px; text-align: center; border-radius: 50%;
+        background: var(--model); color: #fff; font-size: 11px; margin-right: 6px; }
+.open-row { display: flex; gap: 8px; }
+.open-row input { flex: 1; }
+.open-grid .btns { display: flex; gap: 4px; }
+#open-info { list-style: none; margin: 8px 0 0; padding: 0; font-size: 12px; color: var(--text-2); }
+#open-info li { margin: 2px 0; }
+#open-info li.proj { color: var(--cand); }
+#open-info li.warn { color: #8a4b00; }
+.open-grid .lbl { white-space: nowrap; }
+.open-grid .pick { border: 1px solid var(--border); border-radius: 6px; padding: 4px 9px; background: var(--surface); min-width: 0;
+                   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.open-grid .pick:empty::before { content: attr(data-empty); color: var(--muted); }
+.open-grid .pick .where { color: var(--text-2); font-size: 11px; margin-left: 6px; }

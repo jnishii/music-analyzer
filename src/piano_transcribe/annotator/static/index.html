@@ -208,27 +208,35 @@
   <div class="box">
     <div class="dlg-title" id="open-title">開く</div>
     <section>
-      <h3>作ったプロジェクトを開く</h3>
-      <ul id="open-list"></ul>
+      <h3><span class="step">1</span>フォルダを選ぶ</h3>
+      <div class="open-row">
+        <input id="open-dir" type="text" spellcheck="false" placeholder="録音(と楽譜)のあるフォルダ">
+        <button id="pick-dir" class="primary">フォルダを選ぶ…</button>
+      </div>
     </section>
     <section>
-      <h3>録音から新しく作る</h3>
+      <h3><span class="step">2</span>使うファイルを確かめる <span class="hint">フォルダの中から自動で選ぶ。違っていれば「変更…」</span></h3>
       <div class="open-grid">
-        <label for="wav-path">録音 <span class="req">必須</span></label>
-        <input id="wav-path" type="text" spellcheck="false" placeholder="「選ぶ…」で選ぶか、パスを入力(WAV・FLAC・MP3・M4A など)">
-        <button id="pick-audio">選ぶ…</button>
-        <label for="score-path-new">楽譜 <span class="opt">任意</span></label>
-        <input id="score-path-new" type="text" spellcheck="false" placeholder="MusicXML(.xml・.musicxml・.mxl)。後からでも指定できる">
-        <button id="pick-score">選ぶ…</button>
-        <label for="midi-path-new">出発点の MIDI <span class="opt">任意</span></label>
-        <input id="midi-path-new" type="text" spellcheck="false" placeholder="指定すると、採譜モデルの音符の代わりにこの MIDI を直していく">
-        <button id="pick-midi">選ぶ…</button>
+        <span class="lbl">録音 <span class="req">必須</span></span>
+        <span id="open-audio" class="pick" data-empty="なし(フォルダに録音がありません)"></span>
+        <span class="btns"><button id="pick-audio">変更…</button></span>
+        <span class="lbl">楽譜 <span class="opt">任意</span></span>
+        <span id="open-score" class="pick" data-empty="なし(後からでも指定できる)"></span>
+        <span class="btns"><button id="pick-score">変更…</button><button id="clear-score" title="楽譜を使わない">なし</button></span>
+        <span class="lbl">出発点の MIDI <span class="opt">任意</span></span>
+        <span id="open-midi" class="pick" data-empty="使わない(指定すると、採譜モデルの音符の代わりにこの MIDI を直していく)"></span>
+        <span class="btns"><button id="pick-midi">選ぶ…</button><button id="clear-midi" title="出発点の MIDI を使わない">なし</button></span>
       </div>
+      <ul id="open-info"></ul>
       <div class="buttons">
-        <label class="file-btn" title="サーバーの見えない場所にある録音を、ブラウザから送って作る(楽譜・MIDI は後で)">このコンピュータから録音を送る…<input id="wav-file" type="file" accept=".wav,.aif,.aiff,.flac,.mp3,.m4a,.aac,.ogg,.opus,audio/*"></label>
+        <label class="file-btn" title="サーバーから見えない場所の録音を、ブラウザから送って作る(楽譜・MIDI は後で)">このコンピュータから録音を送る…<input id="wav-file" type="file" accept=".wav,.aif,.aiff,.flac,.mp3,.m4a,.aac,.ogg,.opus,audio/*"></label>
         <span class="spacer"></span>
         <button id="btn-open-path" class="primary" disabled>作る(採譜を始める)</button>
       </div>
+    </section>
+    <section>
+      <h3>最近のプロジェクト <span class="hint">クリックで開く</span></h3>
+      <ul id="open-list"></ul>
     </section>
     <div class="buttons"><button id="open-close">閉じる</button></div>
   </div>
@@ -245,6 +253,7 @@
     <div id="browse-foot">
       <input id="browse-path" type="text" spellcheck="false" placeholder="パスを直接入力して Enter">
       <label id="browse-upload" class="file-btn" hidden title="ブラウザから楽譜を送る">このコンピュータから送る…<input id="score-file" type="file" accept=".xml,.musicxml,.mxl"></label>
+      <button id="browse-pick-dir" class="primary" hidden>このフォルダにする</button>
       <button id="browse-close">閉じる</button>
     </div>
   </div>
