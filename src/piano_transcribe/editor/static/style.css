@@ -138,6 +138,9 @@ footer { padding: 5px 12px; border-top: 1px solid var(--border); color: var(--te
 #export-msg { font-weight: 600; }
 #export-detail { color: var(--text-2); font-size: 12px; margin: 8px 0 10px; white-space: pre-wrap; word-break: break-all; }
 #export-path { width: 100%; box-sizing: border-box; margin-bottom: 14px; }
+#export-view { margin: -4px 0 14px; font-size: 12px; }
+#export-view .hint { color: var(--text-2); margin: 2px 0 6px 20px; }
+#export-view .warn { color: #8a4b00; background: #fff6e5; border: 1px solid #f0d9a8; border-radius: 6px; padding: 5px 8px; }
 #export-buttons { display: flex; gap: 8px; justify-content: flex-end; }
 
 /* ファイルの選択(#confirm と同じ作り。確認より奥に出す) */

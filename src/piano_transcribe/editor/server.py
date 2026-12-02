@@ -17,7 +17,7 @@ MIDI から書き起こした楽譜を並べて表示する。違いごとの判
   start.mid     出発点の MIDI の複製(作るときに MIDI を指定したときだけ。start.py)。画面の最初の音符・ペダルはこれ
   project.json  修正後の音符・ペダル・削除した音・違いごとの判定・発音時刻の確認(onset_checks、onset_eval.py)・保存時刻
   meta.json     処理条件と修正の件数: "transcription"(採譜のとき)・"edits"(保存のとき)・"exports"(MIDI の書き出し)・
-                "mix_exports"(合成音源の書き出し)・"start"(出発点の MIDI の元のパス・ずれの推定と補正)・
+                "mix_exports"(合成音源の書き出し)・"view_exports"(共有用 HTML の書き出し)・"start"(出発点の MIDI の元のパス・ずれの推定と補正)・
                 "onset_eval"(発音時刻の確認の件数と、手法ごとの人の時刻との差の中央値。保存のとき)。互いに消さない。
                 採譜し直すと、前の "transcription" を "transcription_history" に積む
   <名前>.mid    保存した MIDI
@@ -51,7 +51,7 @@ import numpy as np
 
 from music_io import audio, files, midi, webutil
 from piano_transcribe import onset_check, onset_eval, refine
-from piano_transcribe.editor import edits, start
+from piano_transcribe.editor import edits, start, view
 
 STATIC = os.path.abspath(os.path.join(os.path.dirname(__file__), 'static'))
 SCORE_EXTS = ('.xml', '.musicxml', '.mxl')
@@ -445,7 +445,8 @@ class Store:
 
     # 書き出しの種類ごとの設定: (meta.json の項目, 録音の隣の名前の末尾, 拡張子, 録音の場所が分からないときの名前の末尾)
     EXPORTS = dict(midi=('exports', '', ('.mid', '.midi'), '-export.mid'),
-                   mix=('mix_exports', '_mix', ('.wav',), '-mix.wav'))
+                   mix=('mix_exports', '_mix', ('.wav',), '-mix.wav'),
+                   view=('view_exports', '_view', ('.html', '.htm'), '-view.html'))
 
     def export_default(self, name, kind='midi'):
         """書き出し先の既定。前回の書き出し先 > 元の録音の隣の <録音の名前>.mid(合成音源は <録音の名前>_mix.wav) >
@@ -513,6 +514,38 @@ class Store:
         self.record_export(name, 'mix', rec)
         return rec
 
+    def export_view(self, name, body):
+        """画面の今の状態(保存していない変更も含む)から、共有用 HTML(見るだけの1枚の HTML。view.py)を書き出す。
+        楽譜があれば、今の音符で照合し直して違いと楽譜2つの SVG を入れる。body の include_audio が真なら録音も埋め込む
+        (ffmpeg があれば mp3)。project.json は触らない。すでにファイルがあれば FileExists(overwrite が真なら置き換える)。
+        書き出したパスは meta.json の "view_exports" に足す"""
+        path = self.export_target(body.get('path'), 'view')
+        notes = body.get('notes') or []
+        if not notes:
+            raise ValueError('音がありません')
+        judg = body.get('judgments') or {}
+        data = dict(name=safe_name(name), duration=float(np.load(self.path(name, 'model.npz'))['duration']),
+                    notes=notes, pedal=body.get('pedal', []), judgments=judg,
+                    onset=view.onset_summary(body.get('onset_checks')))
+        extra = [('音の数', len(notes))]
+        if os.path.exists(self.path(name, 'score.xml')):
+            res = self.compare(name, [dict(id=n['id'], on=n['on'], off=n['off'], pitch=n['pitch'], vel=n['vel'])
+                                      for n in notes])
+            data.update(diffs=res['diffs'], measures=res['measures'], original_svg=res['original_svg'],
+                        performance_svg=res['performance_svg'])
+            extra.append(('楽譜との違い', f"{len(res['diffs'])} 件(判定済み {sum(1 for d in res['diffs'] if d['key'] in judg)})"))
+        audio = view.embed_audio(self.path(name, 'audio.wav')) if body.get('include_audio') else None
+        data['audio'] = audio
+        data['info'] = view.info_rows(self.read_meta(name), extra)
+        if body.get('dirty'):
+            data['note'] = '保存していない変更を含みます。'
+        html = view.build(data)
+        files.write_text(path, html, overwrite=bool(body.get('overwrite')))
+        rec = dict(path=path, at=time.strftime('%Y-%m-%d %H:%M:%S'), notes=len(notes), bytes=len(html.encode('utf-8')),
+                   audio=audio['format'] if audio else None)
+        self.record_export(name, 'view', rec)
+        return rec
+
     def status(self, name):
         name = safe_name(name)
         job = self.jobs.get(name)
@@ -562,6 +595,10 @@ class Store:
         res['meta'] = self.read_meta(name)
         res['export_default'] = self.export_default(name)
         res['mix_default'] = self.export_default(name, 'mix')
+        res['view_default'] = self.export_default(name, 'view')
+        wav = self.path(name, 'audio.wav')
+        res['view_info'] = dict(audio_bytes=os.path.getsize(wav) if os.path.exists(wav) else 0,
+                                ffmpeg=shutil.which('ffmpeg') is not None)
         if res['score'] and os.path.exists(sx + '.name'):
             res['score_name'] = open(sx + '.name', encoding='utf-8').read().strip()
         return res
@@ -853,6 +890,10 @@ def make_handler(store, extra_hosts=()):
                         return self._send(200, store.save(name, body))
                     if sub == 'start_lag':  # 出発点の MIDI のずれを補正するか({apply: true/false})
                         return self._send(200, store.set_start_lag(name, bool(body.get('apply'))))
+                    if sub == 'export_view':
+                        if body.get('rename'):
+                            body['path'] = body['rename']
+                        return self._send(200, store.export_view(name, body))
                     if sub == 'export':
                         if body.get('rename'):  # 画面の「別名で書き出す」(409 の suggestion)
                             body['path'] = body['rename']

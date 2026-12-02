@@ -424,3 +424,113 @@ def test_発音時刻の確認_確認の後に動かした音は印が付き_評
     c2 = json.load(open(os.path.join(d, 'project.json')))['onset_checks']['m0']
     assert 'moved_after_check' not in c2 and 'checked_after' not in c2 and c2['after'] == 0.1
     assert json.load(open(os.path.join(d, 'meta.json')))['onset_eval']['used'] == 1
+
+# ---- 共有用 HTML の書き出し(T15)
+import re  # noqa: E402
+
+VIEW_SCORE = """<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+  <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><type>half</type></note>
+      <note><pitch><step>E</step><octave>4</octave></pitch><duration>2</duration><type>half</type></note>
+    </measure>
+  </part>
+</score-partwise>
+"""
+
+
+def _view_embed(html):
+    m = re.search(r'window\.VIEW = (.*?);</script>', html, re.S)
+    return json.loads(m.group(1))
+
+
+def _no_external(html):
+    """src・href・url() が外部(http/https/プロトコル相対)を指していないこと"""
+    assert not re.findall(r'(?:src|href)\s*=\s*["\']?(?:https?:)?//', html)
+    assert not re.findall(r'url\(\s*["\']?(?:https?:)?//', html)
+    assert not re.findall(r'<link\b', html)
+    assert not re.findall(r'<script[^>]*\bsrc=', html)
+
+
+def test_共有用HTML_楽譜なし_409_overwrite_拡張子_フォルダなし_記録(editor_server, tmp_path):
+    import os
+    make_project(editor_server.root, 'v')
+    out = tmp_path / 'out'
+    out.mkdir()
+    dst = str(out / 'a_view.html')
+    body = dict(notes=_notes(), pedal=[[0.2, 0.7]], path=dst, judgments={}, onset_checks={'m0': dict(before=0.1, after=0.12, how='arrow')})
+    st, r = editor_server.json('POST', '/api/projects/v/export_view', body)
+    assert st == 200 and r['path'] == dst and r['notes'] == 2 and r['audio'] is None
+    html = open(dst, encoding='utf-8').read()
+    _no_external(html)
+    emb = _view_embed(html)
+    assert emb['audio'] is None and len(emb['notes']) == 2 and emb['pedal'] == [[0.2, 0.7]]
+    assert emb['original_svg'] is None and emb['onset']['total'] == 1 and emb['onset']['moved'] == 1
+    assert not os.path.exists(os.path.join(editor_server.root, 'v', 'project.json'))  # 保存はしない
+    st, r = editor_server.json('POST', '/api/projects/v/export_view', body)
+    assert st == 409 and r['suggestion'].endswith('a_view-2.html') and open(dst, encoding='utf-8').read() == html
+    st, r = editor_server.json('POST', '/api/projects/v/export_view', dict(body, overwrite=True, dirty=True))
+    assert st == 200 and '保存していない変更' in _view_embed(open(dst, encoding='utf-8').read())['note']
+    st, r = editor_server.json('POST', '/api/projects/v/export_view', dict(body, rename=str(out / 'b')))
+    assert st == 200 and r['path'] == str(out / 'b.html') and os.path.exists(out / 'b.html')
+    st, r = editor_server.json('POST', '/api/projects/v/export_view', dict(body, path=str(tmp_path / 'none' / 'c.html')))
+    assert st == 400 and not os.path.exists(tmp_path / 'none')
+    assert editor_server.json('POST', '/api/projects/v/export_view', dict(body, notes=[]))[0] == 400
+    meta = json.load(open(os.path.join(editor_server.root, 'v', 'meta.json')))
+    assert [e['path'] for e in meta['view_exports']] == [dst, dst, str(out / 'b.html')]
+    assert 'exports' not in meta and 'mix_exports' not in meta
+    assert editor_server.json('GET', '/api/projects/v')[1]['view_default'] == str(out / 'b.html')
+
+
+def test_共有用HTMLの既定の書き出し先は録音の隣の_view_html(editor_server, tmp_path):
+    import os
+    make_project(editor_server.root, 'p')
+    make_project(editor_server.root, 'q')
+    src = tmp_path / 'rec'
+    src.mkdir()
+    json.dump(dict(path=str(src / 'song.flac')), open(os.path.join(editor_server.root, 'p', 'source.json'), 'w'))
+    d = editor_server.json('GET', '/api/projects/p')[1]
+    assert d['view_default'] == str(src / 'song_view.html') and d['view_info']['ffmpeg'] in (True, False)
+    assert d['view_info']['audio_bytes'] > 0
+    assert editor_server.json('GET', '/api/projects/q')[1]['view_default'] == os.path.join(editor_server.root, 'q', 'q-view.html')
+
+
+def test_共有用HTML_録音の埋め込み_ffmpegがあればmp3_なければWAV(editor_server, tmp_path, monkeypatch):
+    import base64
+    import shutil
+    make_project(editor_server.root, 'a', seconds=1.0)
+    body = lambda p: dict(notes=_notes(), pedal=[], path=str(tmp_path / p), include_audio=True)
+    if shutil.which('ffmpeg'):
+        st, r = editor_server.json('POST', '/api/projects/a/export_view', body('m.html'))
+        assert st == 200 and r['audio'] == 'mp3'
+        emb = _view_embed(open(tmp_path / 'm.html', encoding='utf-8').read())
+        assert emb['audio_mime'] == 'audio/mpeg' and base64.b64decode(emb['audio'])[:3] in (b'ID3', b'\xff\xfb', b'\xff\xf3')
+    monkeypatch.setattr(shutil, 'which', lambda name: None)
+    st, r = editor_server.json('POST', '/api/projects/a/export_view', body('w.html'))
+    assert st == 200 and r['audio'] == 'wav'
+    html = open(tmp_path / 'w.html', encoding='utf-8').read()
+    _no_external(html)
+    assert base64.b64decode(_view_embed(html)['audio'])[:4] == b'RIFF'
+
+
+def test_共有用HTML_楽譜があれば楽譜2つのSVGと違いと判定が入る(editor_server, tmp_path):
+    import importlib.util
+    if not (importlib.util.find_spec('music21') and importlib.util.find_spec('verovio')):
+        pytest.skip('music21 と verovio が必要')   # importorskip で先に読み込むと verovio のフォントが読めなくなる
+    make_project(editor_server.root, 's')
+    st, raw = editor_server.request('POST', '/api/projects/s/score?name=t.xml', VIEW_SCORE.encode('utf-8'))
+    assert st == 200, raw
+    notes = [dict(id='m0', on=0.1, off=0.5, pitch=60, vel=60)]   # E4 が抜けている
+    dst = str(tmp_path / 's_view.html')
+    st, r = editor_server.json('POST', '/api/projects/s/export_view', dict(
+        notes=notes, pedal=[], path=dst, judgments={'x': dict(status='performance')}))
+    assert st == 200, r
+    html = open(dst, encoding='utf-8').read()
+    _no_external(html)
+    emb = _view_embed(html)
+    assert '<svg' in emb['original_svg'] and '<svg' in emb['performance_svg']
+    assert [d['kind'] for d in emb['diffs']] == ['missing'] and emb['measures']
+    assert any(k == '楽譜との違い' for k, _ in emb['info'])

@@ -997,6 +997,7 @@ async function openProject(name) {
     let d = await (await api(`/api/projects/${encodeURIComponent(name)}`)).json();
     if (d.start && !d.saved && d.start.applied_lag == null) d = await askStartLag(d);
     S.start = d.start || null;
+    S.viewPath = d.view_default; S.viewInfo = d.view_info;
     S.name = d.name; S.exportPath = d.export_default; S.mixPath = d.mix_default; S.duration = d.duration; S.savedMtime = d.saved_mtime; S.meta = d.meta || {};
     const sv = d.saved, base = d.start || { notes: d.model_notes, candidates: d.candidates, pedal: d.model_pedal };
     S.notes = sv ? sv.notes : base.notes;
@@ -1133,12 +1134,15 @@ async function save() {
 // ---- MIDI の書き出し(今の画面の音符とペダルを、好きな場所に。project.json は保存しない)
 // 既定の書き出し先: 前回の書き出し先 > 元の録音の隣(サーバーが S.exportPath に入れる)
 function askExportPath(path, dirty, kind = 'midi') {
-  const dlg = $('export'), inp = $('export-path'), mix = kind === 'mix';
-  $('export-msg').textContent = mix ? '合成音源を書き出す' : 'MIDI を書き出す';
-  $('export-detail').textContent = (mix
+  const dlg = $('export'), inp = $('export-path'), mix = kind === 'mix', view = kind === 'view';
+  $('export-msg').textContent = view ? '共有用 HTML を書き出す' : mix ? '合成音源を書き出す' : 'MIDI を書き出す';
+  $('export-view').hidden = !view;
+  $('export-detail').textContent = (view
+    ? 'ピアノロール・違いの一覧と判定・楽譜(あれば)・記録を、見るだけの1枚の HTML にして書き出します(サーバーなしで開けます)。project.json は保存しません'
+    : mix
     ? '録音と、今の画面の音符の合成音を、今の音量の比で重ねた WAV を書き出します(長さは録音と同じ)。project.json は保存しません'
     : '今の画面の音符とペダルを書き出します。project.json は保存しません') +
-    (dirty ? '(保存していない変更を含みます)' : '') + (mix ? '。拡張子がなければ .wav を付けます。' : '。拡張子がなければ .mid を付けます。');
+    (dirty ? '(保存していない変更を含みます)' : '') + (view ? '。拡張子がなければ .html を付けます。' : mix ? '。拡張子がなければ .wav を付けます。' : '。拡張子がなければ .mid を付けます。');
   inp.value = path;
   return new Promise((resolve) => {
     const done = (v) => { dlg.hidden = true; window.removeEventListener('keydown', onKey, true); resolve(v); };
@@ -1263,6 +1267,48 @@ async function exportMix() {
       S.mixPath = r.path;
       S.meta = { ...S.meta, mix_exports: [...((S.meta || {}).mix_exports || []), r] };
       status(`合成音源を書き出しました(${r.seconds} 秒、${r.sr} Hz${wav.scale < 1 ? `、音が大きすぎたので ${wav.scale.toFixed(2)} 倍に` : ''}${S.dirty ? '、保存していない変更を含む' : ''}): ${r.path}`);
+      return;
+    } catch (err) { status('書き出せませんでした: ' + err.message); }
+  }
+}
+
+// ---- 共有用 HTML の書き出し(見るだけの1枚の HTML。T15)
+// 今の画面の音符・ペダル・判定を送り、サーバーが照合(楽譜があるとき)して view.py で組み立てる。録音の埋め込みは任意
+async function exportView() {
+  if (!S.name) return;
+  if (player.playing) player.stop();
+  const name = S.name, info = S.viewInfo || {};
+  let path = S.viewPath;
+  $('export-audio').checked = false;
+  $('export-audio-size').textContent = `録音は ${fmtSize(info.audio_bytes)} の WAV です。` + (info.ffmpeg
+    ? 'ffmpeg で mp3 に縮めて埋め込みます(縮めた後の大きさは書き出した後に表示します)。'
+    : 'ffmpeg がないので、WAV のまま埋め込みます(この大きさの約 1.33 倍の HTML になります。brew install ffmpeg で縮められます)。');
+  while (true) {
+    path = await askExportPath(path, S.dirty, 'view');
+    if (!path) return;
+    const withAudio = $('export-audio').checked;
+    let again = false;
+    const ov = $('overlay');
+    try {
+      const res = await sendChecked(async (o) => {
+        ov.hidden = false;
+        $('overlay-msg').textContent = '共有用 HTML を作っています';
+        $('overlay-detail').textContent = (S.score ? '楽譜と照合して楽譜を描いています。' : '') + (withAudio ? '録音を埋め込みます。' : '') + 'しばらくお待ちください。';
+        $('overlay-progress').removeAttribute('value');
+        try {
+          return await fetch(`/api/projects/${encodeURIComponent(name)}/export_view`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ notes: S.notes, pedal: S.pedal, judgments: S.judg, onset_checks: S.onsetChecks,
+                                   include_audio: withAudio, dirty: S.dirty, path, ...o }) });
+        } finally { ov.hidden = true; }
+      },
+      { labels: { rename: '別名で書き出す', overwrite: '上書き', cancel: '書き出し先を選び直す' },
+        onCancel: () => { again = true; } });
+      if (!res) { if (again) continue; return; }
+      const r = await res.json();
+      S.viewPath = r.path;
+      S.meta = { ...S.meta, view_exports: [...((S.meta || {}).view_exports || []), r] };
+      status(`共有用 HTML を書き出しました(${r.notes} 音、${fmtSize(r.bytes)}${r.audio ? `、録音を ${r.audio} で埋め込み` : '、録音なし'}${S.dirty ? '、保存していない変更を含む' : ''}): ${r.path}`);
       return;
     } catch (err) { status('書き出せませんでした: ' + err.message); }
   }
@@ -2204,6 +2250,7 @@ $('btn-redo').onclick = redoAct;
 $('btn-save').onclick = save;
 $('btn-export').onclick = exportMidi;
 $('btn-export-mix').onclick = exportMix;
+$('btn-export-view').onclick = exportView;
 $('btn-compare').onclick = compareScore;
 $('auto-compare').onchange = (e) => { if (e.target.checked) scheduleCompare(); };
 $('score-height').onchange = showScorePanel;

@@ -187,6 +187,18 @@ python3 scripts/transcribe/editor.py          # 起動するとブラウザで h
    なければ元の録音と同じフォルダの `<録音の名前>_mix.wav`(元の場所が分からないときはプロジェクトのフォルダの `<名前>-mix.wav`)。
    フォルダがなければ 400、拡張子が .wav でなければ付け、同名のファイルがあれば MIDI と同じ確認が出る
    (API: `POST /api/projects/<名前>/export_mix?path=<パス>[&overwrite=1|&rename=<別名>]`、本文は WAV のバイト列)
+   同じ流れで「共有用 HTML を書き出す…」は、見るだけの1枚の HTML(外部のファイル・CDN を参照しない。サーバーなしで開ける)を書き出す。
+   中身は、修正後のピアノロール(音符・ペダル。拡大縮小・横にずらす・目盛りから再生)、違いの一覧と判定、楽譜があれば元の楽譜と
+   MIDI から書き起こした楽譜の SVG(今の音符で照合し直して作る。小節の強調・クリックでその時刻へ)、発音時刻の確認の件数、
+   meta.json の主な項目(採譜の条件・修正の件数。パスは入れない)。今の画面の状態(保存していない変更を含む)を送る。
+   既定の書き出し先は、前回の書き出し先、なければ元の録音と同じフォルダの `<録音の名前>_view.html`(元の場所が分からないときは
+   プロジェクトのフォルダの `<名前>-view.html`)。拡張子は .html を付ける。同名のファイルがあれば MIDI と同じ確認が出る。
+   録音の埋め込みは任意(既定は埋め込まない)。埋め込むと録音を再生でき(音符の合成音との切り替え・両方)、ffmpeg があれば mp3(128k)に
+   縮め、なければ WAV のまま(約 1.33 倍の大きさになる。画面に録音の大きさを出す)。確認の画面に「録音された人の同意と著作権に注意。
+   研究用データ(PEDB など)は利用条件で再配布が禁止されていることがある」と出す。
+   画面は `static/view.html` + `static/view.js` を `view.py` が1枚に組み立てる(編集の画面 app.js はサーバーへの fetch が前提なので再利用せず、
+   見るための小さな JS を別に持つ。ピアノロールの色・鍵盤・目盛りと合成音は app.js に合わせた)。
+   (API: `POST /api/projects/<名前>/export_view` {path, notes, pedal, judgments, onset_checks, include_audio, dirty, overwrite|rename})
 10. 「採譜し直す…」で、発音のしきい値(モデルの既定 0.3。下げると弱い音も音符になる)・見落としの候補のしきい値(既定 0.1)・
    デバイス(cpu / mps / cuda のうち使えるもの)を変えて採譜し直す。デバイスを変えなければ、model.npz に残してある
    フレームごとの出力から、しきい値だけで決め直す(採譜モデルを走らせないので数秒。float16 で残した出力でも、
@@ -221,6 +233,7 @@ python3 scripts/transcribe/editor.py          # 起動するとブラウザで h
   ずれの推定 `estimate` {lag(秒)、matched、matched_at_zero、n_notes、n_matched、spread_ms、method}、補正したずれ `applied_lag`(補正しないなら 0、選ぶ前は null)
 - `exports`(MIDI を書き出すたびに足す配列): `{path, at, notes}`(書き出したパス・日時・音の数)。最後のものが次の既定の書き出し先。
 - `mix_exports`(合成音源を書き出すたびに足す配列): `{path, at, seconds, sr}`。最後のものが次の既定の書き出し先(`exports` とは別)。
+- `view_exports`(共有用 HTML を書き出すたびに足す配列): `{path, at, notes, bytes, audio}`(audio は埋め込んだ録音の形式 mp3 / wav、なければ null)。最後のものが次の既定の書き出し先。
   数え方は `src/piano_transcribe/editor/edits.py`。画面右の「音の数」の欄に主なものが出る
 
 再生の MIDI の音は簡単な合成音(確認用。ペダルは再生に反映しない)。楽譜の機能には music21 と verovio が必要。

@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>採譜の確認(見るだけ)</title>
+<style>
+:root { --surface: #fcfcfb; --surface-2: #f3f2ee; --border: #dddcd6; --text: #0b0b0b; --text-2: #52514e; --muted: #8a8983;
+        --model: #2a78d6; --user: #eb6834; --cand: #1baf7a; --weak: #e34948; --score: #6250d6; --hl: rgba(237, 161, 0, .28); }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--surface); color: var(--text); font: 13px/1.5 "Hiragino Sans", "Noto Sans CJK JP", system-ui, sans-serif; }
+header { padding: 10px 14px; border-bottom: 1px solid var(--border); }
+header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+header .sub { color: var(--text-2); font-size: 12px; }
+header .ro { font-size: 11px; border: 1px solid var(--border); border-radius: 8px; padding: 0 7px; margin-left: 8px; color: var(--text-2); }
+#toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 14px; border-bottom: 1px solid var(--border); }
+button { font: inherit; color: var(--text); background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+button:hover { background: var(--surface-2); }
+label { color: var(--text-2); user-select: none; }
+.group { display: flex; align-items: center; gap: 6px; }
+.legend { display: flex; gap: 12px; margin-left: auto; color: var(--text-2); font-size: 12px; }
+.sw { display: inline-block; width: 18px; height: 9px; border-radius: 2px; margin-right: 4px; }
+#roll-wrap { position: relative; height: 360px; border-bottom: 1px solid var(--border); }
+#roll { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+#cols { display: flex; align-items: stretch; min-height: 320px; }
+#diff-aside { width: 330px; flex: none; border-right: 1px solid var(--border); padding: 4px 12px 12px; overflow-y: auto; max-height: 640px; }
+#diff-aside h2, #info h2 { font-size: 12px; color: var(--text-2); font-weight: 600; margin: 10px 0 6px; }
+#diff-summary { color: var(--text-2); font-size: 12px; margin-bottom: 6px; }
+.filters { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 4px 0; font-size: 12px; }
+.filters label { display: flex; align-items: center; gap: 4px; }
+select { font: inherit; background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; }
+#diff-list { list-style: none; padding: 0; margin: 6px 0 0; }
+#diff-list li { padding: 5px 6px; border-radius: 6px; cursor: pointer; font-size: 12px; border: 1px solid transparent; }
+#diff-list li:hover { background: var(--surface-2); }
+#diff-list li.active { border-color: var(--text); background: #fff; }
+#diff-list .head { display: flex; gap: 6px; align-items: baseline; }
+#diff-list .kind { font-weight: 600; }
+#diff-list .m { color: var(--text-2); font-variant-numeric: tabular-nums; }
+#diff-list .why { color: var(--text-2); }
+.badge { margin-left: auto; font-size: 11px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--border); color: var(--text-2); white-space: nowrap; }
+.badge.fixed { color: var(--cand); border-color: var(--cand); }
+.badge.performance { color: var(--model); border-color: var(--model); }
+.badge.unknown { color: var(--muted); }
+#scores { flex: 1; display: flex; min-width: 0; }
+#scores .pane { flex: 1; display: flex; flex-direction: column; min-width: 0; border-right: 1px solid var(--border); }
+#scores h3 { font-size: 12px; color: var(--text-2); font-weight: 600; margin: 0; padding: 4px 10px; border-bottom: 1px solid var(--border); background: #fff; }
+.sheet { flex: 1; overflow-y: auto; max-height: 640px; position: relative; background: #fff; cursor: pointer; }
+.sheet > svg { width: 100%; height: auto; display: block; }
+.hl { position: absolute; background: var(--hl); border-radius: 4px; pointer-events: none; transition: opacity 1.2s; }
+.hl.cur { background: rgba(42, 120, 214, .10); transition: none; }
+#noscore { flex: 1; padding: 14px; color: var(--text-2); }
+#info { padding: 4px 14px 16px; border-top: 1px solid var(--border); }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; margin: 0; }
+dt { color: var(--text-2); }
+dd { margin: 0; font-variant-numeric: tabular-nums; }
+.note { color: var(--text-2); font-size: 12px; }
+footer { padding: 8px 14px; border-top: 1px solid var(--border); color: var(--text-2); font-size: 12px; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1><span id="name"></span><span class="ro">見るだけ</span></h1>
+  <div class="sub" id="sub"></div>
+</header>
+<div id="toolbar">
+  <button id="btn-play">▶ 再生</button>
+  <div class="group" id="mode-group" role="radiogroup" title="再生する音">
+    <label><input type="radio" name="mode" value="audio">録音</label>
+    <label><input type="radio" name="mode" value="midi">MIDI の合成音</label>
+    <label><input type="radio" name="mode" value="both" checked>両方</label>
+  </div>
+  <div class="group"><button id="btn-zoom-out" title="縮小">－</button><button id="btn-zoom-in" title="拡大">＋</button><button id="btn-fit" title="全体を表示">全体</button></div>
+  <span class="note">ホイール: 横にずらす / ⌘・Ctrl + ホイール: 拡大縮小 / 目盛りをクリック: そこから再生</span>
+  <div class="legend">
+    <span><i class="sw" style="background:var(--model)"></i>採譜の音</span>
+    <span><i class="sw" style="background:var(--user)"></i>人が追加・修正</span>
+    <span><i class="sw" style="background:var(--cand)"></i>受け入れた候補</span>
+    <span><i class="sw" style="background:var(--score)"></i>楽譜の提案で追加</span>
+  </div>
+</div>
+<div id="roll-wrap"><canvas id="roll"></canvas></div>
+<div id="cols">
+  <aside id="diff-aside">
+    <h2>楽譜との違いと判定</h2>
+    <div id="diff-empty" class="note" hidden>楽譜がないので、違いの一覧はありません。</div>
+    <div id="diff-tools" hidden>
+      <div id="diff-summary"></div>
+      <div class="filters" id="diff-kinds"></div>
+      <div class="filters">
+        <select id="diff-status"><option value="all">すべて</option><option value="todo">未判定</option><option value="done">判定済み</option></select>
+      </div>
+    </div>
+    <ol id="diff-list"></ol>
+  </aside>
+  <div id="scores" hidden>
+    <section class="pane"><h3>元の楽譜</h3><div class="sheet" id="sheet-orig"></div></section>
+    <section class="pane"><h3>MIDI から書き起こした楽譜</h3><div class="sheet" id="sheet-perf"></div></section>
+  </div>
+  <div id="noscore" hidden>楽譜は指定されていません。</div>
+</div>
+<section id="info">
+  <h2>この HTML について</h2>
+  <dl id="info-list"></dl>
+</section>
+<footer>編集はできません。編集と保存は採譜の確認・修正の画面(editor)で行います。</footer>
+<!--VIEW_DATA-->
+<!--VIEW_JS-->
+</body>
+</html>
