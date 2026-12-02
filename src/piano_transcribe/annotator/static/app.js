@@ -1810,13 +1810,18 @@ async function applySuggestion(d, quiet = false) {
   if ($('diff-status').value === 'todo') stepDiff(0);
 }
 
+const SURE = 0.9;   // まとめて当てはめてよい提案の信頼度(検証での正しさ)
 async function applyShown() {
-  const ds = shownDiffs().filter((d) => d.suggestion && !S.judg[d.key]);
-  if (!ds.length) { status('当てはめられる未判定の提案がありません。'); return; }
+  // まとめて当てはめるのは、検証で 9 割以上正しかった段の提案だけ(余分な音で発音の出力の山が 0.7 未満の削除・つなぐ 98% など。
+  // 抜けた音を足す提案は最良の段でも 75% 程度なので、1件ずつ確かめる。T26)
+  const pending = shownDiffs().filter((d) => d.suggestion && !S.judg[d.key]);
+  const ds = pending.filter((d) => (d.confidence || 0) >= SURE);
+  if (!ds.length) { status(`確かな提案(検証で ${SURE * 100}% 以上正しい段)で未判定のものはありません。残りは1件ずつ確かめてください。`); return; }
   const n = { add: 0, delete: 0, set_pitch: 0, merge: 0 };
   ds.forEach((d) => n[d.suggestion.action]++);
-  if (!confirm(`一覧に出ている未判定の提案 ${ds.length} 件を当てはめます(足す ${n.add}、消す ${n.delete}、つなぐ ${n.merge}、音高を直す ${n.set_pitch})。\n` +
-               '提案は検証で 7〜9 割程度しか正しくありません。よろしいですか?')) return;
+  if (!confirm(`一覧に出ている未判定の提案のうち、確かなもの ${ds.length} 件を当てはめます(消す ${n.delete}、つなぐ ${n.merge}、` +
+               `足す ${n.add}、音高を直す ${n.set_pitch})。\n` +
+               `確かでない ${pending.length - ds.length} 件は残します(1件ずつ確かめてください)。よろしいですか?`)) return;
   pushUndo();
   for (const d of ds) await applySuggestion(d, true);
   const ids = ds.filter((d) => d.suggestion.action === 'set_pitch').map((d) => d.note_id);

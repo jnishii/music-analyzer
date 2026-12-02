@@ -581,7 +581,7 @@ def test_照合で音符の対応と1段の楽譜が返る(annotator_server):
 
 
 def test_割れた音は前の音とつなぐ提案になる(annotator_server):
-    """余分の音のすぐ前後に同じ高さの音があれば、消すのでなくその音とつなぐ提案(T22)"""
+    """割れた音の提案(T22、T25・T26 で見直し): 前の音とつなぐか、前半なら消す。信頼度は発音の出力の山の段"""
     import importlib.util
     if not (importlib.util.find_spec('music21') and importlib.util.find_spec('verovio')):
         pytest.skip('music21 と verovio が必要')
@@ -593,9 +593,15 @@ def test_割れた音は前の音とつなぐ提案になる(annotator_server):
     st, r = annotator_server.json('POST', '/api/projects/mg/compare', dict(notes=notes))
     assert st == 200, r
     ex = [d for d in r['diffs'] if d['kind'] == 'extra']
-    assert len(ex) == 1 and ex[0]['suggestion']['action'] == 'merge'
-    # 余分とされた方と、つなぐ相手は、割れた2つの音
-    assert {ex[0]['note_id'], ex[0]['suggestion']['into']} == {'m0', 'm1'}
+    assert len(ex) == 1 and ex[0]['note_id'] in ('m0', 'm1')
+    # 後ろの音とつなぐ提案はしない(発音を余分な音の早い時刻に変えてしまう。T25)。前半が余分なら消す、後半なら前の音とつなぐ
+    sg = ex[0]['suggestion']
+    if ex[0]['note_id'] == 'm0':
+        assert sg == dict(action='delete', label='この音を消す')
+    else:
+        assert sg == dict(action='merge', label='前の音とつなぐ', into='m0')
+    # 偽の出力は 0 なので発音の出力の山は 0.7 未満: 消すのが正しかった割合の最も高い段(T26)
+    assert ex[0]['confidence'] == 0.983
 
 
 # ---- T23: 録音を送る前の確認、楽譜の差し替えと判定の履歴
@@ -640,3 +646,25 @@ def test_楽譜を差し替えると前の判定が履歴に移る(annotator_ser
     pj = json.load(open(os.path.join(d, 'project.json'), encoding='utf-8'))
     assert pj['judgments'] == {} and pj['judgments_history'] == r['judgments_history']
     assert os.path.exists(os.path.join(d, 'project.json.bak'))
+
+
+def test_余分な音で発音の出力の山が高ければ提案しない_抜けの信頼度は手がかりの段(annotator_server):
+    """T26: peak ≥ 0.9 の余分な音は本物の可能性が高い(93%)ので提案なし。抜けの信頼度は e の段(手がかりなしは 0.30)"""
+    import os
+    import importlib.util
+    if not (importlib.util.find_spec('music21') and importlib.util.find_spec('verovio')):
+        pytest.skip('music21 と verovio が必要')
+    d = make_project(annotator_server.root, 'pk')
+    z = dict(np.load(os.path.join(d, 'model.npz')))
+    z['reg_onset_output'] = z['reg_onset_output'].copy()
+    z['reg_onset_output'][60, 67 - 21] = 0.95   # G4 の 0.6 秒に、はっきりした発音(偽の出力は 1 秒)
+    np.savez_compressed(os.path.join(d, 'model.npz'), **z)
+    st, raw = annotator_server.request('POST', '/api/projects/pk/score?name=t.xml', VIEW_SCORE.encode('utf-8'))
+    assert st == 200, raw
+    notes = [dict(id='m0', on=0.1, off=0.5, pitch=60, vel=60), dict(id='m1', on=0.6, off=0.9, pitch=67, vel=60)]
+    st, r = annotator_server.json('POST', '/api/projects/pk/compare', dict(notes=notes))
+    assert st == 200, r
+    ex = [x for x in r['diffs'] if x['kind'] == 'extra' and x['note_id'] == 'm1']
+    assert len(ex) == 1 and ex[0]['suggestion'] is None and ex[0]['confidence'] is None
+    miss = [x for x in r['diffs'] if x['kind'] == 'missing']
+    assert miss and all(x['confidence'] == 0.30 for x in miss)   # 偽の出力に E4 の手がかりはない

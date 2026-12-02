@@ -8,7 +8,8 @@
   抜け       楽譜から予測した時刻の ±100ms で、その音高の発音の手がかりを探す(refine.find_onset)。
              足す音の発音時刻・ベロシティ(方法 A)・離鍵を提案する。手がかりの強さを信頼度とする
   余分       再検出(同じ音高の直前の音が 30ms 以内に終わっている)/ 倍音(1〜2 オクターブ・12度下の音が ±50ms)/
-             その他 に分け、削除を提案する(すぐ前後に同じ高さの音があれば、その音とつなぐ提案)。信頼度は検証での正しさ
+             その他 に分ける。信頼度は、その位置の発音の出力の山(peak)の段ごとの検証での正しさ。peak ≥ 0.9 は本物の可能性が
+             高いので提案しない。それ以外は削除を提案する(直前の同じ音が 30ms 以内に終わっていれば、その音とつなぐ提案)
   弾き間違い 楽譜の音高と弾いた音高のどちらに発音の手がかりが強いかを比べ、楽譜の音高への変更を提案する
   リズム     提案なし(演奏の表現として扱う)
 """
@@ -19,8 +20,15 @@ from music_io import musicxml
 
 from .. import refine
 
-# 削除の提案が正しかった割合(PEDB の TEST、scripts/transcribe/eval_score_autofix.py)
-DELETE_PRECISION = {'redetect': 0.88, 'harmonic': 0.905, 'other': 0.786}
+# 余分な音を消すのが正しかった割合を、その音の位置の発音の出力の山(peak: ±30ms の reg_onset_output の最大)の段ごとに
+# (PEDB の TEST 77演奏・2,728 音、scripts/transcribe/eval_extra_removal.py、docs/extra_removal_evaluation.md)。
+# 種類(再検出・倍音・その他)では正しさはほとんど分けられず、peak でほぼ決まる。peak ≥ 0.9 は 93% が本物なので消す提案をしない
+DELETE_BY_PEAK = [(0.7, 0.983), (0.8, 0.873), (0.9, 0.493)]   # (peak の上限, 消すのが正しかった割合)
+KEEP_PEAK = 0.9
+# 抜けた楽譜の音を足すのが正しかった割合を、予測時刻 ±100ms の発音の手がかり(e)の段ごとに(PEDB の TEST、
+# scripts/transcribe/eval_missing_recovery.py、docs/missing_recovery_evaluation.md の e ≥ τ の表から段ごとに求めた)。
+# 抜けの候補の半分は奏者が弾いていない音(主に和音の内声)で、手がかりのない候補(e < 0.02)は足して正しいのが約 3 割
+ADD_BY_EVIDENCE = [(0.02, 0.30), (0.05, 0.59), (0.1, 0.68), (float('inf'), 0.745)]   # (e の上限, 足すのが正しかった割合)
 DELETE_LABEL = {'redetect': '再検出(1つの音が割れた)', 'harmonic': '倍音', 'other': 'その他'}
 WEAK = 0.02   # これ未満は録音に発音の手がかりがない(refine.py と同じ)
 
@@ -52,9 +60,11 @@ def analyze(xml_path, notes, out):
             t = t if strong else pred
             nxt = sk[(sk[:, 2] == p) & (sk[:, 0] > t + 0.03), 0]
             off = refine.find_offset(out, p, t, float(nxt.min()) if len(nxt) else None) if strong else t + 0.25
-            vel = refine.velocity_at(out, p, t) if strong else None
-            item.update(key='missing:' + d['ids'][0], time=t, confidence=float(e),
-                        reason=f'録音の発音の手がかり {e:.2f}' + ('' if strong else '(ほぼなし)'),
+            vel = refine.velocity_at(out, p, t)   # 手がかりがなくても予測時刻で読む(方法 A。固定値より相関が高い。T24)
+            conf = next(c for lim, c in ADD_BY_EVIDENCE if e < lim)
+            item.update(key='missing:' + d['ids'][0], time=t, confidence=conf,
+                        reason=f'録音の発音の手がかり {e:.2f}' + ('' if strong else '(ほぼなし。弾いていない音かもしれない)')
+                               + f'(この段で足すのが正しかった割合 {conf:.0%})',
                         suggestion=dict(action='add', label='楽譜の音を足す',
                                         note=dict(on=t, off=float(off), pitch=p, vel=int(round(vel or 40)),
                                                   weak=not strong)))
@@ -64,18 +74,23 @@ def analyze(xml_path, notes, out):
             prev = np.flatnonzero((sk[:, 2] == pch) & (sk[:, 0] < on - 0.03) & (sk[:, 1] >= on - 0.03))
             harm = np.any(np.isin(pch - sk[:, 2], [12, 19, 24]) & (np.abs(sk[:, 0] - on) <= 0.05))
             cat = 'redetect' if len(prev) else ('harmonic' if harm else 'other')
-            item.update(key='extra:' + nid(j), time=float(on), note_id=nid(j), confidence=DELETE_PRECISION[cat],
-                        reason=f'{DELETE_LABEL[cat]}(検証で削除が正しかった割合 {DELETE_PRECISION[cat]:.0%})',
-                        suggestion=dict(action='delete', label='この音を消す'))
-            # 1つの音が割れたもの: 消すだけでなく、前後の同じ音とつなぐ(前の音が楽譜に対応していれば前に、
-            # 後ろの音が対応していれば後ろに。つなぐと最初の音の発音と、最後の音の離鍵の1音になる)
-            nxt = np.flatnonzero((sk[:, 2] == pch) & (sk[:, 0] > on) & (sk[:, 0] <= sk[j, 1] + 0.03))
-            if len(prev):
-                k = int(prev[np.argmax(sk[prev, 0])])
-                item['suggestion'] = dict(action='merge', label='前の音とつなぐ', into=nid(k))
-            elif len(nxt):
-                k = int(nxt[np.argmin(sk[nxt, 0])])
-                item['suggestion'] = dict(action='merge', label='後ろの音とつなぐ', into=nid(k))
+            peak = float(refine.find_onset(out, int(pch), float(on), 0.03)[1])
+            item.update(key='extra:' + nid(j), time=float(on), note_id=nid(j))
+            if peak >= KEEP_PEAK:   # 録音にはっきり発音がある: 本物の可能性が高い(楽譜にない音を弾いた等)
+                item.update(confidence=None, suggestion=None,
+                            reason=f'{DELETE_LABEL[cat]}。ただし発音の出力の山 {peak:.2f} で、本物の可能性が高い'
+                                   f'(検証で 93% が本物。提案なし)')
+            else:
+                conf = next(c for lim, c in DELETE_BY_PEAK if peak < lim)
+                item.update(confidence=conf, reason=f'{DELETE_LABEL[cat]}。発音の出力の山 {peak:.2f}'
+                                                    f'(この段で消すのが正しかった割合 {conf:.0%})',
+                            suggestion=dict(action='delete', label='この音を消す'))
+                # 1つの音が割れたもの(直前の同じ音が 30ms 以内に終わる): 消すより前の音とつなぐほうがよい
+                # (ペダル中の音の終わりの誤差 602ms -> 18ms、発音は変わらない)。後ろの音とつなぐのは、発音を
+                # 余分な音の早い時刻に変えてしまうので提案しない(T25)
+                if len(prev):
+                    k = int(prev[np.argmax(sk[prev, 0])])
+                    item['suggestion'] = dict(action='merge', label='前の音とつなぐ', into=nid(k))
         elif d['kind'] == 'pitch':
             j = int(d['row'])
             on, played = sk[j, 0], int(sk[j, 2])
