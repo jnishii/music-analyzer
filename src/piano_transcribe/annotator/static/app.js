@@ -347,6 +347,7 @@ const pOf = (y) => Math.round(HI - (y + S.view.y0 - TOP) / S.view.rowH + 0.5);
 const rollBottom = () => H;
 
 function resize() {
+  layoutSplit();   // ページの楽譜の高さ(1段の楽譜・発音時刻の確認の欄の出し入れで変わる)
   const r = canvas.getBoundingClientRect();
   const dpr = window.devicePixelRatio || 1;
   W = r.width; H = r.height;
@@ -361,6 +362,32 @@ function clampView() {
   const maxY = Math.max(0, (HI - LO + 1) * v.rowH - (rollBottom() - TOP));
   v.y0 = Math.min(Math.max(0, v.y0), maxY);
   v.t0 = Math.min(Math.max(-0.5, v.t0), Math.max(0, S.duration - 1));
+}
+
+// 縦(音域)の拡大縮小。py: 動かさない音高(既定は表示の中央)
+const ROW_MIN = 3, ROW_MAX = 28;
+function vzoom(f, py) {
+  const v = S.view, y = py === undefined ? (TOP + rollBottom()) / 2 : py;
+  const p = HI + 0.5 - (y + v.y0 - TOP) / v.rowH;   // その位置の音高(小数)
+  v.rowH = Math.min(ROW_MAX, Math.max(ROW_MIN, v.rowH * f));
+  v.y0 = (HI + 0.5 - p) * v.rowH - (y - TOP);
+  clampView(); draw();
+}
+// 弾いた音の音域(上下に2半音の余裕)がピアノロールにちょうど入るようにする
+function fitPitch() {
+  const ps = S.notes.map((n) => n.pitch);
+  if (!ps.length) return;
+  const lo = Math.max(LO, Math.min(...ps) - 2), hi = Math.min(HI, Math.max(...ps) + 2);
+  const h = rollBottom() - TOP;
+  if (h <= 0) return;
+  S.view.rowH = Math.min(ROW_MAX, Math.max(ROW_MIN, h / (hi - lo + 1)));
+  S.view.y0 = (HI - hi) * S.view.rowH;
+  clampView();
+}
+// 頭に戻る(再生中なら頭から再生し直す)
+function rewind() {
+  S.cursor = 0; S.view.t0 = 0; clampView(); draw();
+  if (player.playing) player.play(0);
 }
 
 // ---- 描画
@@ -788,6 +815,10 @@ canvas.addEventListener('wheel', (e) => {
     const t = tOf(x);
     S.view.pps = Math.min(4000, Math.max(5, S.view.pps * Math.exp(-e.deltaY * 0.01)));
     S.view.t0 = t - (x - KEYW) / S.view.pps;
+  } else if (e.altKey) {   // 縦の倍率: 波形の帯なら波形の倍率、ピアノロールなら音域
+    const y = e.clientY - r.top;
+    if (y >= RULER && y < RULER + WAVE) stepWaveGain(e.deltaY < 0 ? 1 : -1);
+    else if (y >= TOP) vzoom(Math.exp(-e.deltaY * 0.01), y);
   } else if (e.shiftKey) {
     S.view.t0 += (e.deltaY || e.deltaX) / S.view.pps;
   } else {
@@ -809,6 +840,7 @@ window.addEventListener('keydown', (e) => {
   if (mod && e.key.toLowerCase() === 'o') { e.preventDefault(); showOpen(); return; }
   if (mod) return;
   if (e.key === ' ') { e.preventDefault(); ensureAudio(); player.playing ? player.stop() : player.play(S.cursor); return; }
+  if (e.key === 'Home') { e.preventDefault(); rewind(); return; }
   if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); S.pedalSel !== null ? deletePedal() : deleteSelected(); return; }
   if (e.key === 'Enter') { acceptCandidates([...S.sel].filter((id) => S.candidates.some((c) => c.id === id))); return; }
   if (e.key.toLowerCase() === 'r') {
@@ -1145,11 +1177,9 @@ async function openProject(name) {
     S.pedalRefine = false;
     api(`/api/projects/${encodeURIComponent(d.name)}/refine_pedal`).then((r) => r.json())
       .then((r) => { S.pedalRefine = !!r.available; updatePanel(); }).catch(() => {});
-    // 音のある範囲が見えるように縦位置を合わせる
-    if (S.notes.length) {
-      const mid = S.notes.map((n) => n.pitch).sort((a, b) => a - b)[Math.floor(S.notes.length / 2)];
-      S.view.y0 = (HI - mid) * S.view.rowH - (rollBottom() - TOP) / 2;
-    }
+    // 弾いた音の音域がピアノロールに入るようにする(楽譜があればページの楽譜の分だけ低くなるので、その後でも合わせ直す)
+    showScorePanel();
+    fitPitch();
     S.autoStopped = false; S.autoAt = null; S.midiStale = false; clearTimeout(autosaveTimer);
     clampView(); setDirty(false);
     history.replaceState(null, '', `?p=${encodeURIComponent(d.name)}`);
@@ -1470,6 +1500,16 @@ function buildPeaks() {
   S.peaks = { B, mn, mx, peak, ref, sr: S.audioBuf.sampleRate, x };
 }
 
+// 波形の倍率を1段ずつ変える(dB は一番上の次)
+let waveStepAt = 0;
+function stepWaveGain(d) {
+  const now = performance.now();
+  if (now - waveStepAt < 120) return;   // トラックパッドで一度に何段も動かないように
+  waveStepAt = now;
+  const sel = $('wave-gain'), i = Math.min(sel.options.length - 1, Math.max(0, sel.selectedIndex + d));
+  if (i !== sel.selectedIndex) { sel.selectedIndex = i; draw(); status(`波形の縦の倍率: ${sel.options[i].textContent}`); }
+}
+
 function drawWave() {
   const y0 = RULER, h = WAVE, mid = y0 + h / 2;
   ctx2.fillStyle = '#fff'; ctx2.fillRect(KEYW, y0, W - KEYW, h);
@@ -1512,7 +1552,7 @@ function drawWave() {
   }
   // 倍率の表示
   ctx2.fillStyle = COLOR.text2; ctx2.font = '10px "Hiragino Sans", sans-serif'; ctx2.textBaseline = 'top';
-  ctx2.fillText(mode === 'db' ? `dB(最大 0 〜 -${DB})` : `×${gain}`, KEYW + 4, y0 + 2);
+  ctx2.fillText(mode === 'db' ? `dB(最大 0 〜 -${DB})` : `×${gain}`.replace('×0.5', '×½'), KEYW + 4, y0 + 2);
 }
 
 // ---- 楽譜との照合
@@ -1552,10 +1592,19 @@ async function compareScore() {
   if (compareAgain) { compareAgain = false; scheduleCompare(); }
 }
 
+// ピアノロールとページの楽譜の高さの比(ページの楽譜の割合)。境目のドラッグで変え、localStorage に覚える
+const SPLIT_KEY = 'annotator.pageRatio';
+const pageRatio = () => { const v = parseFloat(localStorage.getItem(SPLIT_KEY)); return Number.isFinite(v) ? Math.min(0.85, Math.max(0.1, v)) : 0.35; };   // 既定: ピアノロール(目盛り・波形・ペダルを含む)が約 2/3
+function layoutSplit() {
+  const panel = $('score-panel');
+  if (panel.hidden) return;
+  const c = $('center'), fixed = [$('strip'), $('onset-panel'), $('split')].reduce((a, e) => a + (e.hidden ? 0 : e.offsetHeight), 0);
+  panel.style.height = Math.round((c.clientHeight - fixed) * pageRatio()) + 'px';
+}
 function showScorePanel() {
-  const hpct = +$('score-height').value;
-  $('score-panel').hidden = !S.score || !hpct;
-  $('score-panel').style.height = hpct + '%';
+  const show = S.score && $('show-page').checked;
+  $('score-panel').hidden = !show;
+  $('split').hidden = !show;
   $('strip').hidden = !S.score || !$('show-strip').checked || !STRIP.svg;
   $('diff-empty').hidden = S.score;
   $('diff-tools').hidden = !S.score;
@@ -1794,7 +1843,7 @@ function setStrip(text) {
   STRIP.svg = view.querySelector('svg');
   const wasHidden = $('strip').hidden;
   $('strip').hidden = !S.score || !$('show-strip').checked || !STRIP.svg;
-  if (wasHidden !== $('strip').hidden) resize();   // ピアノロールの高さが変わる
+  if (wasHidden !== $('strip').hidden) { resize(); fitPitch(); }   // ピアノロールの高さが変わるので音域を合わせ直す
   STRIP.noteX = new Map(); STRIP.seq = -1; STRIP.selKey = '';
   if (!STRIP.svg || $('strip').hidden) return;
   const svg = STRIP.svg;
@@ -2569,7 +2618,24 @@ $('btn-export-mix').onclick = exportMix;
 $('btn-export-view').onclick = exportView;
 $('btn-compare').onclick = compareScore;
 $('auto-compare').onchange = (e) => { if (e.target.checked) scheduleCompare(); };
-$('score-height').onchange = showScorePanel;
+$('show-page').onchange = showScorePanel;
+$('split').addEventListener('pointerdown', (e) => {
+  const sp = $('split'), c = $('center');
+  sp.setPointerCapture(e.pointerId); sp.classList.add('drag');
+  const move = (ev) => {
+    const fixed = [$('strip'), $('onset-panel'), sp].reduce((a, el) => a + (el.hidden ? 0 : el.offsetHeight), 0);
+    const r = c.getBoundingClientRect();
+    localStorage.setItem(SPLIT_KEY, String((r.bottom - ev.clientY) / (c.clientHeight - fixed)));
+    resize();
+  };
+  const up = () => { sp.classList.remove('drag'); sp.removeEventListener('pointermove', move); sp.removeEventListener('pointerup', up); };
+  sp.addEventListener('pointermove', move); sp.addEventListener('pointerup', up);
+});
+$('split').addEventListener('dblclick', () => { localStorage.removeItem(SPLIT_KEY); resize(); });
+$('btn-rewind').onclick = rewind;
+$('btn-vzoom-in').onclick = () => vzoom(1.25);
+$('btn-vzoom-out').onclick = () => vzoom(1 / 1.25);
+$('btn-vfit').onclick = () => { fitPitch(); draw(); };
 $('show-strip').onchange = () => { showScorePanel(); setStrip(STRIP.text); };
 $('wave-gain').onchange = draw;
 $('diff-status').onchange = renderDiffs;

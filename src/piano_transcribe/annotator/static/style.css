@@ -75,7 +75,10 @@ main { flex: 1; display: flex; min-height: 0; }
 #strip-links { position: absolute; left: 0; bottom: 0; width: 100%; height: 26px; display: block; pointer-events: none; }
 #strip-view g.note.sel, .sheet g.note.sel { color: #eb6834; fill: #eb6834; }
 #strip-view g.note:hover { color: #2a78d6; fill: #2a78d6; }
-#score-panel { display: flex; border-top: 1px solid var(--border); min-height: 0; }
+#score-panel { display: flex; border-top: 1px solid var(--border); min-height: 0; flex: none; }
+#split { flex: none; height: 6px; cursor: row-resize; background: var(--border); }
+#split:hover, #split.drag { background: #b8b6ae; }
+.group .glabel { font-size: 11px; color: var(--text-2); margin-right: 2px; }
 #score-panel[hidden] { display: none; }
 #score-panel .pane { flex: 1; display: flex; flex-direction: column; min-width: 0; border-right: 1px solid var(--border); }
 #score-panel h3 { font-size: 12px; color: var(--text-2); font-weight: 600; margin: 0; padding: 4px 10px; border-bottom: 1px solid var(--border); background: #fff; }

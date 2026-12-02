@@ -30,8 +30,24 @@ def checkpoint_path(path=None):
 
 
 def default_device():
+    """使えるうちで速いデバイス: NVIDIA の GPU(cuda)> Apple の GPU(mps)> CPU"""
     import torch
+    if torch.cuda.is_available():
+        return 'cuda'
     return 'mps' if torch.backends.mps.is_available() else 'cpu'
+
+
+# モデルに一度に送る区間(10秒ずつ)の数。GPU では1区間ずつ送ると転送の待ちが大きく、CPU より遅くなる
+# (M2 Pro、96秒の録音: mps で1区間ずつ 48秒、8区間ずつ 18秒、CPU 35秒。CPU はまとめても変わらない)。
+# 結果はまとめ方によらず同じ(出力の差は 4e-6 以下、音符は一致)。環境変数 KONG_BATCH で変えられる
+BATCH = {'cuda': 8, 'mps': 8, 'cpu': 1}
+
+
+def batch_size(device):
+    env = os.environ.get('KONG_BATCH')
+    if env:
+        return max(1, int(env))
+    return BATCH.get(str(device).split(':')[0], 1)
 
 
 def available_devices():
@@ -83,14 +99,44 @@ class Transcriber:
     def transcribe(self, x, sr, keep_output=False):
         """戻り値: (音符の配列 [発音秒, 離鍵秒, 音高, ベロシティ], ペダル区間の配列 [踏んだ秒, 離した秒])
         keep_output=True なら、フレームごとの出力(OUTPUT_KEYS、100フレーム/秒 × 88鍵)も3つ目に返す"""
-        import torch
         y = audio.resample(np.asarray(x, np.float32), sr, SR)
-        with torch.no_grad():
-            d = self.pt.transcribe(y, None)
-        notes, pedal = _events_to_arrays(d['est_note_events'], d['est_pedal_events'])
+        output = self.output(y)
+        notes, pedal = self.postprocess(output)
         if keep_output:
-            return notes, pedal, {k: np.asarray(d['output_dict'][k], np.float32) for k in OUTPUT_KEYS}
+            return notes, pedal, {k: np.asarray(output[k], np.float32) for k in OUTPUT_KEYS}
         return notes, pedal
+
+    def output(self, y):
+        """16kHz の音から、フレームごとの出力を求める。PianoTranscription.transcribe と同じ区切り方(10秒の区間を半分ずつ重ねる)で、
+        区間をデバイスに応じてまとめてモデルに送る。進み具合は「Segment <済んだ区間> / <区間の数>」を標準出力に書く
+        (annotator のサーバーが読む)"""
+        import torch
+        pt = self.pt
+        a = np.asarray(y, np.float32)[None, :]
+        n = a.shape[1]
+        pad = int(np.ceil(n / pt.segment_samples)) * pt.segment_samples - n
+        segs = pt.enframe(np.concatenate((a, np.zeros((1, pad), np.float32)), axis=1), pt.segment_samples)
+        dev = next(pt.model.parameters()).device
+        bs = batch_size(dev)
+        parts = {}
+        with torch.no_grad():
+            pt.model.eval()
+            for i in range(0, len(segs), bs):
+                print(f'Segment {i} / {len(segs)}', flush=True)
+                out = pt.model(torch.as_tensor(np.asarray(segs[i:i + bs], np.float32), device=dev))
+                for k, v in out.items():
+                    parts.setdefault(k, []).append(v.data.cpu().numpy())
+        print(f'Segment {len(segs)} / {len(segs)}', flush=True)
+        return {k: pt.deframe(np.concatenate(v, axis=0))[:n] for k, v in parts.items()}
+
+    def postprocess(self, output):
+        """フレームごとの出力 -> (音符, ペダル)。PianoTranscription と同じしきい値"""
+        from piano_transcription_inference.utilities import RegressionPostProcessor
+        pt = self.pt
+        pp = RegressionPostProcessor(pt.frames_per_second, classes_num=pt.classes_num, onset_threshold=pt.onset_threshold,
+                                     offset_threshold=pt.offset_threshod, frame_threshold=pt.frame_threshold,
+                                     pedal_offset_threshold=pt.pedal_offset_threshold)
+        return _events_to_arrays(*pp.output_dict_to_midi_events(output))
 
 
 FPS = 100  # フレームごとの出力の時間解像度
