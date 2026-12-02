@@ -24,7 +24,7 @@ const S = {
   roll: null, audioBuf: null,
   showRoll: true, showCand: false,
   // 楽譜との照合
-  score: false, diffs: [], judg: {}, measures: [], active: null, ghost: null, peaks: null,
+  score: false, diffs: [], judg: {}, judgHist: [], measures: [], active: null, ghost: null, peaks: null,
   savedMtime: null,  // 読み込んだ(保存した)ときの project.json の更新時刻。保存のときに送り返す
 };
 
@@ -62,7 +62,7 @@ function scheduleAutosave() {
 }
 function projectBody() {
   // 違いごとの判定と、そのときの違いの一覧も残す(採譜の誤りか演奏の違いかの記録)
-  return { notes: S.notes, candidates: S.candidates, deleted: S.deleted, pedal: S.pedal, judgments: S.judg,
+  return { notes: S.notes, candidates: S.candidates, deleted: S.deleted, pedal: S.pedal, judgments: S.judg, judgments_history: S.judgHist,
            onset_checks: S.onsetChecks,
            diffs: S.diffs.map((d) => ({ key: d.key, kind: d.kind, measure: d.measure, beat: d.beat, desc: d.desc,
                                         reason: d.reason, judgment: (S.judg[d.key] || {}).status || null })) };
@@ -1219,6 +1219,7 @@ async function openProject(name) {
     let d = await (await api(`/api/projects/${encodeURIComponent(name)}`)).json();
     if (d.start && !d.saved && d.start.applied_lag == null) d = await askStartLag(d);
     S.start = d.start || null;
+    $('legend-base').textContent = d.start ? '出発点の MIDI のまま' : 'モデルの出力のまま';
     S.viewPath = d.view_default; S.viewInfo = d.view_info;
     S.name = d.name; S.exportPath = d.export_default; S.mixPath = d.mix_default; S.duration = d.duration; S.savedMtime = d.saved_mtime; S.meta = d.meta || {};
     const sv = d.saved, base = d.start || { notes: d.model_notes, candidates: d.candidates, pedal: d.model_pedal };
@@ -1246,7 +1247,7 @@ async function openProject(name) {
     $('btn-open').classList.remove('primary');
     $('link-midi').classList.toggle('disabled', !sv);
     $('link-midi').href = `/api/projects/${encodeURIComponent(d.name)}/midi`;
-    S.viewer = d; S.score = !!d.score; S.judg = (sv && sv.judgments) || {}; S.diffs = []; S.measures = []; S.active = null; S.ghost = null;
+    S.viewer = d; S.score = !!d.score; S.judg = (sv && sv.judgments) || {}; S.judgHist = (sv && sv.judgments_history) || []; S.diffs = []; S.measures = []; S.active = null; S.ghost = null;
     setLinks([]); setStrip('');
     $('sheet-orig').innerHTML = ''; $('sheet-perf').innerHTML = '';
     showScorePanel(); renderDiffs(); updateViewerLink();
@@ -1669,7 +1670,7 @@ function showScorePanel() {
   $('diff-empty').hidden = S.score;
   $('diff-tools').hidden = !S.score;
   $('score-tools').hidden = !S.score;
-  $('btn-score').textContent = S.score ? '楽譜を差し替える…' : '楽譜を指定…';
+  $('btn-score').textContent = S.score ? '楽譜を変更…' : '楽譜を指定…';
   $('btn-score').classList.toggle('primary', !S.score && !!S.name);
   resize();
 }
@@ -2066,12 +2067,19 @@ async function setScore(src) {
   if (!S.name) { status('先にプロジェクトを開いてください。'); return; }
   try {
     const url = `/api/projects/${encodeURIComponent(S.name)}/score`;
-    const res = await sendChecked((o) => src instanceof Blob
+    const res = await sendChecked(async (o) => {
+      if (o.overwrite && S.dirty) await autosave();   // 画面だけにある判定も、履歴に移せるように先に保存する
+      return src instanceof Blob
       ? fetch(`${url}?name=${encodeURIComponent(src.name)}${o.overwrite ? '&overwrite=1' : ''}`, { method: 'POST', body: src })
-      : fetch(url, { method: 'POST', body: JSON.stringify({ path: src.path, overwrite: !!o.overwrite }) }),
+      : fetch(url, { method: 'POST', body: JSON.stringify({ path: src.path, overwrite: !!o.overwrite }) });
+    },
     { labels: { overwrite: '差し替える', cancel: 'やめる' }, onCancel: () => status('楽譜は差し替えませんでした。') });
     if (!res) return;
     const r = await res.json();
+    if (r.judgments_history) {   // 差し替えで、前の楽譜への判定が履歴に移った
+      S.judgHist = r.judgments_history; S.judg = {}; S.savedMtime = r.saved_mtime;
+      renderDiffs();
+    }
     S.score = true; showScorePanel(); updateViewerLink();
     status(`楽譜を指定しました(${r.measures} 小節、${r.notes} 音)。照合します…`);
     await compareScore();
@@ -2779,8 +2787,23 @@ async function createFromPath() {
 $('wav-file').onchange = async (e) => {
   const f = e.target.files[0];
   if (!f) return;
-  status(`${f.name} を送信中…`);
   try {
+    // 数十 MB を送る前に、同じ録音・同じ名前のプロジェクトがあるかを確かめる
+    const chk = await (await api(`/api/upload_check?name=${encodeURIComponent(f.name)}&size=${f.size}`)).json();
+    if (chk.same.length) {
+      const c = await askChoice('同じ録音のプロジェクトがすでにあります', `${chk.same.join('、')}\n送らずに、そのプロジェクトを開きます。`,
+                                [['open', '開く', true], ['cancel', 'やめる']]);
+      e.target.value = '';
+      if (c === 'open') openProject(chk.same[0]);
+      else status('録音は送りませんでした。');
+      return;
+    }
+    if (chk.clash) {
+      const c = await askChoice('同じ名前のプロジェクトがすでにあります', `${chk.clash}\n別の録音として、別の名前(-2 など)で作ります。`,
+                                [['go', '別名で作る', true], ['cancel', 'やめる']]);
+      if (c !== 'go') { e.target.value = ''; status('録音は送りませんでした。'); return; }
+    }
+    status(`${f.name} を送信中…`);
     const r = await (await api(`/api/upload?name=${encodeURIComponent(f.name)}`, { method: 'POST', body: f })).json();
     openProject(r.name);
   } catch (err) { status('読み込めませんでした: ' + err.message); }

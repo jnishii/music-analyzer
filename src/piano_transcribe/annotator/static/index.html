@@ -66,17 +66,17 @@
   </div>
   <div class="tgroup">
     <span class="cap">修正</span>
-    <button id="btn-onset" title="T: 選んだ音の発音時刻を、拡大した波形とスペクトログラムで確かめて直す">発音時刻の確認</button>
-    <button id="btn-merge" title="M: 選んだ同じ高さの音を1つにつなぐ(割れた音を直す。発音とベロシティは最初の音、離鍵は最後の音)">同じ音をつなぐ</button>
-    <button id="btn-refine-sel" title="R: 選んだ音の時刻とベロシティを録音に合わせ直す">選んだ音を再調整</button>
-    <button id="btn-refine-all" title="Shift+R">修正した音をすべて再調整</button>
+    <button id="btn-onset" title="T: 選んだ音の発音時刻を、拡大した波形とスペクトログラムで確かめて直す">発音時刻</button>
+    <button id="btn-merge" title="M: 選んだ同じ高さの音を1つにつなぐ(割れた音を直す。発音とベロシティは最初の音、離鍵は最後の音)">音をつなぐ</button>
+    <button id="btn-refine-sel" title="R: 選んだ音の時刻とベロシティを録音に合わせ直す">選択を再調整</button>
+    <button id="btn-refine-all" title="Shift+R">修正を再調整</button>
     <button id="btn-refine-pedal" title="選んだペダルの区間の両端を、モデルのペダルの出力の変わり目(±150ms)に合わせる(ペダルを選んで R)" hidden>ペダルを再調整</button>
   </div>
   <div class="tgroup">
     <span class="cap">楽譜</span>
     <button id="btn-score" title="楽譜(MusicXML)を選ぶ。楽譜との違いを確認できるようになる">楽譜を指定…</button>
     <span id="score-tools" class="group" hidden>
-      <button id="btn-compare" title="今の音符を楽譜と照合して、違いの一覧・楽譜の色・音符を結ぶ線を作り直す">楽譜と照合し直す</button>
+      <button id="btn-compare" title="今の音符を楽譜と照合して、違いの一覧・楽譜の色・音符を結ぶ線を作り直す">照合し直す</button>
       <label title="音を直すたびに、1.5 秒待ってから自動で照合し直す"><input id="auto-compare" type="checkbox" checked>直すたびに照合</label>
       <label title="波形の上に、表示している時間に合わせた1段の楽譜を出す。楽譜の音符と演奏の音を線で結ぶ"><input id="show-strip" type="checkbox" checked>1段の楽譜</label>
       <label title="元の楽譜と、MIDI から書き起こした楽譜を、ページの形でピアノロールの下に出す(境目はドラッグで動かせる)"><input id="show-page" type="checkbox" checked>ページの楽譜</label>
@@ -172,7 +172,7 @@
     <details class="help" open>
       <summary>色</summary>
       <ul class="legend">
-        <li><span class="sw model"></span>モデルの出力のまま</li>
+        <li><span class="sw model"></span><span id="legend-base">モデルの出力のまま</span></li>
         <li><span class="sw user"></span>人が追加・修正した音</li>
         <li><span class="sw score"></span>楽譜の提案で足した音</li>
         <li><span class="sw cand"></span>受け入れた候補</li>

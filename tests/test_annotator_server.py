@@ -596,3 +596,47 @@ def test_割れた音は前の音とつなぐ提案になる(annotator_server):
     assert len(ex) == 1 and ex[0]['suggestion']['action'] == 'merge'
     # 余分とされた方と、つなぐ相手は、割れた2つの音
     assert {ex[0]['note_id'], ex[0]['suggestion']['into']} == {'m0', 'm1'}
+
+
+# ---- T23: 録音を送る前の確認、楽譜の差し替えと判定の履歴
+def test_録音を送る前に同じ録音と同じ名前を確かめる(annotator_server, tmp_path, no_transcribe):
+    import os
+    a = _wav_bytes(tmp_path / 'a.wav', freq=440)
+    st, r = annotator_server.json('GET', '/api/upload_check?name=a.wav&size=%d' % len(a))
+    assert st == 200 and r == dict(same=[], clash=None)
+    st, r1 = annotator_server.request('POST', '/api/upload?name=a.wav', a)
+    name = json.loads(r1)['name']
+    st, r = annotator_server.json('GET', '/api/upload_check?name=a.wav&size=%d' % len(a))
+    assert r['same'] == [name] and r['clash'] is None   # 送れば開き直すだけ
+    st, r = annotator_server.json('GET', '/api/upload_check?name=a.wav&size=%d' % (len(a) + 1))
+    assert r['same'] == [] and r['clash'] == name       # 同じ名前の別の録音は -2 などで作られる
+    assert os.path.exists(os.path.join(annotator_server.root, name, 'audio.wav'))
+
+
+def test_楽譜を差し替えると前の判定が履歴に移る(annotator_server):
+    import importlib.util
+    import os
+    if not importlib.util.find_spec('music21'):
+        pytest.skip('music21 が必要')
+    d = make_project(annotator_server.root, 'jh')
+    url = '/api/projects/jh/score?name=%s'
+    st, raw = annotator_server.request('POST', url % 'a.xml', VIEW_SCORE.encode('utf-8'))
+    assert st == 200 and 'judgments_history' not in json.loads(raw)
+    judg = {'k1': dict(status='performance')}
+    st, r = annotator_server.json('POST', '/api/projects/jh/save', dict(
+        notes=[], pedal=[], judgments=judg, base_mtime=None, overwrite=True))
+    assert st == 200
+    # 同じ楽譜の指定し直しでは履歴に移さない
+    st, raw = annotator_server.request('POST', url % 'a.xml', VIEW_SCORE.encode('utf-8'))
+    assert st == 200 and 'judgments_history' not in json.loads(raw)
+    new = VIEW_SCORE.replace('<octave>4</octave></pitch><duration>2', '<octave>5</octave></pitch><duration>2', 1).encode('utf-8')
+    st, raw = annotator_server.request('POST', url % 'b.xml', new)
+    assert st == 409 and '履歴' in json.loads(raw)['error']
+    st, raw = annotator_server.request('POST', (url % 'b.xml') + '&overwrite=1', new)
+    r = json.loads(raw)
+    assert st == 200 and r['saved_mtime']
+    assert [(h['score_name'], h['judgments']) for h in r['judgments_history']] == [('a.xml', judg)]
+    assert r['judgments_history'][0]['replaced_at']
+    pj = json.load(open(os.path.join(d, 'project.json'), encoding='utf-8'))
+    assert pj['judgments'] == {} and pj['judgments_history'] == r['judgments_history']
+    assert os.path.exists(os.path.join(d, 'project.json.bak'))

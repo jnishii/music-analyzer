@@ -133,6 +133,20 @@ class Store:
                 return name
         return None
 
+    def upload_check(self, name, size):
+        """録音を送る前の確認。同じファイル名・大きさの録音から作ったプロジェクト(same。送れば開き直すだけ)と、
+        同じ名前のプロジェクト(clash。別の録音なら -2 などで作られる)を返す。数十 MB を送る前に確かめるためのもの"""
+        same, base = [], safe_name(name)
+        for n in sorted(os.listdir(self.root)):
+            try:
+                src = json.load(open(os.path.join(self.root, n, 'source.json'), encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            if os.path.basename(src.get('path') or '') == os.path.basename(name) and src.get('size') == size:
+                same.append(n)
+        clash = os.path.exists(self.path(base, 'audio.wav')) and base not in same
+        return dict(same=same, clash=base if clash else None)
+
     def _source_index(self):
         """元の録音のパス -> [(大きさ, 更新時刻, プロジェクト名)](source.json から。SHA-1 は使わない)"""
         idx = {}
@@ -656,11 +670,14 @@ class Store:
         if data and data[:2] == b'PK':
             data = musicxml.extract_mxl(data)
         dst = self.path(name, 'score.xml')
+        replaced = False
         if os.path.exists(dst) and open(dst, 'rb').read() == data:
             overwrite = True  # 同じ楽譜を指定し直しただけ
+        elif os.path.exists(dst):
+            replaced = overwrite  # 違う楽譜への差し替え(確かめた後)
         if not overwrite and os.path.exists(dst):
             old = open(dst + '.name', encoding='utf-8').read().strip() if os.path.exists(dst + '.name') else 'score.xml'
-            raise files.FileExists(dst, f'楽譜がすでに指定されています({old})', suggestion=None)
+            raise files.FileExists(dst, f'楽譜がすでに指定されています({old})。差し替えると、前の楽譜に対する判定は履歴に移り、画面の判定は空になります', suggestion=None)
         with files.writing(dst, overwrite=overwrite) as tmp:
             with open(tmp, 'wb') as f:
                 f.write(data)
@@ -668,8 +685,29 @@ class Store:
                 _, notes, _, measures = musicxml.read(tmp)
             except Exception as e:
                 raise ValueError(f'MusicXML として読めません: {e}')
+        old_label = open(dst + '.name', encoding='utf-8').read().strip() if os.path.exists(dst + '.name') else 'score.xml'
         files.write_text(dst + '.name', label or os.path.basename(path or 'score.xml'), overwrite=True)
-        return dict(notes=len(notes), measures=len(measures))
+        res = dict(notes=len(notes), measures=len(measures))
+        if replaced:
+            res.update(self._move_judgments(name, old_label))
+        return res
+
+    def _move_judgments(self, name, old_label):
+        """楽譜を差し替えたので、前の楽譜に対する判定を project.json の judgments_history に移し、judgments を空にする。
+        判定がなければ何もしない。project.json は前のものを .bak に残す。戻り値は画面に返す内容(judgments_history, saved_mtime)"""
+        pj = self.path(name, 'project.json')
+        if not os.path.exists(pj):
+            return {}
+        d = json.load(open(pj, encoding='utf-8'))
+        hist = list(d.get('judgments_history') or [])
+        if d.get('judgments'):
+            hist.append(dict(score_name=old_label, replaced_at=time.strftime('%Y-%m-%d %H:%M:%S'),
+                             judgments=d['judgments']))
+            d['judgments'] = {}
+            d['judgments_history'] = hist
+            files.backup(pj)
+            files.write_text(pj, json.dumps(d, ensure_ascii=False), overwrite=True)
+        return dict(judgments_history=hist, saved_mtime=os.path.getmtime(pj))
 
     def compare(self, name, notes):
         """楽譜と照合して、違い・提案・小節の時刻・音符の対応・楽譜2つと1段の楽譜の SVG を返す"""
@@ -834,6 +872,8 @@ def make_handler(store, extra_hosts=()):
                     return self._send(200, store.browse(q.get('dir', [''])[0].strip() or None))
                 if parts == ['api', 'projects']:
                     return self._send(200, store.list())
+                if parts == ['api', 'upload_check']:
+                    return self._send(200, store.upload_check(q.get('name', ['upload'])[0], int(q.get('size', ['-1'])[0])))
                 if len(parts) >= 3 and parts[1] == 'projects':
                     name = parts[2]
                     sub = parts[3] if len(parts) > 3 else ''
