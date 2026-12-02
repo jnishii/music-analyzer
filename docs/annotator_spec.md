@@ -1,14 +1,16 @@
-# 採譜の確認・修正 GUI(editor)の仕様
+# 採譜の確認・修正 GUI(annotator)の仕様
+
+名前は 2026-12-02 に editor から annotator に変えた(人が確かめて直した MIDI・判定・発音時刻の確認は、研究で使う正解のアノテーションになるため)。
 
 使い方と処理の概要は README の「採譜の確認・修正(GUI)」。ここは細かい決まり・ファイルの形・API をまとめる。
-コードは `src/piano_transcribe/editor/`(サーバー `server.py`、画面 `static/`)、起動は `scripts/transcribe/editor.py`。
-拡張の経緯と各タスクの判断は `docs/editor_plan.md` の作業記録。
+コードは `src/piano_transcribe/annotator/`(サーバー `server.py`、画面 `static/`)、起動は `scripts/transcribe/annotator.py`。
+拡張の経緯と各タスクの判断は `docs/annotator_plan.md` の作業記録。
 
 ## 起動のオプション
 
 ```sh
-python3 scripts/transcribe/editor.py
-# --port 8765  --host 127.0.0.1  --projects output/editor  --dir ファイル選択の起点(既定は今のフォルダ)
+python3 scripts/transcribe/annotator.py
+# --port 8765  --host 127.0.0.1  --projects output/annotator  --dir ファイル選択の起点(既定は今のフォルダ)
 # --viewer-url http://127.0.0.1:8766/(「楽譜と比べる」の先)
 # --no-open(ブラウザを開かない)  --browser safari(開くブラウザ。知らない名前なら警告して既定のブラウザ)
 ```
@@ -35,11 +37,15 @@ Host ヘッダが localhost・IP 以外の要求は 403(DNS リバインディ�
 
 元からあるファイルを確かめずに上書きしない(`music_io/files.py`)。
 
-- 書き出し先にファイルがあれば 409 と `{error, exists: {path, size, mtime}, suggestion}` を返す。画面は
+- 書き出し先にファイルがあれば 409 と `{error, exists: {path, size, mtime}, suggestion, overwritable}` を返す。画面は
   「別名で書き出す(`名前-2.拡張子`、`-3`… の空いている最初のもの)/ 上書き / 選び直す」を確かめる
+- **上書きできるのは、このアプリが前に書き出したファイルだけ**(どれかのプロジェクトの meta.json の exports / mix_exports /
+  view_exports に記録があるもの)。それ以外(例: PEDB の Disklavier の MIDI)は overwrite を付けても 409(overwritable: false)で、
+  画面は「上書き」を出さない
+- 書き出しの既定の名前には `_annotated` を付け、元からあるファイルと名前がぶつからないようにする
 - 上書きの指定は、JSON の本文なら `"overwrite": true`、生のバイト列の本文なら `?overwrite=1`
 - 書き込みは一時ファイルに書いてから入れ替える(途中で失敗しても前のファイルが壊れない)
-- 例外は editor 自身の作業ファイル: `<名前>.mid` は ⌘S のたびに更新する。project.json は1世代前を .bak に残す
+- 例外は annotator 自身の作業ファイル: `<名前>.mid` は ⌘S のたびに更新する。project.json は1世代前を .bak に残す
 - 元の録音・楽譜・出発点の MIDI はプロジェクトに複製して使い、元のファイルは書き換えない
 
 ## 開く
@@ -76,7 +82,7 @@ MIDI を直すとき)。モデルは裏で実行し(再調整・見落としの�
 
 - 推定: ずれを ±200ms で 1ms 刻みに動かして、同じ音高のモデルの音が ±20ms にある MIDI の音の数が最大になる所を探し、
   そこで対応の取れた音の差の中央値を取る(モデルの音符の発音時刻は回帰の出力から求めた 10ms より細かい値なので、
-  フレームの補間は要らない)。コードは `editor/start.py`
+  フレームの補間は要らない)。コードは `annotator/start.py`
 - 確からしさ: 対応の取れた音の割合(ずらさないときの割合も)と、差の四分位範囲
 - PEDB の bac-inv001-o-p1 の先頭 15 秒では +31ms(81 音すべて対応、四分位範囲 2.7ms。reg_onset_output との相互相関の最大も
   +31ms)、補正後のモデルの音との差は中央値 1.4ms
@@ -169,13 +175,14 @@ after が常に保存した MIDI の時刻と一致するので、読む側は�
 
 | | 既定の書き出し先 | 拡張子 | 記録(meta.json) |
 |---|---|---|---|
-| MIDI… | 元の録音の隣の `<録音の名前>.mid` | .mid / .midi でなければ .mid を付ける | exports |
-| 合成音源(WAV)… | 元の録音の隣の `<録音の名前>_mix.wav` | .wav を付ける | mix_exports |
-| 共有用 HTML… | 元の録音の隣の `<録音の名前>_view.html` | .html / .htm でなければ .html を付ける | view_exports |
+| MIDI… | 元の録音の隣の `<録音の名前>_annotated.mid` | .mid / .midi でなければ .mid を付ける | exports |
+| 合成音源(WAV)… | 元の録音の隣の `<録音の名前>_annotated_mix.wav` | .wav を付ける | mix_exports |
+| 共有用 HTML… | 元の録音の隣の `<録音の名前>_annotated_view.html` | .html / .htm でなければ .html を付ける | view_exports |
 
 - 既定は、前回の書き出し先 > 元の録音の隣 > (元の場所が分からない・なくなったとき)プロジェクトのフォルダの
-  `<名前>-export.mid` / `<名前>-mix.wav` / `<名前>-view.html`
+  `<名前>_annotated.mid` / `<名前>_annotated_mix.wav` / `<名前>_annotated_view.html`
 - フォルダがなければ作らずにエラー(400)。同名のファイルがあれば「別名で書き出す / 上書き / 選び直す」を確かめる
+  (「上書き」は、このアプリが前に書き出したファイルのときだけ出る)
 - 合成音源: 画面の再生と同じ音を、録音・MIDI の音量のつまみの比のまま重ねた WAV(16bit、長さと標本化周波数は録音と同じ)。
   合成はブラウザの中(OfflineAudioContext)で行い、進み具合を出す(10分の録音で約1分)。重ねて振幅が 1 を超えるときは全体を小さくする
 - 共有用 HTML: 見るだけの1枚の HTML(外部のファイル・CDN を参照しない。サーバーなしで開ける)。中身は、修正後のピアノロール
@@ -194,7 +201,7 @@ after が常に保存した MIDI の時刻と一致するので、読む側は�
 
 未保存の変更があれば先に「保存してから続ける / 保存せずに続ける / やめる」を、保存してある修正があれば
 「修正を残す / 修正を捨てる / やめる」を選ぶ。前の model.npz と project.json は .bak に残る。
-修正を残すときの規則(`src/piano_transcribe/editor/retranscribe.py`):
+修正を残すときの規則(`src/piano_transcribe/annotator/retranscribe.py`):
 
 - 人が足した音・楽譜の提案で足した音・受け入れた候補・修正したモデルの音(動かした・音高や長さやベロシティを変えた・
   再調整した・発音時刻を確認した音)はそのまま残し、モデルの出力のままの音だけを新しい結果に入れ替える
@@ -206,7 +213,7 @@ after が常に保存した MIDI の時刻と一致するので、読む側は�
 
 ## meta.json
 
-処理条件と修正の件数の記録。項目ごとに更新し、互いを消さない。数え方は `src/piano_transcribe/editor/edits.py`。
+処理条件と修正の件数の記録。項目ごとに更新し、互いを消さない。数え方は `src/piano_transcribe/annotator/edits.py`。
 画面右の「音の数」の欄に主なものが出る。
 
 - `transcription`(採譜のとき): 日時、録音の長さ、採譜にかかった時間、採譜モデルの重みのファイル名と大きさ、デバイス、
@@ -257,8 +264,8 @@ after が常に保存した MIDI の時刻と一致するので、読む側は�
 2. 保存すると、meta.json の `onset_eval` にその録音の手法ごとの差の中央値が入る
 3. 複数の録音をまとめて集計する:
    ```sh
-   python3 scripts/transcribe/eval_onset_methods.py --projects output/editor            # --projects の下のすべて
-   python3 scripts/transcribe/eval_onset_methods.py --projects output/editor 名前1 名前2 --out output/onset_methods.csv
+   python3 scripts/transcribe/eval_onset_methods.py --projects output/annotator            # --projects の下のすべて
+   python3 scripts/transcribe/eval_onset_methods.py --projects output/annotator 名前1 名前2 --out output/onset_methods.csv
    ```
    全体・録音ごと(source.json の SHA-1 で同じ録音をまとめる)・ベロシティの段階ごと(既定は 弱 <48 / 中 48〜79 / 強 ≥80、
    `--vel-edges 48,80`)に、手法ごとの 件数、候補なしの割合、ずれ(候補 − 人の時刻の中央値。負なら候補が早い)、

@@ -140,6 +140,7 @@ function askConflict(info, title, labels) {
   if (title && info.error) lines.push(info.error);
   if (ex.path) lines.push(`${ex.path}(${fmtSize(ex.size)}、更新 ${fmtDate(ex.mtime)})`);
   if (info.suggestion && labels.rename) lines.push(`別名: ${info.suggestion}`);
+  if (info.overwritable === false) lines.push('このアプリが書き出したファイルではないので、上書きはできません。');
   $('confirm-detail').textContent = lines.join('\n');
   const btns = $('confirm-buttons');
   btns.innerHTML = '';
@@ -151,6 +152,7 @@ function askConflict(info, title, labels) {
     };
     for (const c of ['rename', 'overwrite', 'cancel']) {
       if (!labels[c] || (c === 'rename' && !info.suggestion)) continue;
+      if (c === 'overwrite' && info.overwritable === false) continue;   // 元からあるファイルは上書きさせない
       const b = document.createElement('button');
       b.textContent = labels[c];
       b.dataset.choice = c;
@@ -166,7 +168,7 @@ function askConflict(info, title, labels) {
 
 // ---- ファイルの選択(/api/browse)。何を選ぶか(B.kind)を決めて開き、その種類のファイルだけを選べるようにする。
 //   audio / score / midi: 「開く」画面の新しく作る欄に入れる。set-score: 開いているプロジェクトの楽譜にする
-const BROWSE_KEY = 'editor.browseDir';
+const BROWSE_KEY = 'annotator.browseDir';
 const joinPath = (dir, name) => dir.replace(/[\\/]$/, '') + (dir.includes('\\') && !dir.includes('/') ? '\\' : '/') + name;
 const B = { kind: null, onKey: null };
 const BROWSE_TITLE = { audio: '録音を選ぶ', score: '楽譜(MusicXML)を選ぶ', midi: '出発点の MIDI を選ぶ', 'set-score': 'このプロジェクトの楽譜を選ぶ' };
@@ -1701,7 +1703,7 @@ async function setScore(src) {
 // ---- 採譜し直す(T08)
 // 流れ: 未保存の変更の確認 -> しきい値とデバイスの画面(#retx)-> 修正があれば「修正を残す / 捨てる / やめる」->
 //       サーバーで採譜し直す(進み具合は採譜と同じ #overlay)-> 新しい結果を読み込み直す。
-// 修正の引き継ぎは、サーバーが保存してある project.json から行う(editor/retranscribe.py)。
+// 修正の引き継ぎは、サーバーが保存してある project.json から行う(annotator/retranscribe.py)。
 // そのため未保存の変更は、先に保存するか捨てるかを選んでもらう。
 
 // #confirm を使った選択の画面。choices: [[値, 文言, 主ボタンか], ...]。Esc は 'cancel'

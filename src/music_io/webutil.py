@@ -1,4 +1,4 @@
-"""ローカル専用の Web サーバー(editor・viewer)の共通処理
+"""ローカル専用の Web サーバー(annotator・viewer)の共通処理
 
 - host_allowed: Host ヘッダの検査(DNS リバインディング対策)。攻撃者のページ(evil.example)の名前を 127.0.0.1 に
   向け直されると、ブラウザはそのページからこのサーバーへの要求を許してしまう。そのとき Host ヘッダは

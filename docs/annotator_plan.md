@@ -1,4 +1,8 @@
-# 採譜 GUI(editor)の拡張の工程表
+# 採譜 GUI(annotator、旧 editor)の拡張の工程表
+
+> 2026-12-02(T18)に名前を editor から annotator に変えた。scripts/transcribe/editor.py は annotator.py、
+> src/piano_transcribe/editor/ は src/piano_transcribe/annotator/、output/editor は output/annotator、
+> tests/test_editor_*.py は tests/test_annotator_*.py。T17 までの記録は当時の名前のまま。
 
 録音の MIDI 化から修正・書き出しまでを、`scripts/transcribe/editor.py`(`src/piano_transcribe/editor/`)の中で
 完結させるための作業の一覧。参考にしたのは隣のリポジトリ `../talk-analyzer`(`talk_analyzer/webapp.py`、
@@ -32,6 +36,7 @@
 | T15 | 共有用 HTML の書き出し | T03, T10b | Sonnet | 完了 |
 | T16 | score_viewer への導線を戻す(README との食い違いの解消) | T02 | Sonnet | 完了 |
 | T17 | メニューの整理(開く画面・作業の順の道具・書き出すのメニュー) | T01〜T16 | Opus | 完了 |
+| T18 | 名前を annotator に、書き出しの名前に _annotated、元からあるファイルは上書きしない | T17 | Opus | 完了 |
 
 上から順に進める。依存がすべて `完了` のタスクから選ぶ。
 
@@ -584,4 +589,30 @@ README の「楽譜と演奏の比較(GUI)」に「採譜の GUI の『楽譜と
   PEDB の録音を入れると「作る」が押せる、パスの直接入力、Esc、楽譜を後から一覧で選んで照合、書き出すのメニュー。
   実際に新しく作る(採譜)と、このコンピュータから送るは画面では未確認(処理は以前のまま)
 - 残した問題: 幅が 1600px より狭いと2行目が2段になる(グループ単位で折り返す)
+
+## T18 名前と書き出しの名前
+
+アプリがしているのは「採譜の結果を、楽譜と録音に照らして人が確かめ、直すこと」で、残るもの(直した MIDI・判定・発音時刻の確認)は
+研究で使う正解のアノテーションになるので、名前を editor から annotator に変えた(ユーザーが決めた、2026-12-02)。
+PEDB の録音の隣には Disklavier の MIDI(`<録音の名前>.mid`)があり、消してはいけないし名前も変えない。
+
+仕様
+- 名前: scripts/transcribe/annotator.py、src/piano_transcribe/annotator/、output/annotator、make annotator、
+  score_viewer の `--annotator` と演奏の `annotator:<名前>`、docs/annotator_plan.md・docs/annotator_spec.md
+- 書き出しの既定の名前: `<録音の名前>_annotated.mid`、`_annotated_mix.wav`、`_annotated_view.html`
+  (元の場所が分からないときはプロジェクトのフォルダの `<名前>_annotated.mid` など)
+- 上書きできるのは、このアプリが前に書き出したファイル(どれかのプロジェクトの meta.json の書き出しの記録にあるもの)だけ。
+  ほかは overwrite を付けても 409(`overwritable: false`)、画面は「上書き」を出さない
+
+完了条件
+- [x] `tests/test_annotator_server.py`: 既定の名前、元からあるファイルは overwrite でも 409・中身が変わらない、
+  このアプリが書き出したファイル(別のプロジェクトの記録でも)は上書きできる
+- [x] 手での確認: 画面で PEDB の Disklavier の MIDI を書き出し先にすると「別名で書き出す / 選び直す」だけが出て、ファイルは変わらない
+- [x] README・CLAUDE.md・仕様の記述と動作が一致する
+
+作業記録
+- 2026-12-02 完了(Opus)。git mv で名前を変え、文書と score_viewer の参照も直した(`annotator:` の接頭辞の長さを使っていた所も直した)。
+  output/editor は空だったので移すものはなかった。Makefile はターゲットの名前だけをコミットし、作業ツリーの手元の変更
+  (--port 8090 --dir ./data)は残した
+- 確かめたこと: pytest 118 件。画面で、Disklavier の MIDI を書き出し先にしたときのボタンと、ファイルの md5 が変わらないこと
 

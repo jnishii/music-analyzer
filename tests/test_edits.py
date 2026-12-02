@@ -1,7 +1,7 @@
-"""修正の件数の数え方(piano_transcribe/editor/edits.py)の検査"""
+"""修正の件数の数え方(piano_transcribe/annotator/edits.py)の検査"""
 import numpy as np
 
-from piano_transcribe.editor import edits
+from piano_transcribe.annotator import edits
 
 MODEL = np.array([[0.1, 0.5, 60, 50], [1.0, 1.5, 62, 50], [2.0, 2.5, 64, 50], [3.0, 3.5, 65, 50]], float)
 CAND = np.array([[4.0, 4.2, 67, 30], [5.0, 5.2, 69, 30], [6.0, 6.2, 70, 30]], float)

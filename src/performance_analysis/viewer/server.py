@@ -5,7 +5,7 @@
 
 楽譜: PEDB の演奏名(その曲の MusicXML)か、MusicXML のパス
 演奏: match(PEDB の人手の対応付け)、midi(PEDB の同時記録MIDI)、kong(採譜モデルの出力)、
-      editor:<名前>(採譜の確認・修正 GUI で保存した MIDI)、MIDI ファイルのパス
+      annotator:<名前>(採譜の確認・修正 GUI で保存した MIDI)、MIDI ファイルのパス
       match 以外は楽譜と自動で対応付ける(performance_analysis/align.py)
 採譜の GUI とはファイル(保存した MIDI)だけでつながる。採譜のコードには依存しない。
 """
@@ -28,9 +28,9 @@ VEROVIO = notation.VEROVIO
 
 
 class Viewer:
-    def __init__(self, data=None, editor='output/editor', trans='output/transcription'):
+    def __init__(self, data=None, annotator='output/annotator', trans='output/transcription'):
         self.root = pedb.data_dir(data)
-        self.editor = os.path.abspath(editor)
+        self.annotator = os.path.abspath(annotator)
         self.trans = os.path.abspath(trans)
         self.cache = {}
         # verovio は最初に使ったスレッドでしか正しく動かない(別スレッドでは読み込みに失敗する)ので、描画は1本のスレッドで行う
@@ -39,13 +39,13 @@ class Viewer:
     def options(self):
         pedb_perfs = pedb.list_performances(self.root) if os.path.isdir(self.root) else []
         eds = []
-        if os.path.isdir(self.editor):
-            for n in sorted(os.listdir(self.editor)):
-                d = os.path.join(self.editor, n)
+        if os.path.isdir(self.annotator):
+            for n in sorted(os.listdir(self.annotator)):
+                d = os.path.join(self.annotator, n)
                 if os.path.exists(os.path.join(d, n + '.mid')) or os.path.exists(os.path.join(d, 'model.npz')):
                     eds.append(dict(name=n, saved=os.path.exists(os.path.join(d, n + '.mid')),
                                     pedb=n in pedb_perfs))
-        return dict(pedb=pedb_perfs, editor=eds)
+        return dict(pedb=pedb_perfs, annotator=eds)
 
     def _score_path(self, score):
         if score.startswith('pedb:'):
@@ -80,9 +80,9 @@ class Viewer:
             if not os.path.exists(path):
                 raise ValueError(f'採譜の結果がありません: {path}(scripts/transcribe/eval_transcription.py で作る)')
             notes = np.load(path)['notes']
-        elif perf.startswith('editor:'):
-            name = perf[7:]
-            d = os.path.join(self.editor, name)
+        elif perf.startswith('annotator:'):
+            name = perf[len('annotator:'):]
+            d = os.path.join(self.annotator, name)
             path = os.path.join(d, name + '.mid')
             if os.path.exists(path):
                 desc = f'採譜の GUI で保存した MIDI: {name}(自動の対応付け)'
@@ -168,9 +168,9 @@ def make_handler(viewer, extra_hosts=()):
     return Handler
 
 
-def serve(port=8766, data=None, editor='output/editor', trans='output/transcription', host='127.0.0.1',
+def serve(port=8766, data=None, annotator='output/annotator', trans='output/transcription', host='127.0.0.1',
           open_browser=True, browser=None):
-    v = Viewer(data, editor, trans)
+    v = Viewer(data, annotator, trans)
     httpd = webutil.bind_server(ThreadingHTTPServer, host, port, make_handler(v, extra_hosts=(host,)))
     url = f'http://{host}:{port}/'
     print(f'楽譜の比較: {url}  終了は Ctrl+C', flush=True)

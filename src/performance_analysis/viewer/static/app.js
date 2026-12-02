@@ -17,7 +17,7 @@ async function init() {
   const o = await getJSON('/api/options');
   const ss = $('score-sel'), ps = $('perf-sel');
   ss.innerHTML = '<option value="">(PEDB の演奏の楽譜)</option>' + o.pedb.map((p) => `<option value="pedb:${p}">${p}</option>`).join('');
-  const ed = o.editor.map((e) => `<option value="editor:${e.name}">採譜の GUI: ${e.name}${e.saved ? '' : '(未保存)'}</option>`).join('');
+  const ed = o.annotator.map((e) => `<option value="annotator:${e.name}">採譜の GUI: ${e.name}${e.saved ? '' : '(未保存)'}</option>`).join('');
   ps.innerHTML = '<option value="match">PEDB: 人手の対応付け</option><option value="midi">PEDB: 同時記録MIDI</option>' +
                  '<option value="kong">PEDB: 採譜モデルの出力</option>' + ed;
   const q = new URLSearchParams(location.search);
@@ -27,7 +27,7 @@ async function init() {
   else if (pf) ps.value = pf;
   let sc = q.get('score');
   // 採譜の GUI のプロジェクト名が PEDB の演奏名なら、その楽譜を選ぶ
-  if (!sc && ps.value.startsWith('editor:') && o.pedb.includes(ps.value.slice(7))) sc = 'pedb:' + ps.value.slice(7);
+  if (!sc && ps.value.startsWith('annotator:') && o.pedb.includes(ps.value.slice('annotator:'.length))) sc = 'pedb:' + ps.value.slice('annotator:'.length);
   if (sc) { if (sc.startsWith('pedb:')) ss.value = sc; else $('score-path').value = sc.replace(/^file:/, ''); }
   if (sc && (ps.value || $('perf-path').value)) show();
 }

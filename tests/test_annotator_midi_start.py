@@ -1,4 +1,4 @@
-"""既存の MIDI を出発点にするプロジェクト(T13、editor/start.py と server.py)の検査
+"""既存の MIDI を出発点にするプロジェクト(T13、annotator/start.py と server.py)の検査
 
 採譜モデルの代わりに偽の Transcriber を差し込む(torch・重みは要らない)。
 """
@@ -14,9 +14,9 @@ import pytest
 
 from music_io import midi
 from piano_transcribe import kong
-from piano_transcribe.editor import server, start
+from piano_transcribe.annotator import server, start
 
-from test_editor_server import Server
+from test_annotator_server import Server
 
 LAG = 0.045  # 合成のずれ(MIDI の時刻 - 録音の時刻)。PEDB の同時記録の MIDI と同じ向き
 

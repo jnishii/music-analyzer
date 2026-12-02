@@ -1,4 +1,4 @@
-"""採譜し直す(T08)の検査: 修正の引き継ぎ(editor/retranscribe.py)と、サーバーの API
+"""採譜し直す(T08)の検査: 修正の引き継ぎ(annotator/retranscribe.py)と、サーバーの API
 
 採譜モデル(torch、重み)は使わない。モデルを走らせ直す場合は偽の Transcriber を Store に差し込む。
 """
@@ -13,7 +13,7 @@ from http.server import ThreadingHTTPServer
 import numpy as np
 import pytest
 
-from piano_transcribe.editor import edits, retranscribe, server
+from piano_transcribe.annotator import edits, retranscribe, server
 
 pytest.importorskip('piano_transcription_inference.utilities')   # 見落としの候補の取り出しに使う
 

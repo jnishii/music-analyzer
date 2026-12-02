@@ -1,4 +1,4 @@
-"""editor のサーバーの、上書きしない書き込み(project.json の衝突、楽譜の差し替え)の検査
+"""annotator のサーバーの、上書きしない書き込み(project.json の衝突、楽譜の差し替え)の検査
 
 採譜モデルがなくても通るように、小さな model.npz を検査の中で作る。
 """
@@ -12,7 +12,7 @@ from http.server import ThreadingHTTPServer
 import numpy as np
 import pytest
 
-from piano_transcribe.editor import server
+from piano_transcribe.annotator import server
 
 SCORE = """<?xml version="1.0" encoding="UTF-8"?>
 <score-partwise version="3.1">

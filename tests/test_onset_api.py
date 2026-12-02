@@ -10,7 +10,7 @@ from http.server import ThreadingHTTPServer
 import numpy as np
 import pytest
 
-from piano_transcribe.editor import server
+from piano_transcribe.annotator import server
 
 SR = 22050
 ONSETS = {60: 0.5, 64: 0.53}  # 音高 -> 発音秒

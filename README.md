@@ -22,7 +22,7 @@ src/
     refine.py            人が直した音を、録音(モデルのフレームごとの出力)に合わせて詰め直す
     onset_eval.py        発音時刻の確認の記録(onset_checks)の整え方と、候補の手法の評価の集計
     velocity.py          倍音エネルギーによるベロシティ推定(方法 B。比較用)
-    editor/              採譜の確認・修正の統合 GUI(録音・MIDI・楽譜の照合と修正。ブラウザで開く)
+    annotator/              採譜の確認・修正の統合 GUI(録音・MIDI・楽譜の照合と修正。ブラウザで開く)
     guided.py            楽譜情報つきの推定(学習済みモデルなし)、下書きの音の楽譜への割り当て
     evaluate.py          推定と正解の比較(音符単位のF1、発音誤差、ベロシティ、ペダル)
   score_analysis/        楽譜の分析                            依存: music_io
@@ -31,7 +31,7 @@ src/
     viewer/              元の楽譜と演奏から書き起こした楽譜を並べて表示する GUI
     note_table.py        音符1つを1行とする表(局所テンポ、タイミングのずれ、ベロシティ など)
 scripts/
-  transcribe/            editor.py, eval_transcription.py, report_kong.py, transcribe_to_midi.py, save_kong_frames.py,
+  transcribe/            annotator.py, eval_transcription.py, report_kong.py, transcribe_to_midi.py, save_kong_frames.py,
                          eval_added_velocity.py, eval_refine_onset.py, eval_score_autofix.py, eval_onset_methods.py
 docs/
   kong_evaluation.md     採譜モデルの詳しい評価(打鍵・離鍵・ベロシティ・ペダル)と改善の検討
@@ -107,11 +107,11 @@ python3 -m pytest tests
 ## 採譜の確認・修正(GUI)
 
 録音から採譜モデルで作った MIDI(または手元の MIDI)を、楽譜と録音に照らして人が確かめ、直して保存するブラウザの画面。
-細かい決まり・ファイルの形・API は [docs/editor_spec.md](docs/editor_spec.md)。
+細かい決まり・ファイルの形・API は [docs/annotator_spec.md](docs/annotator_spec.md)。
 
 ```sh
-make editor                                   # または python3 scripts/transcribe/editor.py(ブラウザで http://127.0.0.1:8765/ が開く)
-python3 scripts/transcribe/editor.py --dir ./data   # 「選ぶ…」の一覧をこのフォルダから始める。ほかのオプションは仕様を参照
+make annotator                                   # または python3 scripts/transcribe/annotator.py(ブラウザで http://127.0.0.1:8765/ が開く)
+python3 scripts/transcribe/annotator.py --dir ./data   # 「選ぶ…」の一覧をこのフォルダから始める。ほかのオプションは仕様を参照
 ```
 
 ### 使い方
@@ -135,7 +135,9 @@ python3 scripts/transcribe/editor.py --dir ./data   # 「選ぶ…」の一覧�
    - ベロシティは右の欄に数値でも入れられる
 6. **保存**: ⌘S。編集の記録は5秒ごとに自動でも保存される(MIDI は ⌘S のときだけ)
 7. **書き出す**: 「書き出す ▾」から MIDI・合成音源(WAV)・共有用 HTML を好きな場所に書き出す。
-   同名のファイルがあれば「別名で書き出す / 上書き / 選び直す」を選ぶ(黙って上書きしない)
+   既定の名前は `<録音の名前>_annotated.mid`(合成音源は `_annotated_mix.wav`、共有用 HTML は `_annotated_view.html`)。
+   同名のファイルがあれば「別名で書き出す / 上書き / 選び直す」を選ぶ。上書きできるのはこのアプリが前に書き出したファイルだけで、
+   元からあるファイル(PEDB の Disklavier の MIDI など)は上書きできない
 8. 必要なら、「採譜し直す…」でしきい値を変えて採譜し直す(直した音は残る)。「楽譜と比べる ↗」で楽譜と演奏の比較の画面を開く
 
 キー操作の一覧は画面右の「操作」の欄。
@@ -162,15 +164,15 @@ python3 scripts/transcribe/editor.py --dir ./data   # 「選ぶ…」の一覧�
 - 採譜は `transcribe_to_midi.py --method kong` と同じモデル・同じしきい値。違いは、フレームごとの出力も残して、
   再調整・見落としの候補・しきい値だけの採譜し直しに使うこと
 - 楽譜の提案は自動では当てはめない(検証での正しさが 73〜91% で、黙って直せる水準ではないため)
-- 作業の単位は「プロジェクト」(`output/editor/<名前>/`)。録音・楽譜・出発点の MIDI はここに複製して使い、元のファイルは書き換えない。
+- 作業の単位は「プロジェクト」(`output/annotator/<名前>/`)。録音・楽譜・出発点の MIDI はここに複製して使い、元のファイルは書き換えない。
   人の修正・判定・確認は project.json に、処理条件と修正の件数は meta.json に残る
-- 書き出しの既定の場所は元の録音の隣。元からあるファイルを確かめずに上書きしない
+- 書き出しの既定の場所は元の録音の隣、名前の末尾は `_annotated`。元からあるファイルは上書きしない
 - 人が確かめた発音時刻を集めると、候補の手法を評価できる(`scripts/transcribe/eval_onset_methods.py`、仕様の「発音時刻の候補の手法の評価」)
 - 再生の MIDI の音は確認用の簡単な合成音(ペダルは反映しない)。楽譜の機能には music21 と verovio が必要
 
 ### 仕様
 
-[docs/editor_spec.md](docs/editor_spec.md): 起動のオプション、プロジェクトのフォルダ、ファイルを書き換えない決まり、
+[docs/annotator_spec.md](docs/annotator_spec.md): 起動のオプション、プロジェクトのフォルダ、ファイルを書き換えない決まり、
 開く(対応する形式・同じ録音の判定・出発点の MIDI とずれの推定)、採譜、修正(再調整・発音時刻の確認と記録の形)、
 楽譜との照合と判定、保存、書き出し(既定の書き出し先・同名のとき)、採譜し直す(修正の引き継ぎの規則)、meta.json、API、
 発音時刻の候補の手法の評価。

@@ -7,7 +7,7 @@ import pytest
 
 from music_io import midi
 from piano_transcribe import refine
-from test_editor_server import editor_server, make_project  # noqa: F401  (fixture と補助を使う)
+from test_annotator_server import annotator_server, make_project  # noqa: F401  (fixture と補助を使う)
 
 FPS = refine.FPS
 
@@ -28,22 +28,22 @@ def add_pedal_output(d, spans, seconds=1.0):
     np.savez_compressed(p, **z)
 
 
-def test_編集したペダルが保存した_MIDI_に入る(editor_server):
-    make_project(editor_server.root, 'demo')
-    status, body = editor_server.json('GET', '/api/projects/demo')
+def test_編集したペダルが保存した_MIDI_に入る(annotator_server):
+    make_project(annotator_server.root, 'demo')
+    status, body = annotator_server.json('GET', '/api/projects/demo')
     assert status == 200 and body['model_pedal'] == []
     pedal = [[0.05, 0.4], [0.5, 0.95]]  # 画面で足した・直した区間
     notes = [dict(id='m0', on=0.1, off=0.8, pitch=69, vel=64, src='model')]
-    status, r = editor_server.json('POST', '/api/projects/demo/save',
+    status, r = annotator_server.json('POST', '/api/projects/demo/save',
                                    dict(notes=notes, candidates=[], deleted=[], pedal=pedal, judgments={}, diffs=[],
                                         base_mtime=None))
     assert status == 200
-    got = midi.read_midi_pedal(os.path.join(editor_server.root, 'demo', 'demo.mid'))
+    got = midi.read_midi_pedal(os.path.join(annotator_server.root, 'demo', 'demo.mid'))
     np.testing.assert_allclose(got, pedal, atol=2e-3)  # MIDI の刻み(1/960 秒)の丸め
     # project.json の pedal も同じで、開き直すとそれが使われる(画面は saved.pedal を読む)
-    saved = json.load(open(os.path.join(editor_server.root, 'demo', 'project.json'), encoding='utf-8'))
+    saved = json.load(open(os.path.join(annotator_server.root, 'demo', 'project.json'), encoding='utf-8'))
     assert saved['pedal'] == pedal
-    status, body = editor_server.json('GET', '/api/projects/demo')
+    status, body = annotator_server.json('GET', '/api/projects/demo')
     assert body['saved']['pedal'] == pedal
 
 
@@ -73,17 +73,17 @@ def test_ペダルを再調整_向きの違う変わり目には合わせない(
     assert not res[0]['on_found'] and res[0]['on'] == 1.15
 
 
-def test_ペダルの再調整の_API(editor_server):
-    d = make_project(editor_server.root, 'demo')
-    status, body = editor_server.json('GET', '/api/projects/demo/refine_pedal')
+def test_ペダルの再調整の_API(annotator_server):
+    d = make_project(annotator_server.root, 'demo')
+    status, body = annotator_server.json('GET', '/api/projects/demo/refine_pedal')
     assert status == 200 and body == {'available': False}  # ペダルの出力がない model.npz
-    status, body = editor_server.json('POST', '/api/projects/demo/refine_pedal', dict(spans=[[0.1, 0.5]]))
+    status, body = annotator_server.json('POST', '/api/projects/demo/refine_pedal', dict(spans=[[0.1, 0.5]]))
     assert status == 400
 
-    make_project(editor_server.root, 'withpedal')
-    add_pedal_output(os.path.join(editor_server.root, 'withpedal'), [(0.2, 0.7)])
-    status, body = editor_server.json('GET', '/api/projects/withpedal/refine_pedal')
+    make_project(annotator_server.root, 'withpedal')
+    add_pedal_output(os.path.join(annotator_server.root, 'withpedal'), [(0.2, 0.7)])
+    status, body = annotator_server.json('GET', '/api/projects/withpedal/refine_pedal')
     assert body == {'available': True}
-    status, body = editor_server.json('POST', '/api/projects/withpedal/refine_pedal', dict(spans=[[0.25, 0.6]]))
+    status, body = annotator_server.json('POST', '/api/projects/withpedal/refine_pedal', dict(spans=[[0.25, 0.6]]))
     assert status == 200
     assert body[0]['on'] == pytest.approx(0.195) and body[0]['off'] == pytest.approx(0.695)

@@ -16,7 +16,7 @@
   そのため src/ の下でパッケージを分け、依存の向きを限っている(tests/test_dependencies.py で検査)
   - music_io(共通の入出力) <- alignment(楽譜と演奏の対応付け) <- piano_transcribe / performance_analysis
   - score_analysis(楽譜分析: 和声・構造)は music_io だけに依存し、performance_analysis が使う。採譜は楽譜分析を使わない
-  - 「楽譜を手がかりにした採譜」(統合 GUI)は採譜の側(piano_transcribe/editor)。楽譜分析とは別の工程
+  - 「楽譜を手がかりにした採譜」(統合 GUI)は採譜の側(piano_transcribe/annotator)。楽譜分析とは別の工程
   - performance_analysis は採譜のコードに依存せず、MIDI ファイルで受け取る
   - scripts/ も同じ単位(transcribe/, performance/, 今後 score/)に分ける
 - 中心のデータ構造は「楽譜の音符1つを1行とする表」(performance_analysis/note_table.py)。楽譜分析の結果も、演奏のずれも、この表の列として足していく
@@ -54,7 +54,7 @@
   - match ファイルの装飾の音の主(対応状態 0)の決め方は一定しない。装飾の音のラベルの正解率は 8 割程度
 - 既知の問題: note_table の局所テンポは前後4拍の窓で平滑化しているため、曲末の急なリタルダンドに追従できず、最後の数小節のタイミングのずれが過大になる
 
-- 採譜の確認・修正用の GUI(src/piano_transcribe/editor/、scripts/transcribe/editor.py)
+- 採譜の確認・修正用の GUI(src/piano_transcribe/annotator/、scripts/transcribe/annotator.py)
   - 録音 -> Kong -> 再生(録音と合成音) -> ピアノロールで修正 -> 修正した音を録音に合わせて再調整(refine.py) -> 保存
   - 再調整は Kong のフレームごとの出力(model.npz に保存)の発音の山を ±80ms で探す。見落とされた音を人がだいたいの位置
     (±40ms)に置いた試験では、手がかりのある音は誤差 18ms -> 4.5ms。ただし見落とされた弱い音の多くは
@@ -69,7 +69,7 @@
   - Verovio は最初に使ったスレッドでしか正しく動かない(サーバーでは1本のスレッドで描画する)。
     music21 の converter.parse はキャッシュを返すことがあるので forceSource=True で読む
 
-- 採譜の確認・修正の統合 GUI(piano_transcribe/editor、2026-11-20)
+- 採譜の確認・修正の統合 GUI(piano_transcribe/annotator、2026-11-20)
   - 録音 -> Kong -> 楽譜(MusicXML、任意)と照合 -> 違いごとに根拠つきの提案 -> 人が判定・修正 -> 照合し直し -> 保存
   - 画面: 違いの一覧と判定 / 録音波形 + ピアノロール / 元の楽譜と MIDI から書き起こした楽譜
   - 提案は自動で当てはめない(検証で 73〜91%、README)。判定(採譜を修正 / 演奏どおり / 不明)を project.json に残す
@@ -77,7 +77,7 @@
     (見落とした 2,767 音で相関 0.78 対 0.57、手がかりのない音でも 0.76)。発音時刻の詰め直しは手がかりのある音で誤差 19.9 -> 9.1ms
   - 論文用の方法の記述は Claude Docs「ピアノ録音からのオンセットとベロシティの推定(方法の記述・草稿)」
 
-- 採譜 GUI の拡張(2026-11-30〜12-02、工程表 docs/editor_plan.md の T01〜T16 はすべて完了。各タスクの判断と未確認の点は工程表の作業記録)
+- 採譜 GUI の拡張(2026-11-30〜12-02、工程表 docs/annotator_plan.md の T01〜T16 はすべて完了。各タスクの判断と未確認の点は工程表の作業記録)
   - 入口: WAV 以外の録音(ffmpeg で PCM 24bit に変換。音量は変えない)、.mxl、ファイルの選択画面(--dir)、既存の MIDI を出発点にする
     (録音とのずれをモデルの発音時刻との対応で推定して補正を選ぶ。PEDB で +31ms)。同じ録音は SHA-1 で判定(source.json)
   - 修正: ペダルの編集と再調整、採譜し直す(しきい値だけなら model.npz の出力から決め直す。人の修正は retranscribe.py の規則で引き継ぐ)、
@@ -85,16 +85,19 @@
   - 発音時刻の候補(onset_check.py): 同時記録 MIDI を正解の代わりにした PEDB の試験で、partial_flux(その音高の倍音の帯域)が
     ばらつきの中央値 2.2ms・±10ms 以内 86%(ただし候補なし 34%)、broadband_flux が 5.5ms・76%(候補なし 8%)。
     人が付けた時刻での評価は scripts/transcribe/eval_onset_methods.py(確認の記録は project.json の onset_checks)
+  - 名前: 2026-12-02 に editor から annotator に変えた(scripts/transcribe/annotator.py、piano_transcribe/annotator、output/annotator)
   - 保存と書き出し: **元からあるファイルを確かめずに上書きしない**(music_io/files.py。409 で確認、project.json は .bak)。
+    書き出しの既定の名前は `<録音の名前>_annotated.mid` など。上書きできるのはこのアプリが書き出したファイル(meta.json に記録)だけで、
+    PEDB の Disklavier の MIDI(元の名前のまま残す)は上書きできない。
     project.json の自動保存(5 秒)、MIDI・合成音源・共有用 HTML の書き出し(既定は元の録音の隣)、score_viewer への導線。
     処理条件と修正の件数は meta.json(transcription / edits / exports / start / onset_eval など)
-  - 安全: editor と viewer は Host ヘッダが localhost・IP 以外の要求を 403 にする(DNS リバインディング対策、music_io/webutil.py)
+  - 安全: annotator と viewer は Host ヘッダが localhost・IP 以外の要求を 403 にする(DNS リバインディング対策、music_io/webutil.py)
   - 作業の進め方: Opus(設計の判断・信号処理・画面の操作の仕組みに深く入るもの)と Sonnet(仕様が決まっているもの)に分け、
     タスクごとに別の作業ツリーで作って main に取り込んだ。画面の確認はヘッドレス Chrome + DevTools Protocol
 
 ## 次の作業の候補
 
-採譜 GUI(editor)の拡張は docs/editor_plan.md の工程表で進める(進み具合の正本。作業の前に読み、終えたら同じコミットで更新する)。
+採譜 GUI(annotator)の拡張は docs/annotator_plan.md の工程表で進める(進み具合の正本。作業の前に読み、終えたら同じコミットで更新する)。
 T01〜T16 は完了。続きの作業も、工程表にタスクを足して同じ形で進める。
 
 1. 楽譜分析: MusicXML から調・和声(ローマ数字・機能)・終止・フレーズ境界を求め、表の列に加える。自動分析は人が修正できる形にする

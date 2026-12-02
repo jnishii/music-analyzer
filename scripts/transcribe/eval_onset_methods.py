@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""発音時刻の候補の手法の評価: 採譜 GUI(editor)で人が確かめた発音時刻(project.json の onset_checks)と比べる
+"""発音時刻の候補の手法の評価: 採譜 GUI(annotator)で人が確かめた発音時刻(project.json の onset_checks)と比べる
 
 複数のプロジェクトの onset_checks を集め、手法ごと(model / kong_peak / partial_flux / broadband_flux)に
 候補時刻 − 人が付けた時刻 の差を、全体・録音ごと・ベロシティの段階ごとに要約する。
@@ -12,7 +12,7 @@
   |差|中央値 / |差|90% / ±10ms   差の絶対値の中央値・90%点・±10ms 以内の割合
   ばらつき中央値 / ばらつき90% / ずれ除き±10ms   一定のずれ(その集まりの中央値)を引いた後の同じ値
 
-使い方: python3 scripts/transcribe/eval_onset_methods.py [--projects output/editor] [プロジェクト名 ...]
+使い方: python3 scripts/transcribe/eval_onset_methods.py [--projects output/annotator] [プロジェクト名 ...]
         [--out 結果.csv] [--vel-edges 48,80]
 手法の調整(しきい値など)に使う場合は、録音(曲・奏者)単位で分け、調整に使った録音で精度を測らないこと
 """
@@ -128,7 +128,7 @@ def _w(s):
 def main(argv=None):
     ap = argparse.ArgumentParser(description='発音時刻の候補の手法を、人が確かめた時刻と比べる')
     ap.add_argument('projects_names', nargs='*', metavar='プロジェクト名', help='省略すると --projects の下のすべて')
-    ap.add_argument('--projects', default='output/editor', help='プロジェクトのフォルダ(editor.py と同じ)')
+    ap.add_argument('--projects', default='output/annotator', help='プロジェクトのフォルダ(annotator.py と同じ)')
     ap.add_argument('--out', help='結果の CSV')
     ap.add_argument('--vel-edges', default=','.join(map(str, oe.VEL_EDGES)), help='ベロシティの段階の境(2つ)')
     a = ap.parse_args(argv)

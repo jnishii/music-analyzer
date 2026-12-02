@@ -6,7 +6,7 @@
 MIDI から書き起こした楽譜を並べて表示する。違いごとの判定は project.json に残る。
 楽譜の機能には music21 と verovio が必要(なければ楽譜なしで動く)。
 
-起動: python3 scripts/transcribe/editor.py [--port 8765] [--projects output/editor]
+起動: python3 scripts/transcribe/annotator.py [--port 8765] [--projects output/annotator]
       ブラウザで http://127.0.0.1:8765/ を開く
 
 作業の単位は「プロジェクト」(<projects>/<名前>/)。中身:
@@ -51,7 +51,7 @@ import numpy as np
 
 from music_io import audio, files, midi, webutil
 from piano_transcribe import onset_check, onset_eval, refine
-from piano_transcribe.editor import edits, start, view
+from piano_transcribe.annotator import edits, start, view
 
 STATIC = os.path.abspath(os.path.join(os.path.dirname(__file__), 'static'))
 SCORE_EXTS = ('.xml', '.musicxml', '.mxl')
@@ -304,7 +304,7 @@ class Store:
                 cand = _new_candidates(cand, notes)
                 after = merge(dict(notes=notes, cand=cand, pedal=pedal)) if merge else None
                 files.backup(npz)
-                with files.writing(npz, overwrite=True) as tmp, open(tmp, 'wb') as f:  # editor 自身のファイル
+                with files.writing(npz, overwrite=True) as tmp, open(tmp, 'wb') as f:  # annotator 自身のファイル
                     np.savez_compressed(f, notes=notes, pedal=pedal, cand=cand, duration=len(x) / sr,
                                         **{k: v.astype(np.float16) for k, v in out.items()})
                 self.outputs.pop(name, None)
@@ -332,7 +332,7 @@ class Store:
     def retranscribe_info(self, name):
         """採譜し直す画面の既定値: 今のしきい値・デバイス、使えるデバイス、保存してある修正の件数"""
         from piano_transcribe import kong
-        from piano_transcribe.editor import retranscribe
+        from piano_transcribe.annotator import retranscribe
         z = np.load(self.path(name, 'model.npz'))
         tr = self.read_meta(name).get('transcription') or {}
         pj = self.path(name, 'project.json')
@@ -349,7 +349,7 @@ class Store:
         デバイスを変えないときは、採譜モデルを走らせずに model.npz の出力から決め直す(速い)。
         project.json があれば、修正を残す(retranscribe.merge)か捨てる(新しい結果のまま)かして保存し直す
         (save と同じく project.json.bak を残す)"""
-        from piano_transcribe.editor import retranscribe
+        from piano_transcribe.annotator import retranscribe
         name = safe_name(name)
         if not os.path.exists(self.path(name, 'model.npz')):
             raise ValueError('まだ採譜されていません')
@@ -447,22 +447,25 @@ class Store:
             return {}
 
     def update_meta(self, name, key, value):
-        """meta.json の項目 key だけを置き換える(ほかの項目は残す)。meta.json は editor 自身のファイル"""
+        """meta.json の項目 key だけを置き換える(ほかの項目は残す)。meta.json は annotator 自身のファイル"""
         meta = self.read_meta(name)
         meta[key] = value
         files.write_text(self.path(name, 'meta.json'), json.dumps(meta, ensure_ascii=False, indent=1), overwrite=True)
         return meta
 
-    # 書き出しの種類ごとの設定: (meta.json の項目, 録音の隣の名前の末尾, 拡張子, 録音の場所が分からないときの名前の末尾)
-    EXPORTS = dict(midi=('exports', '', ('.mid', '.midi'), '-export.mid'),
-                   mix=('mix_exports', '_mix', ('.wav',), '-mix.wav'),
-                   view=('view_exports', '_view', ('.html', '.htm'), '-view.html'))
+    # 書き出しの種類ごとの設定: (meta.json の項目, 名前の末尾, 拡張子)。
+    # 名前の末尾 _annotated は、このアプリで書き出したことを示す(元からあるファイル、例えば PEDB の
+    # Disklavier の MIDI <録音の名前>.mid と名前がぶつからないようにする)
+    EXPORTS = dict(midi=('exports', '_annotated', ('.mid', '.midi')),
+                   mix=('mix_exports', '_annotated_mix', ('.wav',)),
+                   view=('view_exports', '_annotated_view', ('.html', '.htm')))
 
     def export_default(self, name, kind='midi'):
-        """書き出し先の既定。前回の書き出し先 > 元の録音の隣の <録音の名前>.mid(合成音源は <録音の名前>_mix.wav) >
-        (元の場所が分からない・なくなったときは)プロジェクトのフォルダの <名前>-export.mid(合成音源は <名前>-mix.wav)。
+        """書き出し先の既定。前回の書き出し先 > 元の録音の隣の <録音の名前>_annotated.mid
+        (合成音源は <録音の名前>_annotated_mix.wav、共有用 HTML は <録音の名前>_annotated_view.html) >
+        (元の場所が分からない・なくなったときは)プロジェクトのフォルダの <名前>_annotated.mid など。
         プロジェクトのフォルダの <名前>.mid は「保存」の MIDI なので使わない"""
-        key, tail, exts, fallback = self.EXPORTS[kind]
+        key, tail, exts = self.EXPORTS[kind]
         exports = self.read_meta(name).get(key) or []
         if exports and exports[-1].get('path'):
             return exports[-1]['path']
@@ -472,7 +475,7 @@ class Store:
             src = ''
         if os.path.isabs(src) and os.path.isdir(os.path.dirname(src)):  # アップロードはファイル名だけ
             return os.path.splitext(src)[0] + tail + exts[0]
-        return self.path(name, safe_name(name) + fallback)
+        return self.path(name, safe_name(name) + tail + exts[0])
 
     def export_target(self, raw, kind='midi'):
         """書き出し先のパスの確かめ(絶対パス・拡張子を補う・フォルダがあるか)。問題があれば ValueError(フォルダは作らない)"""
@@ -490,6 +493,30 @@ class Store:
             raise ValueError(f'書き出し先がフォルダです: {path}')
         return path
 
+    def written_by_app(self, path):
+        """path が、このアプリが書き出したファイル(どれかのプロジェクトの meta.json の書き出しの記録にある)か"""
+        path = os.path.abspath(path)
+        for name in os.listdir(self.root):
+            if not os.path.isdir(os.path.join(self.root, name)):
+                continue
+            meta = self.read_meta(name)
+            for key, _, _ in self.EXPORTS.values():
+                if any(os.path.abspath(r.get('path') or '') == path for r in meta.get(key) or []):
+                    return True
+        return False
+
+    def check_export(self, path, overwrite):
+        """書き出し先にファイルがあれば FileExists(409)。上書きできるのは、このアプリが前に書き出したファイルだけ
+        (元からあるファイル、例えば録音と同時に記録した MIDI は、overwrite が真でも上書きしない)。
+        応答の overwritable で、画面は「上書き」を出すかを決める。書き込んでよければ、files に渡す overwrite を返す"""
+        if not os.path.exists(path):
+            return False
+        ours = self.written_by_app(path)
+        if overwrite and ours:
+            return True
+        msg = None if ours else f'このアプリが書き出したファイルではないので、上書きできません(別名か、別の場所に書き出してください): {path}'
+        raise files.FileExists(path, msg, extra=dict(overwritable=ours))
+
     def record_export(self, name, kind, rec):
         """書き出したパスを meta.json に足す。記録に失敗しても、書き出しは成功させる"""
         key = self.EXPORTS[kind][0]
@@ -504,7 +531,7 @@ class Store:
         すでにファイルがあれば FileExists(overwrite が真なら置き換える)。書き出したパスは meta.json の "exports" に足す"""
         path = self.export_target(body.get('path'))
         notes = [(n['on'], n['off'], n['pitch'], n['vel']) for n in body.get('notes', [])]
-        with files.writing(path, overwrite=bool(body.get('overwrite'))) as tmp:
+        with files.writing(path, overwrite=self.check_export(path, bool(body.get('overwrite')))) as tmp:
             midi.write_midi(tmp, notes, body.get('pedal', []))
         rec = dict(path=path, at=time.strftime('%Y-%m-%d %H:%M:%S'), notes=len(notes))
         self.record_export(name, 'midi', rec)
@@ -519,7 +546,7 @@ class Store:
                 sr, frames = w.getframerate(), w.getnframes()
         except (wave.Error, EOFError):
             raise ValueError('WAV として読めません')
-        files.write_bytes(path, raw, overwrite=overwrite)
+        files.write_bytes(path, raw, overwrite=self.check_export(path, overwrite))
         rec = dict(path=path, at=time.strftime('%Y-%m-%d %H:%M:%S'), seconds=round(frames / sr, 3), sr=sr)
         self.record_export(name, 'mix', rec)
         return rec
@@ -533,6 +560,7 @@ class Store:
         notes = body.get('notes') or []
         if not notes:
             raise ValueError('音がありません')
+        overwrite = self.check_export(path, bool(body.get('overwrite')))   # 重い組み立ての前に確かめる
         judg = body.get('judgments') or {}
         data = dict(name=safe_name(name), duration=float(np.load(self.path(name, 'model.npz'))['duration']),
                     notes=notes, pedal=body.get('pedal', []), judgments=judg,
@@ -550,7 +578,7 @@ class Store:
         if body.get('dirty'):
             data['note'] = '保存していない変更を含みます。'
         html = view.build(data)
-        files.write_text(path, html, overwrite=bool(body.get('overwrite')))
+        files.write_text(path, html, overwrite=overwrite)
         rec = dict(path=path, at=time.strftime('%Y-%m-%d %H:%M:%S'), notes=len(notes), bytes=len(html.encode('utf-8')),
                    audio=audio['format'] if audio else None)
         self.record_export(name, 'view', rec)
@@ -643,7 +671,7 @@ class Store:
     def compare(self, name, notes):
         """楽譜と照合して、違い・提案・小節の時刻・楽譜2つの SVG を返す"""
         from alignment import notation
-        from piano_transcribe.editor import score
+        from piano_transcribe.annotator import score
         xml = self.path(name, 'score.xml')
         if not os.path.exists(xml):
             raise ValueError('楽譜が指定されていません')
@@ -682,7 +710,7 @@ class Store:
         mid = self.path(name, safe_name(name) + '.mid')
         if not auto:
             notes = [(n['on'], n['off'], n['pitch'], n['vel']) for n in body['notes']]
-            with files.writing(mid, overwrite=True) as tmp:  # editor 自身が作る MIDI なので更新してよい
+            with files.writing(mid, overwrite=True) as tmp:  # annotator 自身が作る MIDI なので更新してよい
                 midi.write_midi(tmp, notes, body.get('pedal', []))
         counts = None
         try:  # 件数の記録に失敗しても、保存は成功させる
@@ -924,7 +952,7 @@ def make_handler(store, extra_hosts=()):
     return Handler
 
 
-def serve(port=8765, projects='output/editor', host='127.0.0.1', dir=None, open_browser=True, browser=None,
+def serve(port=8765, projects='output/annotator', host='127.0.0.1', dir=None, open_browser=True, browser=None,
           viewer_url='http://127.0.0.1:8766/'):
     store = Store(projects, dir, viewer_url)
     httpd = webutil.bind_server(ThreadingHTTPServer, host, port, make_handler(store, extra_hosts=(host,)))

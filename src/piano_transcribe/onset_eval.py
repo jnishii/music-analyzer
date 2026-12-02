@@ -1,6 +1,6 @@
 """発音時刻の確認の記録(project.json の onset_checks)の整え方と、手法ごとの候補の評価(numpy だけ)
 
-記録は音符の id ごとの dict(画面 editor の「発音時刻の確認」で作り、保存のときにサーバーが normalize_checks で整える):
+記録は音符の id ごとの dict(画面 annotator の「発音時刻の確認」で作り、保存のときにサーバーが normalize_checks で整える):
   before        確認の前の発音時刻(秒。欄で初めて見たとき)
   after         確認の後の発音時刻(= 保存したときの音符の発音時刻)
   candidates    手法ごとの候補時刻 {model, kong_peak, partial_flux, broadband_flux}(秒 or None。onset_check.METHODS)
