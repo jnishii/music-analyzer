@@ -80,7 +80,7 @@ curl -L -o "models/CRNN_note_F1=0.9677_pedal_F1=0.9186.pth" \
 
 1. 各スクリプトの `--data` 引数
 2. 環境変数 `PEDB_DIR`
-3. 既定値 `~/git/6-python/data/pedb2_v0.0.1.b`
+3. 既定値: リポジトリ直下の `data`(データの置き場所へのシンボリックリンクを各自で作る。例: `ln -s ../data data`。git の管理外)
 
 出力は `output/`（git の管理外）に書かれる。
 

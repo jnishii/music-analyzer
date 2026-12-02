@@ -1,6 +1,7 @@
 # 出力・データ
 output/
 data/
+/data
 *.wav
 *.mid
 

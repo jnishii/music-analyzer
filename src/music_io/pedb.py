@@ -11,7 +11,8 @@ import glob
 import os
 import re
 
-DEFAULT_DATA_DIR = os.path.expanduser('~/git/6-python/data/pedb2_v0.0.1.b')
+# 既定はリポジトリ直下の data(データの置き場所へのシンボリックリンク。git の管理外)
+DEFAULT_DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'data')
 
 
 def data_dir(arg=None):

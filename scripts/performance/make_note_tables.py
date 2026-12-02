@@ -20,7 +20,7 @@ from music_io import midi, pedb  # noqa: E402
 from performance_analysis import note_table as nt  # noqa: E402
 
 ap = argparse.ArgumentParser()
-ap.add_argument('--data', help='PEDBのフォルダ(既定: 環境変数 PEDB_DIR か ~/git/6-python/data/pedb2_v0.0.1.b)')
+ap.add_argument('--data', help='PEDBのフォルダ(既定: 環境変数 PEDB_DIR か リポジトリ直下の data)')
 ap.add_argument('--source', choices=['match', 'midi', 'kong'], default='match')
 ap.add_argument('--trans', default='output/transcription', help='--source kong のときの採譜結果の場所')
 ap.add_argument('--out', help='既定: output/note_tables(match 以外は output/note_tables_<source>)')
