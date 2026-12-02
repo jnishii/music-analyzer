@@ -32,7 +32,8 @@ src/
     note_table.py        音符1つを1行とする表(局所テンポ、タイミングのずれ、ベロシティ など)
 scripts/
   transcribe/            annotator.py, eval_transcription.py, report_kong.py, transcribe_to_midi.py, save_kong_frames.py,
-                         eval_added_velocity.py, eval_refine_onset.py, eval_score_autofix.py, eval_onset_methods.py
+                         eval_added_velocity.py, eval_refine_onset.py, eval_score_autofix.py, eval_onset_methods.py,
+                         eval_velocity_role.py
 docs/
   kong_evaluation.md     採譜モデルの詳しい評価(打鍵・離鍵・ベロシティ・ペダル)と改善の検討
   alignment_evaluation.md  演奏MIDIと楽譜の対応付けの評価、全自動の表と人手の表の比較
