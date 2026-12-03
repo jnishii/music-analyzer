@@ -31,7 +31,7 @@ src/
     harmony.py           局所の調・和声(ローマ数字・機能)・終止の自動分析と、人が直せる TSV の読み書き
     phrase.py            句(フレーズ)の境界(休み・打鍵の間隔・終止の候補・拍節・句の長さの規則)
     expert.py            専門家の和声の注釈(DCML)を楽譜の位置に対応させて分析にする(繰り返しの展開・括弧も)
-    app/                 楽曲分析アプリ(ページの楽譜に分析を重ねて見る・推定を比べる・楽譜の音を鳴らす。ブラウザで開く)
+    app/                 楽曲分析アプリ(ページの楽譜に分析を重ねて見る・推定を比べる・直す・楽譜の音を鳴らす。ブラウザで開く)
   performance_analysis/  楽譜と演奏MIDIの対比                  依存: music_io, score_analysis, alignment
     viewer/              元の楽譜と演奏から書き起こした楽譜を並べて表示する GUI
     app/                 演奏の分析アプリ(横のタイムラインに 1段の楽譜・和声と句・予測と実際の発音のずれ・局所テンポ)
@@ -247,7 +247,7 @@ python3 scripts/transcribe/annotator.py --dir ./data   # 「選ぶ…」の一�
 ## 楽曲分析(GUI)
 
 楽譜ごとの調・和声(ローマ数字・機能)・終止・句の頭を、ページの楽譜に重ねて見る画面。細かい決まりと API は
-[docs/score_analysis_methods.md](docs/score_analysis_methods.md) の「楽曲分析アプリで見る」。修正はまだできない(T41)。
+[docs/score_analysis_methods.md](docs/score_analysis_methods.md) の「楽曲分析アプリで見る」。帯の上で直すと楽譜ごとの分析の TSV に人が直したファイルとして書く(「楽曲分析アプリで直す」。T41)。
 
 ```sh
 make analysis                                  # または python3 scripts/score/analysis_app.py(ブラウザで http://127.0.0.1:8767/ が開く)

@@ -21,6 +21,9 @@
   <button id="btn-play" title="選んだ和音・小節から鳴らす(スペース)">▶ 鳴らす</button>
   <button id="btn-chord" title="選んだ和音だけ鳴らす(Enter)">♪ 和音だけ</button>
   <button id="btn-stop" title="止める(Esc)">■</button>
+  <span class="sep"></span>
+  <button id="btn-undo" title="修正を取り消す(⌘Z)" disabled>↶ 取り消し</button>
+  <button id="btn-redo" title="取り消した修正をやり直す(⌘⇧Z)" disabled>↷ やり直し</button>
   <label title="四分音符/分">テンポ <input id="tempo" type="number" min="20" max="300" step="2" value="80"></label>
   <label>音量 <input id="vol" type="range" min="0" max="1" step="0.05" value="0.7"></label>
 </header>
@@ -32,6 +35,26 @@
   <aside>
     <h2>選んだ和音</h2>
     <div id="sel-info" class="box">和音の帯か楽譜をクリックすると選べます。</div>
+    <h2>直す <span id="ed-pos" class="muted"></span></h2>
+    <div id="edit" class="box edit">
+      <div class="row">
+        <label>調 <input id="ed-key" type="text" size="3" spellcheck="false" title="大文字=長調(C F# Bb)、小文字=短調(a c# eb)"></label>
+        <label>和音 <input id="ed-roman" type="text" size="8" spellcheck="false" title="ローマ数字(V7, ii6, V65/V, viio7, viiø7, bII6, Ger65 など。N は和音なし)"></label>
+        <label>機能 <select id="ed-function"><option value="">自動</option><option>T</option><option>S</option><option>D</option></select></label>
+      </div>
+      <div class="row">
+        <label>終止 <select id="ed-cadence"><option value="">なし</option><option value="PAC">PAC 完全</option><option value="IAC">IAC 不完全</option>
+          <option value="HC">HC 半</option><option value="DC">DC 偽</option><option value="EC">EC 回避</option><option value="PC">PC 変格</option></select></label>
+        <label title="この和音の頭から句(フレーズ)が始まる"><input id="ed-phrase" type="checkbox">句の頭</label>
+      </div>
+      <div class="row">
+        <button id="ed-split" title="帯か楽譜の、この和音の途中をクリックしてから">ここで区切る</button>
+        <button id="ed-split-phrase" title="クリックした位置で区切り、そこから句を始める">ここから句</button>
+        <button id="ed-merge" title="この和音の頭の区切りを消して、前の和音とつなぐ">前とつなぐ</button>
+      </div>
+      <div id="edit-msg" class="msg"></div>
+      <div id="edit-note" class="muted small"></div>
+    </div>
     <h2>凡例</h2>
     <div class="box legend">
       <div><span class="sw fn-T"></span>T(主)<span class="sw fn-S"></span>S(下属)<span class="sw fn-D"></span>D(属)<span class="sw fn-"></span>なし</div>
@@ -55,6 +78,11 @@
     <button id="browse-open">開く</button></div>
   <ul id="browse-list"></ul>
   <div class="dlg-foot"><button id="browse-close">閉じる</button></div>
+</dialog>
+<dialog id="confirm">
+  <div class="dlg-head"><b id="confirm-msg"></b></div>
+  <div class="dlg-path muted" id="confirm-detail"></div>
+  <div class="dlg-foot"><button id="confirm-cancel">やめる</button> <button id="confirm-ok">置き換える</button></div>
 </dialog>
 <script src="app.js"></script>
 </body>
