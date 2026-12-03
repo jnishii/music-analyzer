@@ -2824,22 +2824,20 @@ $('wav-file').onchange = async (e) => {
   } catch (err) { status('読み込めませんでした: ' + err.message); }
   e.target.value = '';
 };
-// ---- 楽譜分析の帯(T36): 局所の調・ローマ数字・機能・終止・句の頭を、1段の楽譜の下に録音の時刻に合わせて出す
-// 推定はサーバーが集める(GET /analysis: 人の修正・専門家・分析の TSV・自動・ほかの手法)。表示する推定を選び、
+// ---- 楽譜分析の帯(T36。T40 で読むだけ): 局所の調・ローマ数字・機能・終止・句の頭を、1段の楽譜の下に録音の時刻に合わせて出す
+// 推定はサーバーが集める(GET /analysis: 楽曲分析アプリが書いた楽譜ごとの TSV・ほかの手法)。表示する推定を選び、
 // 「比べる」でもう1つを下の段に並べて、調・ローマ数字が違う所を赤く、終止・句の頭が片方だけの所に印を付ける。
-// 帯をクリックすると和音を選んで直せる(調・和音・機能・終止・句の頭・区切りの追加と削除)。直すと、表示している推定を元に
-// プロジェクトの harmony.tsv(人の修正)を書く(POST /analysis)。楽譜の位置 -> 時刻は、照合で対応した音符の発音時刻で結び、
-// 対応のない所は小節の時刻(照合の結果)の中で比例させる。
+// 直すのは楽曲分析アプリ(ポート 8767)。以前に帯で直したプロジェクトの harmony.tsv は「楽譜ごとの分析に移す」(POST /analysis_migrate)。
+// 楽譜の位置 -> 時刻は、照合で対応した音符の発音時刻で結び、対応のない所は小節の時刻(照合の結果)の中で比例させる。
 const HARM = { available: false, loaded: false, loading: false, sources: [], source: null, compare: '', data: null, cmp: null,
-               measures: [], onsets: [], editedMtime: null, sel: -1, clickQ: null, undo: [], anchors: [], anchorKey: '',
-               reason: '' };
+               measures: [], onsets: [], anchors: [], anchorKey: '', reason: '', legacy: null, app: null };
 const HARM_LANE = 36, HARM_KEY_H = 13;
 const FN_COLOR = { T: '#dbe8f8', S: '#dcf2e6', D: '#fbe2d4', '': '#eeede9' };
 const FN_EDGE = { T: '#2a78d6', S: '#1baf7a', D: '#eb6834', '': '#8a8983' };
-const KIND_JA = { edited: '人の修正', expert: '専門家', auto: '自動', method: 'ほかの手法', error: '読めない' };
+const KIND_JA = { edited: '人が直した', expert: '専門家', auto: '自動', method: 'ほかの手法', error: '読めない' };
 
 function harmVisible() {
-  return S.score && $('show-harm').checked && HARM.available && !!HARM.data && S.measures.length > 0;
+  return S.score && $('show-harm').checked && HARM.available && S.measures.length > 0;
 }
 function harmLayout() {
   const el = $('harm'), show = harmVisible();
@@ -2866,12 +2864,9 @@ function setHarm(r) {
   HARM.loaded = true;
   HARM.available = !!r.available; HARM.reason = r.reason || '';
   if (!r.available) { HARM.data = null; if (harmLayout()) resize(); return; }
-  const changed = HARM.source !== r.source;
   Object.assign(HARM, { sources: r.sources, source: r.source, data: r.data, compare: r.compare || '', cmp: r.compare_data || null,
-                        measures: r.measures, onsets: r.onsets, editedMtime: r.edited_mtime, anchorKey: '',
-                        scoreName: r.score_name, sharedPath: r.shared_path });
-  if (changed) { HARM.sel = -1; HARM.clickQ = null; }
-  if (r.source !== 'edited') HARM.undo = [];
+                        measures: r.measures, onsets: r.onsets, anchorKey: '', scoreName: r.score_name, sharedPath: r.shared_path,
+                        legacy: r.legacy || null, app: r.app || null });
   const opt = (s) => `<option value="${s.id}">${escapeHtml(s.label)}</option>`;
   $('harm-source').innerHTML = HARM.sources.map(opt).join('');
   $('harm-source').value = HARM.source;
@@ -2879,13 +2874,49 @@ function setHarm(r) {
   $('harm-compare').value = HARM.compare;
   const src = HARM.sources.find((s) => s.id === HARM.source) || {};
   const kind = KIND_JA[src.kind] || src.kind || '';
-  $('harm-kind').textContent = kind + (HARM.data.phrase_source === 'auto' && HARM.source !== 'auto' ? '(句は自動)' : '');
+  $('harm-kind').textContent = HARM.data ? kind + (HARM.data.phrase_source == null ? '(句なし)' : '') : '';
   $('harm-kind').className = 'hbadge ' + (src.kind || '');
   $('harm-kind').title = src.path || '';
-  $('harm-undo').disabled = !HARM.undo.length;
   $('harm-diff').textContent = HARM.cmp ? harmDiffSummary() : '';
-  if (harmLayout()) resize(); else draw();
-  renderHarmEdit();
+  $('harm-band').hidden = !HARM.data;
+  renderHarmNote();
+  harmLayout(); resize();
+}
+// 帯の下の案内: 分析がないとき・楽曲分析アプリへ・T36 の harmony.tsv の引き継ぎ
+function renderHarmNote() {
+  const el = $('harm-note'), L = HARM.legacy, app = HARM.app || {};
+  const url = `http://localhost:${app.port || 8767}/`;
+  const parts = [];
+  if (!HARM.data) parts.push('この楽譜の分析がまだありません。楽曲分析アプリで分析してください。');
+  const what = HARM.data ? '直すのは' : '分析するのは';
+  parts.push(app.running ? `${what} <a href="${url}" target="_blank" rel="noopener">楽曲分析アプリ</a>(起動しています)`
+                         : `${what}楽曲分析アプリ(起動: <code>make analysis</code>、ポート ${app.port || 8767})`);
+  el.innerHTML = parts.join(' ');
+  if (L && !L.same) {
+    const d = document.createElement('div');
+    d.className = 'harm-legacy';
+    if (L.ok) {
+      d.append(`このプロジェクトには、以前に帯で直した分析(harmony.tsv)が残っています。` +
+               (L.shared_exists ? '楽譜ごとの分析にはすでに別のものがあります(移すと確かめてから置き換え、前のものは .bak)。' : '楽譜ごとの分析に移せます。') + ' ');
+      const b = document.createElement('button');
+      b.textContent = '楽譜ごとの分析に移す'; b.title = `${L.shared} へ写す(プロジェクトの harmony.tsv は残る)`;
+      b.onclick = migrateHarm;
+      d.append(b);
+    } else d.append('このプロジェクトの harmony.tsv は今の楽譜のものではないため、移せません。');
+    el.append(d);
+  }
+}
+async function migrateHarm() {
+  if (!S.name) return;
+  try {
+    const res = await sendChecked((o) => fetch(`/api/projects/${encodeURIComponent(S.name)}/analysis_migrate`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...o }) }),
+    { labels: { overwrite: '置き換える(前のものは .bak に)', cancel: 'やめる' } });
+    if (!res) { status('楽譜ごとの分析には移しませんでした。'); return; }
+    const r = await res.json();
+    status(`楽譜ごとの分析に移しました(note_table と楽曲分析アプリが使います): ${r.path}`);
+    loadHarm();
+  } catch (err) { status('楽譜ごとの分析に移せませんでした: ' + err.message); }
 }
 const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -2930,12 +2961,6 @@ function harmQ(t) {
   for (let k = 0; k < 40; k++) { const m = (lo + hi) / 2; if (harmT(m) < t) lo = m; else hi = m; }
   return (lo + hi) / 2;
 }
-// 位置 q に最も近い楽譜の音の始まり
-function harmSnap(q) {
-  let best = q, d = Infinity;
-  for (const [x] of HARM.onsets) { const e = Math.abs(x - q); if (e < d) { d = e; best = x; } }
-  return best;
-}
 const harmSegAt = (segs, q) => { let i = -1; for (let k = 0; k < segs.length; k++) if (segs[k].q <= q + 1e-6) i = k; return Math.max(0, i); };
 const fmtQ = (s) => `${s.bar} 小節 ${+s.beat.toFixed(2)} 拍`;
 
@@ -2968,7 +2993,7 @@ function harmDiffSummary() {
 }
 
 function drawHarm() {
-  if ($('harm').hidden) return;
+  if ($('harm').hidden || !HARM.data) return;
   const c = $('harm-band'), dpr = window.devicePixelRatio || 1;
   const lanes = HARM.cmp ? 2 : 1, w = c.clientWidth, h = lanes * HARM_LANE + 2;
   if (c.height !== Math.round(h * dpr) || c.width !== Math.round(w * dpr)) {
@@ -2991,15 +3016,6 @@ function drawHarm() {
   }
   drawHarmLane(g, HARM.data, 0, w, t0, t1, true, HARM.cmp);
   if (HARM.cmp) drawHarmLane(g, HARM.cmp, HARM_LANE + 2, w, t0, t1, false, HARM.data);
-  // 選んだ和音と、区切る位置
-  if (HARM.sel >= 0 && HARM.data.segs[HARM.sel]) {
-    const s = HARM.data.segs[HARM.sel], xa = xOf(harmT(s.q)), xb = xOf(harmT(s.end));
-    g.strokeStyle = COLOR.text; g.lineWidth = 2; g.strokeRect(xa + 1, HARM_KEY_H + 1, xb - xa - 2, HARM_LANE - HARM_KEY_H - 3);
-  }
-  if (HARM.clickQ !== null) {
-    const x = Math.round(xOf(harmT(HARM.clickQ)));
-    g.fillStyle = COLOR.user; g.fillRect(x - 1, 0, 2, HARM_LANE);
-  }
   g.restore();
   g.fillStyle = '#fff'; g.fillRect(0, 0, KEYW, h);
   g.fillStyle = COLOR.text2; g.font = '10px "Hiragino Sans", sans-serif'; g.textBaseline = 'middle';
@@ -3057,122 +3073,11 @@ function drawHarmLane(g, d, y, w, t0, t1, main, other) {
   }
 }
 
-// ---- 帯での修正
-function renderHarmEdit() {
-  const el = $('harm-edit');
-  const s = HARM.data && HARM.sel >= 0 ? HARM.data.segs[HARM.sel] : null;
-  el.hidden = !s || $('harm').hidden;
-  if (el.hidden) { if (harmLayout()) resize(); return; }
-  const src = HARM.sources.find((x) => x.id === HARM.source) || {};
-  $('harm-pos').textContent = `${fmtQ(s)}〜` + (HARM.source === 'edited' ? '' : `(直すと「${src.label}」を元に人の修正を作ります)`);
-  $('harm-key').value = s.key; $('harm-roman').value = s.roman; $('harm-function').value = s.function;
-  $('harm-cadence').value = ['PAC', 'IAC', 'HC', 'DC'].includes(s.cadence) ? s.cadence : '';
-  if (s.cadence && !['PAC', 'IAC', 'HC', 'DC'].includes(s.cadence)) {
-    const o = document.createElement('option'); o.value = o.textContent = s.cadence; $('harm-cadence').appendChild(o); $('harm-cadence').value = s.cadence;
-  }
-  $('harm-phrase').checked = !!s.phrase;
-  const inside = HARM.clickQ !== null && HARM.clickQ > s.q + 1e-6 && HARM.clickQ < s.end - 1e-6;
-  $('harm-split').disabled = $('harm-split-phrase').disabled = !inside;
-  const at = inside ? fmtQ(harmPosOf(HARM.clickQ)) : '';
-  $('harm-split').title = inside ? `${at}で区切る` : '帯の、この和音の途中をクリックしてから';
-  $('harm-split-phrase').title = inside ? `${at}で区切り、そこから句を始める` : '帯の、この和音の途中をクリックしてから';
-  $('harm-merge').disabled = HARM.sel === 0;
-}
-function harmPosOf(q) {
-  const ms = HARM.measures;
-  let i = 0;
-  while (i + 1 < ms.length && ms[i + 1].q <= q + 1e-9) i++;
-  return { bar: ms[i].n, beat: q - ms[i].q + 1 };
-}
-const harmRow = (s) => ({ q: s.q, key: s.key, roman: s.roman, function: s.function, cadence: s.cadence, phrase: !!s.phrase });
-
-// 修正を当てはめて送る。fn(rows) が行の並びを書き換える(false を返せば何もしない)
-async function editHarm(fn, what) {
-  if (!S.name || !HARM.data) return;
-  const rows = HARM.data.segs.map(harmRow);
-  if (fn(rows) === false) return;
-  const src = HARM.sources.find((x) => x.id === HARM.source) || {};
-  let overwrite = false;
-  if (HARM.source !== 'edited' && HARM.sources.some((x) => x.id === 'edited')) {
-    const c = await askChoice('人の修正がすでにあります', `「${src.label}」を元に人の修正を作り直しますか?\n前の人の修正は harmony.tsv.bak に残ります。`,
-                              [['go', '作り直す', true], ['cancel', 'やめる']]);
-    if (c !== 'go') { renderHarmEdit(); return; }
-    overwrite = true;
-  }
-  const before = HARM.source === 'edited' ? HARM.data.segs.map(harmRow) : null;
-  const ok = await sendHarm(rows, src.label, overwrite, HARM.sel >= 0 && rows[HARM.sel] ? rows[HARM.sel].q : null);
-  if (ok && before) { HARM.undo.push(before); $('harm-undo').disabled = false; }
-  if (ok) status(`楽譜分析を直しました(${what})。プロジェクトの harmony.tsv に書きました。`);
-}
-// selQ: 送った後に選んでおく和音の位置(省くと今選んでいる和音)
-async function sendHarm(rows, baseLabel, overwrite = false, selQ) {
-  const name = S.name, sel = selQ !== undefined ? selQ : HARM.sel >= 0 && HARM.data.segs[HARM.sel] ? HARM.data.segs[HARM.sel].q : null;
-  try {
-    const res = await sendChecked((o) => fetch(`/api/projects/${encodeURIComponent(name)}/analysis`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rows, base_label: HARM.source === 'edited' ? '' : baseLabel, base_mtime: HARM.editedMtime,
-                             compare: HARM.compare, overwrite, ...o }) }),
-    { title: '分析の修正が別の画面で保存されています', labels: { overwrite: '上書き', cancel: 'やめる' } });
-    if (!res) { await loadHarm(); return false; }
-    const r = await res.json();
-    if (name !== S.name) return false;
-    setHarm(r);
-    if (sel !== null) { HARM.sel = harmSegAt(HARM.data.segs, sel); renderHarmEdit(); draw(); }
-    return true;
-  } catch (err) { status('楽譜分析を直せませんでした: ' + err.message); renderHarmEdit(); return false; }
-}
-function harmField(field, value) {
-  const i = HARM.sel;
-  editHarm((rows) => {
-    const r = rows[i];
-    if (!r || r[field] === value) return false;
-    r[field] = value;
-    if (field === 'roman' || field === 'key') r.function = '';   // 機能は和音と調から決め直す
-  }, { key: '調', roman: '和音', function: '機能', cadence: '終止', phrase: '句の頭' }[field]);
-}
-function harmSplit(phrase) {
-  const i = HARM.sel, q = HARM.clickQ;
-  editHarm((rows) => {
-    const r = rows[i];
-    if (!r || q === null || q <= r.q || (rows[i + 1] && q >= rows[i + 1].q)) return false;
-    rows.splice(i + 1, 0, { ...r, q, cadence: '', phrase: !!phrase });
-    HARM.sel = i + 1;
-  }, phrase ? '句の頭を足した' : '区切りを足した');
-}
-function harmMerge() {
-  const i = HARM.sel;
-  editHarm((rows) => {
-    if (i <= 0) return false;
-    rows.splice(i, 1);
-    HARM.sel = i - 1;
-  }, '区切りを消した');
-}
-async function harmUndo() {
-  if (!HARM.undo.length || HARM.source !== 'edited') return;
-  const rows = HARM.undo.pop();
-  $('harm-undo').disabled = !HARM.undo.length;
-  if (await sendHarm(rows, '')) status('楽譜分析の修正を1つ取り消しました。');
-}
-
-async function exportHarm() {
-  if (!S.name) return;
-  if (!HARM.sources.some((x) => x.id === 'edited')) { status('書き出す楽譜分析の修正がありません(和声・句の帯で直すと作られます)。'); return; }
-  try {
-    const res = await sendChecked((o) => fetch(`/api/projects/${encodeURIComponent(S.name)}/analysis_export`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...o }) }),
-    { labels: { overwrite: '置き換える(前のものは .bak に)', cancel: 'やめる' } });
-    if (!res) { status('楽譜分析の TSV は書き出しませんでした。'); return; }
-    const r = await res.json();
-    status(`楽譜分析の修正を書き出しました(note_table が使います): ${r.path}`);
-    loadHarm();
-  } catch (err) { status('楽譜分析の TSV を書き出せませんでした: ' + err.message); }
-}
-
 // プロジェクト・楽譜が変わったら読み直す(照合の後に loadHarm)
 function resetHarm() {
-  Object.assign(HARM, { loaded: false, available: false, data: null, cmp: null, source: null, compare: '', sel: -1, clickQ: null,
-                        undo: [], anchorKey: '' });
-  $('harm').hidden = true; $('harm-edit').hidden = true;
+  Object.assign(HARM, { loaded: false, available: false, data: null, cmp: null, source: null, compare: '', anchorKey: '',
+                        legacy: null });
+  $('harm').hidden = true;
 }
 const harmCanvas = $('harm-band');
 harmCanvas.addEventListener('mousedown', (e) => {
@@ -3180,14 +3085,8 @@ harmCanvas.addEventListener('mousedown', (e) => {
   const r = harmCanvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
   if (x < KEYW) return;
   const q = harmQ(tOf(x));
-  if (y > HARM_LANE + 1 && HARM.cmp) {   // 比べる段: 表示だけ
-    const s = HARM.cmp.segs[harmSegAt(HARM.cmp.segs, q)];
-    status(`比べる推定: ${fmtQ(s)} ${s.key}: ${s.roman}(${s.function || '-'})${s.cadence ? ' ' + s.cadence : ''}${s.phrase ? ' 句の頭' : ''}`);
-    return;
-  }
-  HARM.sel = harmSegAt(HARM.data.segs, q);
-  HARM.clickQ = harmSnap(q);
-  renderHarmEdit(); draw();
+  const cmp = y > HARM_LANE + 1 && HARM.cmp, d = cmp ? HARM.cmp : HARM.data, s = d.segs[harmSegAt(d.segs, q)];
+  if (s) status(`${cmp ? '比べる推定' : '推定'}: ${fmtQ(s)} ${s.key}: ${s.roman}(${s.function || '-'})${s.cadence ? ' ' + s.cadence : ''}${s.phrase ? ' 句の頭' : ''}(直すのは楽曲分析アプリ)`);
 });
 harmCanvas.addEventListener('mousemove', (e) => {
   if (!HARM.data) return;
@@ -3197,20 +3096,9 @@ harmCanvas.addEventListener('mousemove', (e) => {
   harmCanvas.title = s ? `${fmtQ(s)} 調 ${s.key} ・ ${s.roman}(${s.function || '機能なし'})${s.cadence ? ' ・ 終止 ' + s.cadence : ''}${s.phrase ? ' ・ 句の頭' : ''}` : '';
 });
 harmCanvas.addEventListener('wheel', (e) => canvas.dispatchEvent(new WheelEvent('wheel', e)), { passive: true });
-$('harm-source').onchange = (e) => { HARM.undo = []; loadHarm(e.target.value, HARM.compare === e.target.value ? '' : HARM.compare); };
+$('harm-source').onchange = (e) => loadHarm(e.target.value, HARM.compare === e.target.value ? '' : HARM.compare);
 $('harm-compare').onchange = (e) => loadHarm(HARM.source, e.target.value);
-$('harm-key').onchange = (e) => harmField('key', e.target.value.trim());
-$('harm-roman').onchange = (e) => harmField('roman', e.target.value.trim());
-$('harm-function').onchange = (e) => harmField('function', e.target.value);
-$('harm-cadence').onchange = (e) => harmField('cadence', e.target.value);
-$('harm-phrase').onchange = (e) => harmField('phrase', e.target.checked);
-$('harm-split').onclick = () => harmSplit(false);
-$('harm-split-phrase').onclick = () => harmSplit(true);
-$('harm-merge').onclick = harmMerge;
-$('harm-close').onclick = () => { HARM.sel = -1; HARM.clickQ = null; renderHarmEdit(); draw(); };
-$('harm-undo').onclick = harmUndo;
-$('btn-export-harm').onclick = exportHarm;
-$('show-harm').onchange = () => { if (harmLayout()) resize(); renderHarmEdit(); };
+$('show-harm').onchange = () => { if (harmLayout()) resize(); };
 $('harm').addEventListener('mouseenter', () => setHotArea('harm'));
 $('harm').addEventListener('mouseleave', () => setHotArea(null));
 
