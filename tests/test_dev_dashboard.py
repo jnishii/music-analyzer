@@ -15,7 +15,7 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-from dev_dashboard import dashboard, markdown, server, sources
+from dev_dashboard import dashboard, markdown, server, sources, triage
 
 ROOT = sources.ROOT
 
@@ -175,11 +175,25 @@ class Client:
     def api(self, url, **q):
         return self.get(url + ('?' + urllib.parse.urlencode(q) if q else ''))
 
+    def post(self, path, body, headers=None):
+        c = http.client.HTTPConnection('127.0.0.1', self.port, timeout=30)
+        c.request('POST', path, body=json.dumps(body).encode('utf-8'), headers=dict({'Content-Type': 'application/json'}, **(headers or {})))
+        r = c.getresponse()
+        data = r.read()
+        c.close()
+        return r.status, json.loads(data)
+
+
+def _serve(app):
+    httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.make_handler(app, extra_hosts=('127.0.0.1',)))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return httpd
+
 
 @pytest.fixture
-def client():
-    httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.make_handler(dashboard.Dashboard(ROOT), extra_hosts=('127.0.0.1',)))
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+def client(tmp_path):
+    # 印と質問は一時フォルダに(リポジトリの docs/development/triage.json は書かない)
+    httpd = _serve(dashboard.Dashboard(ROOT, triage_path=str(tmp_path / 'triage.json')))
     yield Client(httpd)
     httpd.shutdown()
     httpd.server_close()
@@ -224,6 +238,139 @@ def test_静的なファイルの外は読めない(client):
     assert st == 404
     st, _ = client.get('/%2e%2e/sources.py')
     assert st == 404
+
+
+# ---- 候補への印と質問(T46) ----
+
+def test_リポジトリのtriageは読める():
+    data, _ = triage.load(os.path.join(ROOT, triage.PATH))
+    assert isinstance(data['items'], dict) and data['about']
+    # 書いてある印は 採用・保留・やめる のどれか、質問は決まったキーを持つ
+    for e in data['items'].values():
+        assert e.get('mark') in (None, *triage.MARKS)
+        assert all({'id', 'text', 'asked_at', 'answer', 'answered_at'} <= set(q) for q in e.get('questions') or [])
+
+
+def test_印と理由と質問(client, tmp_path):
+    path = tmp_path / 'triage.json'
+    st, d = client.api('/api/candidates')
+    assert st == 200 and d['triage']['mtime'] is None and d['marks'] == triage.MARKS
+    cid, cid2 = d['items'][0]['id'], d['items'][5]['id']
+    # 印と理由
+    st, d = client.post('/api/triage', dict(op='mark', id=cid, mark='採用', reason='先にやる', base_mtime=None))
+    assert st == 200 and path.exists() and not (tmp_path / 'triage.json.bak').exists()
+    c = next(x for x in d['items'] if x['id'] == cid)
+    assert c['triage']['mark'] == '採用' and c['triage']['reason'] == '先にやる' and c['triage']['marked_at']
+    m1 = d['triage']['mtime']
+    # 読み直しても残る
+    st, d = client.api('/api/candidates')
+    assert next(x for x in d['items'] if x['id'] == cid)['triage']['mark'] == '採用' and d['triage']['mtime'] == m1
+    # 質問を 2 つ足す(.bak に 1 世代前)
+    st, d = client.post('/api/triage', dict(op='ask', id=cid2, text='どの曲から確かめる?', base_mtime=m1))
+    assert st == 200 and (tmp_path / 'triage.json.bak').exists()
+    bak = json.loads((tmp_path / 'triage.json.bak').read_text(encoding='utf-8'))
+    assert cid in bak['items'] and cid2 not in bak['items']
+    st, d = client.post('/api/triage', dict(op='ask', id=cid2, text='二つ目', base_mtime=d['triage']['mtime']))
+    t2 = next(x for x in d['items'] if x['id'] == cid2)['triage']
+    assert t2['mark'] is None and [q['id'] for q in t2['questions']] == ['q1', 'q2'] and t2['waiting'] == 2
+    assert d['triage']['summary']['waiting'] == 2 and d['triage']['summary']['adopted_no_task'] == 1
+    # 読み込んだ後に別の所で書かれていれば 409。overwrite で最新に当てる(別の所で書いた分は消えない)
+    data = json.loads(path.read_text(encoding='utf-8'))
+    data['items'][cid2]['questions'][0].update(answer='Op.1 から', answered_at='2026-12-03T12:00:00+09:00')
+    data['items'][cid]['task'] = 'T47'
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
+    os.utime(path, (1e9, 1e9))
+    old = d['triage']['mtime']
+    st, r = client.post('/api/triage', dict(op='mark', id=cid2, mark='保留', base_mtime=old))
+    assert st == 409 and 'error' in r and r['exists']['path'].endswith('triage.json')
+    st, d = client.post('/api/triage', dict(op='mark', id=cid2, mark='保留', base_mtime=old, overwrite=True))
+    assert st == 200
+    t1 = next(x for x in d['items'] if x['id'] == cid)['triage']
+    t2 = next(x for x in d['items'] if x['id'] == cid2)['triage']
+    assert t1['task'] == 'T47' and t2['mark'] == '保留' and t2['questions'][0]['answer'] == 'Op.1 から' and t2['answered'] == 1
+    assert d['triage']['summary']['adopted_no_task'] == 0 and d['triage']['summary']['waiting'] == 1
+    # 答えのある質問は取り消せない。答えのない質問は取り消せる
+    m = d['triage']['mtime']
+    st, r = client.post('/api/triage', dict(op='unask', id=cid2, qid='q1', base_mtime=m))
+    assert st == 400
+    st, d = client.post('/api/triage', dict(op='unask', id=cid2, qid='q2', base_mtime=m))
+    assert st == 200 and [q['id'] for q in next(x for x in d['items'] if x['id'] == cid2)['triage']['questions']] == ['q1']
+    # 印の取り消し(理由も消える)。印も質問もタスクもなくなった候補はファイルから消える
+    st, d = client.post('/api/triage', dict(op='mark', id=cid, mark=None, base_mtime=d['triage']['mtime']))
+    t1 = next(x for x in d['items'] if x['id'] == cid)['triage']
+    assert st == 200 and t1['mark'] is None and t1['reason'] == '' and t1['task'] == 'T47'
+    data = json.loads(path.read_text(encoding='utf-8'))
+    data['items'][cid]['task'] = None
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
+    st, d = client.api('/api/candidates')
+    st, d = client.post('/api/triage', dict(op='mark', id=cid, mark='やめる', base_mtime=d['triage']['mtime']))
+    st, d = client.post('/api/triage', dict(op='mark', id=cid, mark=None, base_mtime=d['triage']['mtime']))
+    assert cid not in json.loads(path.read_text(encoding='utf-8'))['items']
+    # 人が読める形: 字下げ 2、日本語はそのまま、キーの順が決まっている
+    text = path.read_text(encoding='utf-8')
+    assert text.startswith('{\n  "about": ') and '保留' in text and '\\u' not in text
+    e = json.loads(text)['items'][cid2]
+    assert list(e) == triage.ITEM_KEYS and list(e['snapshot']) == triage.SNAP_KEYS and list(e['questions'][0]) == triage.Q_KEYS
+    assert e['snapshot']['text'] == next(x for x in d['items'] if x['id'] == cid2)['text']
+    # 全体の画面の数
+    st, o = client.api('/api/overview')
+    assert o['triage']['waiting'] == 0 and o['triage']['answered'] == 1 and o['triage']['marks']['保留'] == 1
+
+
+def test_印と質問の不正な要求(client):
+    st, d = client.api('/api/candidates')
+    cid = d['items'][0]['id']
+    assert client.post('/api/triage', dict(op='mark', id=cid, mark='たぶん', base_mtime=None))[0] == 400
+    assert client.post('/api/triage', dict(op='ask', id=cid, text='  ', base_mtime=None))[0] == 400
+    assert client.post('/api/triage', dict(op='mark', id='nai-00000000', mark='採用', base_mtime=None))[0] == 404
+    assert client.post('/api/triage', dict(op='nai', id=cid, base_mtime=None))[0] == 400
+    assert client.post('/api/triage', dict(op='unask', id=cid, qid='q9', base_mtime=None))[0] == 404
+    assert client.post('/api/triage', dict(op='mark', id=cid, mark='採用', base_mtime=None), headers={'Host': 'evil.example'})[0] == 403
+    assert client.post('/api/nai', {})[0] == 404
+
+
+def test_文書が変わっても印が残り_消えた候補を出す(tmp_path):
+    root = _copy_docs(tmp_path)
+    tpath = str(tmp_path / 'triage.json')
+    app = dashboard.Dashboard(root, triage_path=tpath)
+    p = os.path.join(root, 'docs', 'score_analysis', 'overview.md')
+    text = open(p, encoding='utf-8').read()
+    lines = [ln for ln in text.split('\n') if ln.startswith('- ') and 'TEST の 5 曲は 3 度使った' in ln]
+    assert lines, '写しの文書に検査に使う行がない(score_analysis/overview.md)'
+    items = app.candidates()['items']
+    c = next(x for x in items if x['kind'] == '問題' and 'TEST の 5 曲は 3 度使った' in x['text'])
+    d = app.triage(dict(op='mark', id=c['id'], mark='採用', reason='r', base_mtime=None))
+    d = app.triage(dict(op='ask', id=c['id'], text='質問', base_mtime=d['triage']['mtime']))
+    # 数字を直し、別の行を足しても、同じ候補に印が付いたまま。本文が変わったことがわかる
+    open(p, 'w', encoding='utf-8').write(text.replace('TEST の 5 曲は 3 度使った', 'TEST の 5 曲は 4 度使った')
+                                         .replace('## 6. 今後検討すべき機能・手法\n', '## 6. 今後検討すべき機能・手法\n\n- 新しく足した案\n'))
+    d = app.candidates()
+    c2 = next(x for x in d['items'] if x['id'] == c['id'])
+    assert not c2.get('orphan') and c2['triage']['mark'] == '採用' and c2['triage']['changed'] and '4 度' in c2['text']
+    assert d['triage']['summary']['orphans'] == 0
+    # 行を消すと「元の候補が見つからない」として写しから出す
+    open(p, 'w', encoding='utf-8').write(text.replace(lines[0] + '\n', ''))
+    d = app.candidates()
+    o = [x for x in d['items'] if x.get('orphan')]
+    assert [x['id'] for x in o] == [c['id']] and o[0]['triage']['mark'] == '採用' and o[0]['text'] == c['text']
+    assert o[0]['kind'] == c['kind'] and o[0]['triage']['waiting'] == 1
+    assert d['triage']['summary']['orphans'] == 1 and app.overview()['triage']['orphans'] == 1
+    # 消えた候補の印も取り消せる(写しは残す)
+    d = app.triage(dict(op='mark', id=c['id'], mark=None, base_mtime=d['triage']['mtime']))
+    o = next(x for x in d['items'] if x['id'] == c['id'])
+    assert o['orphan'] and o['triage']['mark'] is None and o['triage']['questions']
+
+
+def test_壊れたtriageは書かずに知らせる(tmp_path):
+    tpath = tmp_path / 'triage.json'
+    tpath.write_text('{ 壊れた', encoding='utf-8')
+    app = dashboard.Dashboard(ROOT, triage_path=str(tpath))
+    d = app.candidates()
+    assert d['triage']['error'] and len(d['items']) >= 120
+    assert 'error' in app.overview()['triage']
+    with pytest.raises(ValueError):
+        app.triage(dict(op='mark', id=d['items'][0]['id'], mark='採用', overwrite=True))
+    assert tpath.read_text(encoding='utf-8') == '{ 壊れた'
 
 
 def _copy_docs(tmp_path):

@@ -1,0 +1,4 @@
+{
+  "about": "次の作業の候補への印(採用・保留・やめる)と質問。開発管理アプリ(make dev)の「2. 次の作業を選ぶ」で書く。Claude は作業の始めにこのファイルを読み、答えのない質問に answer と answered_at を書き、採用した候補を工程表のタスクにしたら task に ID を書く。形は docs/development/overview.md の 4.4",
+  "items": {}
+}

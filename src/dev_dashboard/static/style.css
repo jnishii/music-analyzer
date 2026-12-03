@@ -99,3 +99,26 @@ footer { padding: 5px 12px; border-top: 1px solid var(--border); color: var(--te
 footer.err { color: var(--red); }
 td.apps { white-space: nowrap; }
 .recs td { font-size: 12px; } .recs tr.cur td { background: #fdf3de; }
+/* 候補への印と質問(T46) */
+.err { color: var(--red); }
+.tri-counts { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 12px; }
+.tri-count { border: 1px solid var(--border); border-radius: 8px; padding: 4px 10px; color: var(--text); background: #fff; }
+.tri-count b { font-size: 16px; margin-right: 4px; }
+.tri-count.warn { background: #fde7c4; } .tri-count.info { background: #e8eef8; }
+.tri-cell { min-width: 9em; }
+.tri-cell button { display: block; margin-top: 3px; padding: 1px 7px; }
+.badge.mark.m-採用 { background: #dcf2e6; color: #13704f; } .badge.mark.m-保留 { background: #fde7c4; color: #7a4a00; }
+.badge.mark.m-やめる { background: #eeede9; color: var(--muted); text-decoration: line-through; }
+tr.m-やめる > td.cand-text { color: var(--muted); }
+tr.orphan td { background: #fffaf0; }
+tr.tri-edit > td { background: var(--surface-2); }
+.tri { padding: 4px 6px; display: flex; flex-direction: column; gap: 6px; }
+.tri-row { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.tri-row textarea { font: inherit; flex: 1; min-width: 24em; border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; }
+.tri-reason { width: 24em; }
+button.mk.on { font-weight: 600; box-shadow: inset 0 0 0 2px var(--blue); }
+button:disabled { opacity: .45; cursor: default; }
+ul.qs { list-style: none; margin: 0; padding: 0; }
+ul.qs li.q { background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; margin: 3px 0; }
+ul.qs li.q button { padding: 0 6px; margin-left: 6px; }
+.answer { margin-top: 3px; padding-left: 8px; border-left: 3px solid var(--green); }

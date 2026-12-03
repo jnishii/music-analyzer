@@ -1,7 +1,8 @@
-"""開発管理アプリのサーバー(ブラウザで開く。T45)
+"""開発管理アプリのサーバー(ブラウザで開く。T45・T46)
 
 docs/ の Markdown と CLAUDE.md を読んで、全体・次の作業の候補・タスク・手法と評価・食い違いの検査・文書を並べる。
-文書が正本で、このアプリは読むだけ(何も書かない)。文書の読み取りは sources.py、画面の中身は dashboard.py。
+文書が正本で、このアプリは文書を書かない。文書の読み取りは sources.py、画面の中身は dashboard.py。
+書くのは次の作業の候補への印と質問(docs/development/triage.json。triage.py)だけ。
 
 起動: python3 scripts/dev/dev_app.py [--port 8769]
 API(すべて GET)
@@ -13,8 +14,10 @@ API(すべて GET)
   /api/checks                食い違いの検査
   /api/docs                  読める文書の一覧
   /api/doc?path=docs/x.md    文書(HTML)。docs/ の Markdown と CLAUDE.md・README.md だけ
+API(POST)
+  /api/triage                候補への印と質問 {op: mark | ask | unask, id, mark, reason, text, qid, base_mtime, overwrite}。
+                             返すのは /api/candidates と同じ。読み込んだ後に別の所で書かれていれば 409(music_io/files.py の約束)
 安全: Host ヘッダが localhost・IP 以外の要求は 403(music_io/webutil.py)。外部に公開しない(127.0.0.1 で待ち受ける)前提。
-書き込みの API(T46 の候補への印と質問)は POST_ROUTES に足す
 """
 import json
 import mimetypes
@@ -23,7 +26,7 @@ import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from music_io import webutil
+from music_io import files, webutil
 
 from dev_dashboard.dashboard import Dashboard
 
@@ -45,8 +48,10 @@ def get_routes(app):
 
 
 def post_routes(app):
-    """POST の API: パス -> (本文の辞書 -> 返す値)。T45 は読むだけなのでなし"""
-    return {}
+    """POST の API: パス -> (本文の辞書 -> 返す値)"""
+    return {
+        '/api/triage': app.triage,
+    }
 
 
 def make_handler(app, extra_hosts=()):
@@ -76,6 +81,8 @@ def make_handler(app, extra_hosts=()):
         def _call(self, fn, arg):
             try:
                 self._send(200, fn(arg))
+            except files.FileExists as e:
+                self._send(409, e.to_json())
             except PermissionError as e:
                 self._send(403, {'error': str(e)})
             except (FileNotFoundError, KeyError) as e:

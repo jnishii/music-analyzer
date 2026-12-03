@@ -155,6 +155,8 @@ T01〜T42 は完了(楽譜分析・演奏の分析のアプリも同じ工程表
 ## 作業上の約束
 
 - コメントと出力の文言は日本語
+- 作業の始めに docs/development/triage.json を読み、答えのない質問に答え、採用された候補を工程表のタスクにする
+  (開発管理アプリで付けた印と質問。書き方は docs/development/overview.md の 4.4)
 - 文書は docs/ の分類のフォルダに置き、docs/README.md の一覧に足す。タスクを終えたら、工程表(docs/development/plan.md)と、
   そのアプリの概要(docs/<分類>/overview.md の機能一覧・問題点・今後)を同じコミットで更新する。評価用データ(TEST)を見たら
   docs/development/evaluation_policy.md の記録に足す

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """開発管理アプリを起動する(docs/ の文書と CLAUDE.md を読んで、全体・次の作業の候補・タスク・手法と評価・
-食い違いの検査・文書を並べる。読むだけで、何も書かない)
+食い違いの検査・文書を並べる。書くのは次の作業の候補への印と質問(docs/development/triage.json)だけ)
 
 使い方: python3 scripts/dev/dev_app.py [--port 8769] [--host 127.0.0.1] [--root リポジトリ] [--no-open] [--browser 名前]
         起動するとブラウザで http://127.0.0.1:8769/ を開く(--no-open で開かない)

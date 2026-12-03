@@ -9,7 +9,7 @@
 | annotator(採譜: 録音 -> 演奏 MIDI) | `make annotator`(8090。直接起動の既定は 8765) | 使える。T01〜T28・T36・T40 | 音の F1 0.959、打鍵の誤差の中央値 1.8ms、ベロシティの演奏内の相関 0.89、余分な音の削除(peak < 0.7)の正しさ 98.3% | ペダル中の離鍵、追加学習、ピアノの音源での再生 | [transcription/overview.md](transcription/overview.md) |
 | 楽曲分析アプリ(楽譜 -> 和声・調・終止・句) | `make analysis`(8767) | 使える。自動分析は誤りが多く、人が確かめる前提 | 調 70.3%、ローマ数字 53.3%、終止の適合率 42%・再現率 55%、句の頭 41% / 50% | 使う曲の確認、T44(手法の管理・リズム)、外部の手法を試すか | [score_analysis/overview.md](score_analysis/overview.md) |
 | 演奏の分析アプリ(楽譜の情報と演奏表現の関係) | `make performance`(8768) | 骨組み(T42)。グラフ・重ね描きは T43(内容は検討中) | 対応付けの正解率 99.2%、局所テンポの曲末の \|ずれ\| 85 -> 43ms | T43、目的 3 の分析のやり直し | [performance/overview.md](performance/overview.md) |
-| 開発管理アプリ(文書を読んで並べる。研究の3つのアプリの開発の管理) | `make dev`(8769) | 使える(読むだけ。T45)。候補への印と質問は T46 | 次の作業の候補 164、食い違いの検査で要確認 2 | T46(候補への印と質問) | [development/overview.md](development/overview.md) |
+| 開発管理アプリ(文書を読んで並べる。研究の3つのアプリの開発の管理) | `make dev`(8769) | 使える(T45・T46)。文書は読むだけ、書くのは候補への印と質問(triage.json) | 次の作業の候補 164、食い違いの検査で要確認 2 | 印と質問(docs/development/triage.json)で次の作業を決める | [development/overview.md](development/overview.md) |
 
 評価の基準(データの分け方・正解・指標・TEST を使った記録)は [development/evaluation_policy.md](development/evaluation_policy.md)。
 各アプリの概要は要約と索引で、詳しい数字と経緯はリンク先の文書が正本。タスクを終えたら工程表と概要を同じコミットで更新する。
@@ -18,7 +18,7 @@
 
 | 文書 | 内容 |
 |---|---|
-| [overview.md](development/overview.md) | 開発管理アプリの概要: 機能一覧・読み取りの方法・食い違いの検査・問題点・今後 |
+| [overview.md](development/overview.md) | 開発管理アプリの概要: 機能一覧・読み取りの方法・食い違いの検査・候補への印と質問(triage.json の形と Claude が書くキー)・問題点・今後 |
 | [evaluation_policy.md](development/evaluation_policy.md) | 評価の基準(全アプリ共通): データの分け方・正解・指標の定義・TEST を使った記録 |
 | [plan.md](development/plan.md) | 工程表(T01〜)。タスクの仕様・完了条件・作業記録、ユーザーの決定(和声・句の方針、3つのアプリへの分離)。進み具合の正本 |
 

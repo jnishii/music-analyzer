@@ -1,4 +1,4 @@
-// 開発管理アプリの画面(T45)。文書を読んで並べるだけ(何も書かない)
+// 開発管理アプリの画面(T45・T46)。文書を読んで並べる。書くのは次の作業の候補への印と質問(docs/development/triage.json)だけ
 // 画面は URL の # で切り替える: #overview / #candidates / #tasks/T41 / #methods / #checks / #doc/docs/x.md#見出し
 'use strict';
 
@@ -8,7 +8,12 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const STATE_CLS = s => s.startsWith('完了') ? 'done' : s === '作業中' ? 'wip' : s === '保留' ? 'hold' : 'todo';
 const FEATURE_STATES = ['済', '作業中', '予定', '検討中'];
 // 候補の絞り込み(画面を移っても残す)
-const filt = { app: '', kind: '', q: '', judge: false };
+const filt = { app: '', kind: '', q: '', judge: false, mark: '' };
+// 印と質問の絞り込み
+const MARK_FILTERS = [['', 'すべて'], ['none', '印なし'], ['採用', '採用'], ['保留', '保留'], ['やめる', 'やめる'],
+  ['waiting', '質問に答えがない'], ['answered', '質問に答えがある'], ['adopted_no_task', '採用したがタスクになっていない'],
+  ['orphan', '元の候補が見つからない']];
+const openTriage = new Set();   // 印と質問の欄を開いている候補
 const taskFilt = { app: '', state: '', group: 'app' };
 let methodsApp = '';
 
@@ -62,8 +67,18 @@ async function showOverview() {
     </div>`;
   }).join('');
   const taskRow = t => `<li><a href="#tasks/${esc(t.id)}" class="tasklink">${esc(t.id)}</a> ${stateBadge(t.state)} <span class="muted">${esc(t.app)}</span> ${esc(t.title)}</li>`;
+  const tri = d.triage || {};
+  const triLink = (mark, n, label, cls) => `<a href="#candidates" class="tri-count ${n ? cls : ''}" data-mark="${mark}"><b>${n}</b>${label}</a>`;
+  const triBox = tri.error ? `<div class="box err">${esc(tri.error)}</div>` : `<div class="tri-counts" id="tri-counts">
+      ${triLink('waiting', tri.waiting, '答えを待つ質問', 'warn')}
+      ${triLink('adopted_no_task', tri.adopted_no_task, '採用したがタスクになっていない', 'warn')}
+      ${triLink('orphan', tri.orphans, '元の候補が見つからない', 'info')}
+      ${triLink('answered', tri.answered, '答えのある質問', '')}
+      ${['採用', '保留', 'やめる'].map(m => triLink(m, tri.marks[m], m, '')).join('')}
+    </div>`;
   view.className = '';
   view.innerHTML = `
+    <h2>次の作業の候補への印と質問(docs/development/triage.json)</h2>${triBox}
     <h2>アプリごとの機能(概要の機能一覧)と主な数字(docs/README.md の状況の表)</h2>
     <div class="cards">${cards}</div>
     <div class="cols">
@@ -77,6 +92,9 @@ async function showOverview() {
         <ul class="plain" id="commits">${d.commits.length ? d.commits.map(c => `<li><span class="mono">${esc(c.hash)} ${esc(c.date)}</span> ${esc(c.subject)}</li>`).join('') : '<li class="muted">git が使えません</li>'}</ul>
       </div>
     </div>`;
+  for (const a of view.querySelectorAll('.tri-count')) {
+    a.addEventListener('click', () => { filt.mark = a.dataset.mark; });
+  }
 }
 
 // ---- 2. 次の作業を選ぶ ----
@@ -90,30 +108,163 @@ async function showCandidates() {
       <label>種類 <select id="f-kind"><option value="">すべて</option>${d.kinds.map(a => `<option>${esc(a)}</option>`).join('')}</select></label>
       <label>言葉 <input id="f-q" type="text" placeholder="本文・出どころ・タスクで絞る"></label>
       <label title="${esc(d.judge_words.join('・'))} を含むもの"><input id="f-judge" type="checkbox">判断が要るものだけ</label>
+      <label>印・質問 <select id="f-mark">${MARK_FILTERS.map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join('')}</select></label>
       <span id="cand-count" class="muted"></span>
     </div>
-    <table class="grid" id="cand-table"><thead><tr><th>種類</th><th>アプリ</th><th>内容</th><th>出どころ</th><th>関連</th><th>ID</th></tr></thead><tbody></tbody></table>`;
+    <div id="tri-error" class="box err" hidden></div>
+    <table class="grid" id="cand-table"><thead><tr><th>種類</th><th>アプリ</th><th>内容</th><th>出どころ</th><th>関連</th><th>印・質問</th><th>ID</th></tr></thead><tbody></tbody></table>`;
   $('#f-app').value = filt.app; $('#f-kind').value = filt.kind; $('#f-q').value = filt.q; $('#f-judge').checked = filt.judge;
-  for (const [id, key, ev] of [['#f-app', 'app', 'change'], ['#f-kind', 'kind', 'change'], ['#f-q', 'q', 'input']]) {
+  $('#f-mark').value = filt.mark;
+  for (const [id, key, ev] of [['#f-app', 'app', 'change'], ['#f-kind', 'kind', 'change'], ['#f-q', 'q', 'input'], ['#f-mark', 'mark', 'change']]) {
     $(id).addEventListener(ev, e => { filt[key] = e.target.value; drawCandidates(); });
   }
   $('#f-judge').addEventListener('change', e => { filt.judge = e.target.checked; drawCandidates(); });
+  $('#cand-table tbody').addEventListener('click', onTriageClick);
   drawCandidates();
+}
+
+function markOk(c) {
+  const t = c.triage;
+  switch (filt.mark) {
+    case '': return true;
+    case 'none': return !t || !t.mark;
+    case 'waiting': return !!t && t.waiting > 0;
+    case 'answered': return !!t && t.answered > 0;
+    case 'adopted_no_task': return !!t && t.mark === '採用' && !t.task;
+    case 'orphan': return !!c.orphan;
+    default: return !!t && t.mark === filt.mark;
+  }
 }
 
 function drawCandidates() {
   const q = filt.q.trim().toLowerCase();
   const items = candCache.items.filter(c => (!filt.app || c.apps.includes(filt.app)) && (!filt.kind || c.kind === filt.kind)
-    && (!filt.judge || c.judge)
-    && (!q || (c.text + ' ' + c.source.label + ' ' + (c.source.note || '') + ' ' + c.tasks.join(' ') + ' ' + c.id).toLowerCase().includes(q)));
-  $('#cand-count').textContent = `${items.length} / ${candCache.items.length} 件(判断が要る ${items.filter(c => c.judge).length})`;
-  $('#cand-table tbody').innerHTML = items.map(c => `<tr data-id="${esc(c.id)}">
+    && (!filt.judge || c.judge) && markOk(c)
+    && (!q || (c.text + ' ' + c.source.label + ' ' + (c.source.note || '') + ' ' + c.tasks.join(' ') + ' ' + c.id + ' '
+      + triageText(c.triage)).toLowerCase().includes(q)));
+  const sm = candCache.triage.summary;
+  $('#cand-count').textContent = `${items.length} / ${candCache.items.length} 件(判断が要る ${items.filter(c => c.judge).length})`
+    + `。印 採用 ${sm.marks['採用']}・保留 ${sm.marks['保留']}・やめる ${sm.marks['やめる']}、答えを待つ質問 ${sm.waiting}`;
+  const err = $('#tri-error');
+  err.hidden = !candCache.triage.error;
+  err.textContent = candCache.triage.error ? candCache.triage.error + '(印と質問は書けません)' : '';
+  $('#cand-table tbody').innerHTML = items.map(c => `<tr data-id="${esc(c.id)}" class="${c.orphan ? 'orphan' : ''} ${c.triage && c.triage.mark ? 'm-' + esc(c.triage.mark) : ''}">
     <td><span class="badge k-${esc(c.kind)}">${esc(c.kind)}</span></td>
     <td class="muted">${esc(c.apps.join('・'))}</td>
-    <td class="cand-text">${c.judge ? '<span class="badge judge">判断が要る</span> ' : ''}${c.html}${c.note_html ? `<div class="src">${c.note_html}</div>` : ''}</td>
-    <td class="src">${srcLink(c.source)}</td>
+    <td class="cand-text">${c.orphan ? '<span class="badge warn">元の候補が見つからない</span> ' : ''}${c.judge ? '<span class="badge judge">判断が要る</span> ' : ''}${c.html}${c.note_html ? `<div class="src">${c.note_html}</div>` : ''}
+      ${c.orphan ? '<div class="src">文書が変わって、この印を付けた候補が今の文書にありません(本文は印を付けたときの写し)</div>' : ''}</td>
+    <td class="src">${c.orphan ? esc(c.source.label) : srcLink(c.source)}</td>
     <td>${taskLinks(c.tasks)}</td>
-    <td class="id">${esc(c.id)}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">当てはまる候補はありません</td></tr>';
+    <td class="tri-cell">${triageCell(c)}</td>
+    <td class="id">${esc(c.id)}</td></tr>${openTriage.has(c.id) ? triageEditor(c) : ''}`).join('')
+    || '<tr><td colspan="7" class="empty">当てはまる候補はありません</td></tr>';
+}
+
+function triageText(t) {
+  return t ? [t.mark, t.reason, t.task, ...t.questions.map(q => q.text + ' ' + (q.answer || ''))].join(' ') : '';
+}
+
+// 一覧の「印・質問」の欄
+function triageCell(c) {
+  const t = c.triage;
+  const parts = [];
+  if (t && t.mark) parts.push(`<span class="badge mark m-${esc(t.mark)}" title="${esc(fmtTime(t.marked_at))}">${esc(t.mark)}</span>`);
+  if (t && t.task) parts.push(`<a href="#tasks/${esc(t.task)}" class="tasklink" title="採用した候補をタスクにした">→ ${esc(t.task)}</a>`);
+  if (t && t.questions.length) {
+    parts.push(`<span class="badge ${t.waiting ? 'warn' : 'info'}" title="答えを待つ ${t.waiting}・答えがある ${t.answered}">質問 ${t.questions.length}${t.waiting ? `(待ち ${t.waiting})` : ''}</span>`);
+  }
+  if (t && t.changed) parts.push('<span class="badge info" title="印を付けたときから本文が変わった">本文が変わった</span>');
+  const reason = t && t.reason ? `<div class="src">${esc(t.reason)}</div>` : '';
+  return `${parts.join(' ')}${reason}<button class="tri-open small" data-act="toggle">${openTriage.has(c.id) ? '閉じる' : (t ? '見る・直す' : '印・質問')}</button>`;
+}
+
+function fmtTime(s) {
+  if (!s) return '';
+  const d = new Date(s);
+  return isNaN(d) ? s : d.toLocaleString();
+}
+
+// 印と質問の欄(行の下に開く)
+function triageEditor(c) {
+  const t = c.triage || { mark: null, reason: '', questions: [] };
+  const dis = candCache.triage.error ? 'disabled' : '';
+  const marks = candCache.marks.map(m => `<button data-act="mark" data-mark="${esc(m)}" class="mk m-${esc(m)} ${t.mark === m ? 'on' : ''}" ${dis}>${esc(m)}</button>`).join('');
+  const qs = t.questions.map(q => `<li class="q" data-qid="${esc(q.id)}">
+      <div><b>質問</b> ${esc(q.text)} <span class="muted small">${esc(fmtTime(q.asked_at))}</span>
+        ${q.answer ? '' : `<button data-act="unask" class="small" ${dis}>取り消す</button>`}</div>
+      ${q.answer ? `<div class="answer"><b>答え</b> ${q.answer_html} <span class="muted small">${esc(fmtTime(q.answered_at))}</span></div>`
+        : '<div class="muted small">答えを待っています(Claude が作業の始めに triage.json を読んで答えます)</div>'}</li>`).join('');
+  return `<tr class="tri-edit" data-for="${esc(c.id)}"><td colspan="7"><div class="tri">
+    <div class="tri-row"><span class="muted">印</span> ${marks}
+      <button data-act="unmark" ${t.mark ? '' : 'disabled'} ${dis}>印を取り消す</button>
+      <label>理由 <input type="text" class="tri-reason" maxlength="300" value="${esc(t.reason)}" placeholder="一言の理由(任意)" ${dis}></label>
+      <button data-act="reason" ${t.mark ? '' : 'disabled title="先に印を付ける"'} ${dis}>理由を保存</button>
+      ${t.marked_at ? `<span class="muted small">印 ${esc(fmtTime(t.marked_at))}</span>` : ''}
+      ${t.task ? `<span>タスク <a href="#tasks/${esc(t.task)}" class="tasklink">${esc(t.task)}</a></span>` : (t.mark === '採用' ? '<span class="muted small">まだタスクになっていません(Claude が工程表に足して ID を書きます)</span>' : '')}</div>
+    ${t.changed ? `<div class="src">印を付けたときの本文: ${esc(t.snapshot_text)}</div>` : ''}
+    <ul class="qs">${qs}</ul>
+    <div class="tri-row"><textarea class="tri-q" rows="2" maxlength="2000" placeholder="Claude への質問(答えは Claude が triage.json に書き、ここに出ます)" ${dis}></textarea>
+      <button data-act="ask" ${dis}>質問を足す</button></div>
+  </div></td></tr>`;
+}
+
+const TRIAGE_LABEL = { mark: '印', unmark: '印の取り消し', reason: '理由', ask: '質問', unask: '質問の取り消し' };
+
+async function onTriageClick(e) {
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  const tr = b.closest('tr');
+  const id = tr.dataset.id || tr.dataset.for;
+  const act = b.dataset.act;
+  if (act === 'toggle') {
+    if (openTriage.has(id)) openTriage.delete(id); else openTriage.add(id);
+    return drawCandidates();
+  }
+  const ed = view.querySelector(`tr.tri-edit[data-for="${CSS.escape(id)}"]`);
+  const reason = ed ? $('.tri-reason', ed).value : '';
+  const c = candCache.items.find(x => x.id === id);
+  let body;
+  if (act === 'mark') body = { op: 'mark', id, mark: b.dataset.mark, reason };
+  else if (act === 'unmark') {
+    if (!confirm(`印「${c.triage.mark}」を取り消しますか(理由も消えます)`)) return;
+    body = { op: 'mark', id, mark: null };
+  } else if (act === 'reason') body = { op: 'mark', id, mark: c.triage.mark, reason };
+  else if (act === 'ask') {
+    const text = $('.tri-q', ed).value.trim();
+    if (!text) return status('質問が空です', true);
+    body = { op: 'ask', id, text };
+  } else if (act === 'unask') {
+    if (!confirm('この質問を取り消しますか')) return;
+    body = { op: 'unask', id, qid: b.closest('li.q').dataset.qid };
+  } else return;
+  try {
+    if (await postTriage(body)) status(`${TRIAGE_LABEL[act]}を ${candCache.triage.path} に書きました`);
+  } catch (err) {
+    status('書けませんでした: ' + err.message, true);
+  }
+}
+
+// 印と質問を書く。読み込んだ後に別の所で書かれていれば(409)、最新のファイルにこの変更を当てるか聞く
+async function postTriage(body) {
+  body.base_mtime = candCache.triage.mtime;
+  for (;;) {
+    const r = await fetch('/api/triage', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 409 && !body.overwrite) {
+      const ex = j.exists || {};
+      const when = ex.mtime ? `\n(${ex.path}、${new Date(ex.mtime * 1000).toLocaleString()} 更新)` : '';
+      if (!confirm(j.error + when)) {
+        status('書くのをやめました。↻ 読み直す で最新の印と質問を出します');
+        return false;
+      }
+      body.overwrite = true;
+      continue;
+    }
+    if (!r.ok) throw new Error(j.error || `${r.status}`);
+    candCache = j;
+    drawCandidates();
+    return true;
+  }
 }
 
 // ---- 3. タスク ----

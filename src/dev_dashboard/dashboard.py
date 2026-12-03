@@ -1,14 +1,16 @@
-"""画面の中身を作る(開発管理アプリ。T45)。文書の読み取りは sources.py、ここは集めて並べるだけ
+"""画面の中身を作る(開発管理アプリ。T45・T46)。文書の読み取りは sources.py、ここは集めて並べるだけ
 
 画面: overview(全体)・candidates(次の作業を選ぶ)・tasks / task(タスク)・methods(手法と評価)・checks(食い違いの検査)・
-docs / doc(文書を読む)。どれも呼ぶたびに文書を読み直す(文書が正本。二重に持たない)
+docs / doc(文書を読む)。どれも呼ぶたびに文書を読み直す(文書が正本。二重に持たない)。
+書くのは候補への印と質問だけ(triage(): docs/development/triage.json。読み書きは triage.py)
 """
 import hashlib
 import os
 import re
+import threading
 import unicodedata
 
-from dev_dashboard import markdown, sources
+from dev_dashboard import markdown, sources, triage as triage_file
 
 # 「判断が要る」の印を付ける言葉
 JUDGE_WORDS = ['ユーザーの判断', '後日検討', '決めるのはユーザー', 'ユーザーが選ぶ', 'ユーザーの決定', '人が決める', '判断が要る']
@@ -45,8 +47,10 @@ def guess_apps(text):
 
 
 class Dashboard:
-    def __init__(self, root=None):
+    def __init__(self, root=None, triage_path=None):
         self.root = os.path.abspath(root or sources.ROOT)
+        self.triage_path = os.path.abspath(triage_path or os.path.join(self.root, triage_file.PATH))
+        self.lock = threading.Lock()   # 印と質問の書き込みを 1 つずつ
 
     # ---- 読み取り(呼ぶたびに読む) ----
     def plan(self):
@@ -72,7 +76,12 @@ class Dashboard:
                              status={k: markdown.inline(v) for k, v in row['cells'].items()} if row else None,
                              tasks=dict(done=sum(t['state'].startswith('完了') for t in tasks), total=len(tasks))))
         done = [t for t in p['tasks'] if t['state'].startswith('完了')]
-        return dict(apps=apps, status_title=status['title'], status_header=status.get('header', []),
+        try:
+            data, _ = triage_file.load(self.triage_path)
+            tri = triage_file.summary(data, {c['id'] for c in self.candidate_items()})
+        except ValueError as e:
+            tri = dict(error=str(e))
+        return dict(apps=apps, triage=tri, status_title=status['title'], status_header=status.get('header', []),
                     last_done=done[-5:][::-1], not_started=[t for t in p['tasks'] if t['state'] in ('未着手', '作業中', '保留')],
                     counts=dict(tasks=len(p['tasks']), done=len(done)),
                     decisions=[dict(title=d['title'], anchor=d['anchor'], path=p['path']) for d in p['decisions']],
@@ -80,6 +89,48 @@ class Dashboard:
 
     # ---- 2. 次の作業を選ぶ ----
     def candidates(self):
+        """候補の一覧に、印と質問(triage.json)を付ける。元の候補が見つからない印は写しから行を作って後ろに足す"""
+        out = self.candidate_items()
+        allowed = set(sources.doc_paths(self.root))
+        for c in out:   # 画面に出す本文(リンクは画面の中の文書へ)
+            link = self.linker(c['source']['path'], allowed)
+            c['html'] = markdown.inline(c['text'], link)
+            c['note_html'] = markdown.inline(c['source'].get('note', ''), link)
+        error, mtime, data = None, None, triage_file.empty()
+        try:
+            data, mtime = triage_file.load(self.triage_path)
+        except ValueError as e:
+            error = str(e)
+        alink = self.linker(triage_file.PATH, allowed)   # 答えの中のリンクは triage.json の場所から
+        ids = {c['id'] for c in out}
+        for c in out:
+            c['triage'] = _triage_view(data['items'].get(c['id']), c, alink)
+        for cid, e in data['items'].items():
+            if cid in ids:
+                continue
+            snap = e.get('snapshot') or {}
+            path = snap.get('path') or ''
+            link = self.linker(path, allowed) if path in allowed else (lambda t: None)
+            text = snap.get('text') or '(写しがありません)'
+            apps = [a for a in snap.get('apps') or [] if a in sources.APPS] or ['共通']
+            out.append(dict(id=cid, kind=snap.get('kind') if snap.get('kind') in KINDS else '候補', apps=apps, text=text,
+                            source=dict(path=path, anchor=None, label=snap.get('source') or '(出どころ不明)'),
+                            tasks=sources.task_refs(text), judge=False, orphan=True,
+                            html=markdown.inline(text, link), note_html='', triage=_triage_view(e, None, alink)))
+        return dict(items=out, apps=sources.APPS, kinds=KINDS, judge_words=JUDGE_WORDS, marks=triage_file.MARKS,
+                    triage=dict(path=triage_file.PATH, mtime=mtime, error=error,
+                                summary=triage_file.summary(data, ids)))
+
+    def triage(self, body):
+        """印と質問の操作(POST /api/triage)。書いた後の候補の一覧を返す。確かめが要るときは files.FileExists(409)"""
+        with self.lock:
+            cid = str(body.get('id') or '')
+            cand = next((c for c in self.candidate_items() if c['id'] == cid), None)
+            triage_file.save(self.triage_path, body, cand)
+        return self.candidates()
+
+    def candidate_items(self):
+        """次の作業の候補(文書から。印と質問は付けない)"""
         p, ovs = self.plan(), self.overviews()
         order = [t['id'] for t in p['tasks']]
         apps_of = {t['id']: t['apps'] for t in p['tasks']}
@@ -134,12 +185,7 @@ class Dashboard:
             seen[k] = seen.get(k, 0) + 1
             if seen[k] > 1:
                 c['id'] = f'{k}-{seen[k]}'
-        allowed = set(sources.doc_paths(self.root))
-        for c in out:   # 画面に出す本文(リンクは画面の中の文書へ)
-            link = self.linker(c['source']['path'], allowed)
-            c['html'] = markdown.inline(c['text'], link)
-            c['note_html'] = markdown.inline(c['source'].get('note', ''), link)
-        return dict(items=out, apps=sources.APPS, kinds=KINDS, judge_words=JUDGE_WORDS)
+        return out
 
     # ---- 3. タスク ----
     def tasks(self):
@@ -289,6 +335,20 @@ class Dashboard:
                 return ('doc', rel, markdown.slug(anchor) if anchor else '')
             return None
         return link
+
+
+def _triage_view(e, cand, link=None):
+    """画面に出す印と質問。cand(今の候補)があれば、印を付けたときの写しから本文が変わったか"""
+    if not e:
+        return None
+    qs = e.get('questions') or []
+    snap = e.get('snapshot') or {}
+    return dict(mark=e.get('mark'), reason=e.get('reason') or '', marked_at=e.get('marked_at'), task=e.get('task'),
+                questions=[dict(id=q.get('id'), text=q.get('text') or '', asked_at=q.get('asked_at'), answer=q.get('answer'),
+                                answered_at=q.get('answered_at'),
+                                answer_html=markdown.inline(q['answer'], link) if q.get('answer') else '') for q in qs],
+                waiting=sum(1 for q in qs if not q.get('answer')), answered=sum(1 for q in qs if q.get('answer')),
+                changed=bool(cand and snap.get('text') and snap['text'] != cand['text']), snapshot_text=snap.get('text') or '')
 
 
 def _lead(text):
