@@ -57,7 +57,7 @@
 | T37 | 依存を増やさない物差しの手法を試す: 句は LBDM、調・和声は music21(floatingKey・romanNumeralFromChord など)。compare_methods で比べる | T34 | Opus | 完了 |
 | T38 | (A1)楽曲分析の TSV の読み書きを music_io に移し、annotator の依存の例外をなくす | T36 | Sonnet | 完了 |
 | T39 | (B1)楽曲分析アプリの骨組みと表示(楽譜ごとの分析を見る・推定を切り替えて比べる・楽譜の音を鳴らす) | T37 | Opus | 完了 |
-| T40 | (A2)annotator の和声・句の帯を読むだけにし、プロジェクトの修正を楽譜ごとの TSV に引き継ぐ | T38, T39 | Sonnet | 作業中 |
+| T40 | (A2)annotator の和声・句の帯を読むだけにし、プロジェクトの修正を楽譜ごとの TSV に引き継ぐ | T38, T39 | Sonnet | 完了 |
 | T41 | (B2)楽曲分析アプリでの修正(和音・調・終止・句の頭) | T39 | Opus | 作業中 |
 | T42 | (C1)演奏の分析アプリの骨組み(annotator に近い横のタイムライン: 楽譜・和声・MIDI ロールで楽譜の予測の発音と実際の発音のずれ) | T38 | Opus | 完了 |
 | T43 | (C2〜)演奏の分析アプリのグラフ・複数の演奏の重ね描き・分析の画面(内容は後日検討) | T42 | — | 未着手 |
@@ -1283,9 +1283,17 @@ T34 の推奨の 3(docs/score_analysis_methods.md)。ユーザーの決定で、
 - 並行して T41(楽曲分析アプリの修正)と T42(演奏の分析アプリ。annotator の画面の部品を共有する可能性がある)が動く。annotator の画面の変更は帯の部分に限る
 
 完了条件
-- [ ] 帯に修正の操作がなく、表示・切り替え・比較は動く(ヘッドレス Chrome)
-- [ ] 依存の例外がなくなり、依存の向きの検査が通る
-- [ ] プロジェクトの harmony.tsv を楽譜ごとの TSV に移せる(検査)
+- [x] 帯に修正の操作がなく、表示・切り替え・比較は動く(ヘッドレス Chrome)
+- [x] 依存の例外がなくなり、依存の向きの検査が通る
+- [x] プロジェクトの harmony.tsv を楽譜ごとの TSV に移せる(検査)
+
+作業記録
+- 2026-12-03 完了(Sonnet、b9f49e3)。annotator の帯を読むだけにした。推定は楽譜ごとの TSV(shared)と methods/ だけで、music_io.analysis_tsv で読む。
+  TSV がなければ「楽曲分析アプリで分析してください」と起動方法を出し、アプリ(8767)が起動していればリンク(サーバーが 127.0.0.1:8767 に 0.3 秒接続して調べる)
+- score_analysis への依存の例外(analysis.py、test_dependencies の EXCEPTIONS、CLAUDE.md の例外の行)をなくした。POST /analysis・/analysis_export は廃止
+- プロジェクトの harmony.tsv は帯の案内の「楽譜ごとの分析に移す」(POST /analysis_migrate)で output/score_analysis/ へ。既にあれば確認、.bak。
+  楽譜が合わないものは移せない。プロジェクトの harmony.tsv は消さない
+- 残した問題: 句の列のない古い TSV は句なしで表示(自動で補わない)。リンクは楽譜を指定しない。ほかの docs の古い記述は全文は見ていない
 
 ## T41 (B2)楽曲分析アプリでの修正
 
