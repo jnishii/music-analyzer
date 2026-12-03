@@ -51,7 +51,7 @@ import numpy as np
 
 from music_io import audio, files, midi, webutil
 from piano_transcribe import onset_check, onset_eval, refine
-from piano_transcribe.annotator import edits, start, view
+from piano_transcribe.annotator import analysis, edits, start, view
 
 STATIC = os.path.abspath(os.path.join(os.path.dirname(__file__), 'static'))
 SCORE_EXTS = ('.xml', '.musicxml', '.mxl')
@@ -82,6 +82,7 @@ class Store:
         self.outputs = {}  # 名前 -> フレームごとの出力(最近使った2つ)
         self.audios = {}  # 名前 -> (録音の標本, 標本化周波数)(最近使った2つ。発音時刻の確認用)
         self.render_thread = RENDER_THREAD
+        self.analysis_dir = None  # 楽譜分析の TSV の置き場所(None なら score_analysis の既定 output/score_analysis)
 
     def path(self, name, *parts):
         name = safe_name(name)
@@ -908,6 +909,10 @@ def make_handler(store, extra_hosts=()):
                         p = store.path(name, safe_name(name) + '.mid')
                         return self._send(200, open(p, 'rb').read(), 'audio/midi',
                                           {'Content-Disposition': f'attachment; filename="{safe_name(name)}.mid"'})
+                    if sub == 'analysis':  # 楽譜分析(調・和声・終止・句)の推定の一覧と中身(T36)
+                        arg = lambda k: (q.get(k, [''])[0] or None)
+                        return self._send(200, analysis.get(store.path(name), arg('source'), arg('compare'),
+                                                            store.analysis_dir))
                 self._send(404, {'error': 'not found'})
             except files.FileExists as e:
                 self._send(409, e.to_json())
@@ -986,6 +991,12 @@ def make_handler(store, extra_hosts=()):
 
                     if sub == 'retranscribe':
                         return self._send(200, store.retranscribe(name, body))
+                    if sub == 'analysis':  # 楽譜分析の修正をプロジェクトの harmony.tsv に書く(T36)
+                        res = analysis.save(store.path(name), body)
+                        res.update(analysis.get(store.path(name), 'edited', body.get('compare'), store.analysis_dir))
+                        return self._send(200, res)
+                    if sub == 'analysis_export':  # 人の修正を note_table が読む場所へ書き出す
+                        return self._send(200, analysis.export(store.path(name), body, store.analysis_dir))
                 self._send(404, {'error': 'not found'})
             except files.FileExists as e:
                 self._send(409, e.to_json())

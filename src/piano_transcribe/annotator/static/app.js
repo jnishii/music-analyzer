@@ -472,6 +472,7 @@ function render() {
   onsetPlayCursor();
   markScoreNotes();
   updateStrip();
+  drawHarm();
 }
 
 function roundRect(x, y, w, h, r) {
@@ -1248,7 +1249,7 @@ async function openProject(name) {
     $('link-midi').classList.toggle('disabled', !sv);
     $('link-midi').href = `/api/projects/${encodeURIComponent(d.name)}/midi`;
     S.viewer = d; S.score = !!d.score; S.judg = (sv && sv.judgments) || {}; S.judgHist = (sv && sv.judgments_history) || []; S.diffs = []; S.measures = []; S.active = null; S.ghost = null;
-    setLinks([]); setStrip('');
+    setLinks([]); setStrip(''); resetHarm();
     $('sheet-orig').innerHTML = ''; $('sheet-perf').innerHTML = '';
     showScorePanel(); renderDiffs(); updateViewerLink();
     updatePanel(); draw();
@@ -1647,6 +1648,7 @@ async function compareScore() {
     }
     if (S.active && !S.diffs.some((d) => d.key === S.active)) { S.active = null; S.ghost = null; }
     renderDiffs(); draw();
+    if (!HARM.loaded && !HARM.loading) loadHarm(); else if (harmLayout()) resize();   // 楽譜分析の帯(小節の時刻が要る)
     const todo = S.diffs.filter((d) => !S.judg[d.key]).length;
     status(`楽譜と照合しました(${r.seconds} 秒): 違い ${S.diffs.length} 件、うち未判定 ${todo} 件。J / K で順に見られます。`);
   } catch (err) { status('楽譜と照合できませんでした: ' + err.message); }
@@ -1662,7 +1664,7 @@ function layoutSplit() {
   const panel = $('score-panel'), show = S.score && $('show-page').checked && $('onset-panel').hidden;
   panel.hidden = !show; $('split').hidden = !show;
   if (!show) return;
-  const c = $('center'), fixed = [$('strip'), $('onset-panel'), $('split')].reduce((a, e) => a + (e.hidden ? 0 : e.offsetHeight), 0);
+  const c = $('center'), fixed = [$('strip'), $('harm'), $('onset-panel'), $('split')].reduce((a, e) => a + (e.hidden ? 0 : e.offsetHeight), 0);
   panel.style.height = Math.round((c.clientHeight - fixed) * pageRatio()) + 'px';
 }
 function showScorePanel() {
@@ -2093,7 +2095,7 @@ async function setScore(src) {
       S.judgHist = r.judgments_history; S.judg = {}; S.savedMtime = r.saved_mtime;
       renderDiffs();
     }
-    S.score = true; showScorePanel(); updateViewerLink();
+    S.score = true; resetHarm(); showScorePanel(); updateViewerLink();
     status(`楽譜を指定しました(${r.measures} 小節、${r.notes} 音)。照合します…`);
     await compareScore();
   } catch (err) { status('楽譜を指定できませんでした: ' + err.message); }
@@ -2822,6 +2824,396 @@ $('wav-file').onchange = async (e) => {
   } catch (err) { status('読み込めませんでした: ' + err.message); }
   e.target.value = '';
 };
+// ---- 楽譜分析の帯(T36): 局所の調・ローマ数字・機能・終止・句の頭を、1段の楽譜の下に録音の時刻に合わせて出す
+// 推定はサーバーが集める(GET /analysis: 人の修正・専門家・分析の TSV・自動・ほかの手法)。表示する推定を選び、
+// 「比べる」でもう1つを下の段に並べて、調・ローマ数字が違う所を赤く、終止・句の頭が片方だけの所に印を付ける。
+// 帯をクリックすると和音を選んで直せる(調・和音・機能・終止・句の頭・区切りの追加と削除)。直すと、表示している推定を元に
+// プロジェクトの harmony.tsv(人の修正)を書く(POST /analysis)。楽譜の位置 -> 時刻は、照合で対応した音符の発音時刻で結び、
+// 対応のない所は小節の時刻(照合の結果)の中で比例させる。
+const HARM = { available: false, loaded: false, loading: false, sources: [], source: null, compare: '', data: null, cmp: null,
+               measures: [], onsets: [], editedMtime: null, sel: -1, clickQ: null, undo: [], anchors: [], anchorKey: '',
+               reason: '' };
+const HARM_LANE = 36, HARM_KEY_H = 13;
+const FN_COLOR = { T: '#dbe8f8', S: '#dcf2e6', D: '#fbe2d4', '': '#eeede9' };
+const FN_EDGE = { T: '#2a78d6', S: '#1baf7a', D: '#eb6834', '': '#8a8983' };
+const KIND_JA = { edited: '人の修正', expert: '専門家', auto: '自動', method: 'ほかの手法', error: '読めない' };
+
+function harmVisible() {
+  return S.score && $('show-harm').checked && HARM.available && !!HARM.data && S.measures.length > 0;
+}
+function harmLayout() {
+  const el = $('harm'), show = harmVisible();
+  if (el.hidden === show) { el.hidden = !show; return true; }
+  return false;
+}
+
+async function loadHarm(source = HARM.source, compare = HARM.compare) {
+  if (!S.name || !S.score) return;
+  const name = S.name;
+  HARM.loading = true;
+  try {
+    const q = new URLSearchParams();
+    if (source) q.set('source', source);
+    if (compare) q.set('compare', compare);
+    const r = await (await api(`/api/projects/${encodeURIComponent(name)}/analysis?${q}`)).json();
+    if (name !== S.name) return;
+    setHarm(r);
+  } catch (err) { status('楽譜分析を読めませんでした: ' + err.message); }
+  finally { HARM.loading = false; }
+}
+
+function setHarm(r) {
+  HARM.loaded = true;
+  HARM.available = !!r.available; HARM.reason = r.reason || '';
+  if (!r.available) { HARM.data = null; if (harmLayout()) resize(); return; }
+  const changed = HARM.source !== r.source;
+  Object.assign(HARM, { sources: r.sources, source: r.source, data: r.data, compare: r.compare || '', cmp: r.compare_data || null,
+                        measures: r.measures, onsets: r.onsets, editedMtime: r.edited_mtime, anchorKey: '',
+                        scoreName: r.score_name, sharedPath: r.shared_path });
+  if (changed) { HARM.sel = -1; HARM.clickQ = null; }
+  if (r.source !== 'edited') HARM.undo = [];
+  const opt = (s) => `<option value="${s.id}">${escapeHtml(s.label)}</option>`;
+  $('harm-source').innerHTML = HARM.sources.map(opt).join('');
+  $('harm-source').value = HARM.source;
+  $('harm-compare').innerHTML = '<option value="">なし</option>' + HARM.sources.filter((s) => s.id !== HARM.source).map(opt).join('');
+  $('harm-compare').value = HARM.compare;
+  const src = HARM.sources.find((s) => s.id === HARM.source) || {};
+  const kind = KIND_JA[src.kind] || src.kind || '';
+  $('harm-kind').textContent = kind + (HARM.data.phrase_source === 'auto' && HARM.source !== 'auto' ? '(句は自動)' : '');
+  $('harm-kind').className = 'hbadge ' + (src.kind || '');
+  $('harm-kind').title = src.path || '';
+  $('harm-undo').disabled = !HARM.undo.length;
+  $('harm-diff').textContent = HARM.cmp ? harmDiffSummary() : '';
+  if (harmLayout()) resize(); else draw();
+  renderHarmEdit();
+}
+const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// 楽譜の位置(四分音符)と時刻の対応点: 楽譜の音の始まりごとに、対応した演奏の音の最も早い発音。位置も時刻も増える点だけ
+function harmAnchors() {
+  const key = `${S.editSeq || 0}|${LINK.list.length}|${HARM.onsets.length}`;
+  if (key === HARM.anchorKey) return HARM.anchors;
+  const on = new Map(S.notes.map((n) => [n.id, n.on]));
+  const out = [];
+  for (const [q, ids] of HARM.onsets) {
+    let t = Infinity;
+    for (const sid of ids) for (const nid of LINK.byScore.get(sid) || []) { const x = on.get(nid); if (x !== undefined && x < t) t = x; }
+    if (!Number.isFinite(t)) continue;
+    const p = out[out.length - 1];
+    if (!p || (q > p[0] && t > p[1] + 0.005)) out.push([q, t]);
+  }
+  HARM.anchors = out; HARM.anchorKey = key;
+  return out;
+}
+// 小節の時刻(照合の結果)の中で比例させた時刻
+function harmMeasureT(q) {
+  const ms = HARM.measures;
+  if (!ms.length || !S.measures.length) return 0;
+  let i = 0;
+  while (i + 1 < ms.length && ms[i + 1].q <= q + 1e-9) i++;
+  const m = ms[i], t = S.measures[Math.min(i, S.measures.length - 1)];
+  return t.t0 + (q - m.q) / (m.len || 1) * (t.t1 - t.t0);
+}
+function harmT(q) {
+  const a = harmAnchors(), n = a.length;
+  if (n < 2) return harmMeasureT(q);
+  if (q <= a[0][0]) return a[0][1] + harmMeasureT(q) - harmMeasureT(a[0][0]);
+  if (q >= a[n - 1][0]) return a[n - 1][1] + harmMeasureT(q) - harmMeasureT(a[n - 1][0]);
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (a[m][0] <= q) lo = m; else hi = m; }
+  return a[lo][1] + (a[hi][1] - a[lo][1]) * (q - a[lo][0]) / (a[hi][0] - a[lo][0]);
+}
+// 時刻 -> 楽譜の位置(harmT は増えるので二分法)
+function harmQ(t) {
+  const ms = HARM.measures;
+  let lo = ms.length ? ms[0].q : 0, hi = ms.length ? ms[ms.length - 1].q + ms[ms.length - 1].len : 0;
+  for (let k = 0; k < 40; k++) { const m = (lo + hi) / 2; if (harmT(m) < t) lo = m; else hi = m; }
+  return (lo + hi) / 2;
+}
+// 位置 q に最も近い楽譜の音の始まり
+function harmSnap(q) {
+  let best = q, d = Infinity;
+  for (const [x] of HARM.onsets) { const e = Math.abs(x - q); if (e < d) { d = e; best = x; } }
+  return best;
+}
+const harmSegAt = (segs, q) => { let i = -1; for (let k = 0; k < segs.length; k++) if (segs[k].q <= q + 1e-6) i = k; return Math.max(0, i); };
+const fmtQ = (s) => `${s.bar} 小節 ${+s.beat.toFixed(2)} 拍`;
+
+// 比べる: 調・ローマ数字が違う長さの割合(四分音符で)と、終止・句の頭の一致の数
+function harmDiffRanges() {
+  const a = HARM.data.segs, b = HARM.cmp.segs, out = [];
+  if (!a.length || !b.length) return out;
+  const qs = [...new Set([...a, ...b].flatMap((s) => [s.q, s.end]))].sort((x, y) => x - y);
+  for (let i = 0; i + 1 < qs.length; i++) {
+    const x = (qs[i] + qs[i + 1]) / 2, sa = a[harmSegAt(a, x)], sb = b[harmSegAt(b, x)];
+    const key = sa.key !== sb.key, roman = sa.roman !== sb.roman;
+    if (key || roman) out.push({ q0: qs[i], q1: qs[i + 1], key, roman });
+  }
+  return out;
+}
+function harmMarks(d) {
+  return { cad: d.segs.filter((s) => s.cadence).map((s) => [s.q, s.cadence]), ph: d.phrases };
+}
+const near = (x, y) => Math.abs(x - y) < 1e-6;
+function harmDiffSummary() {
+  const segs = HARM.data.segs, total = segs.length ? segs[segs.length - 1].end - segs[0].q : 0;
+  const r = harmDiffRanges();
+  const len = (k) => r.filter((x) => x[k]).reduce((s, x) => s + x.q1 - x.q0, 0);
+  const A = harmMarks(HARM.data), B = harmMarks(HARM.cmp);
+  const cadSame = A.cad.filter(([q, k]) => B.cad.some(([p, j]) => near(p, q) && j === k)).length;
+  const phSame = A.ph.filter((q) => B.ph.some((p) => near(p, q))).length;
+  const pct = (x) => total ? Math.round(100 * x / total) + '%' : '-';
+  return `違う所(長さの割合): 調 ${pct(len('key'))}・ローマ数字 ${pct(len('roman'))} / 終止 同じ ${cadSame}(${A.cad.length} と ${B.cad.length})` +
+         ` / 句の頭 同じ ${phSame}(${A.ph.length} と ${B.ph.length})`;
+}
+
+function drawHarm() {
+  if ($('harm').hidden) return;
+  const c = $('harm-band'), dpr = window.devicePixelRatio || 1;
+  const lanes = HARM.cmp ? 2 : 1, w = c.clientWidth, h = lanes * HARM_LANE + 2;
+  if (c.height !== Math.round(h * dpr) || c.width !== Math.round(w * dpr)) {
+    c.style.height = h + 'px'; c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+  }
+  const g = c.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+  const t0 = S.view.t0, t1 = tOf(W);
+  g.save(); g.beginPath(); g.rect(KEYW, 0, w - KEYW, h); g.clip();
+  // 違う所(比べるとき): 両方の段に赤い背景
+  if (HARM.cmp) {
+    g.fillStyle = 'rgba(227,73,72,.22)';
+    for (const r of harmDiffRanges()) {
+      const xa = xOf(harmT(r.q0)), xb = xOf(harmT(r.q1));
+      if (xb < KEYW || xa > w) continue;
+      g.fillRect(xa, 0, xb - xa, h);
+    }
+  }
+  drawHarmLane(g, HARM.data, 0, w, t0, t1, true, HARM.cmp);
+  if (HARM.cmp) drawHarmLane(g, HARM.cmp, HARM_LANE + 2, w, t0, t1, false, HARM.data);
+  // 選んだ和音と、区切る位置
+  if (HARM.sel >= 0 && HARM.data.segs[HARM.sel]) {
+    const s = HARM.data.segs[HARM.sel], xa = xOf(harmT(s.q)), xb = xOf(harmT(s.end));
+    g.strokeStyle = COLOR.text; g.lineWidth = 2; g.strokeRect(xa + 1, HARM_KEY_H + 1, xb - xa - 2, HARM_LANE - HARM_KEY_H - 3);
+  }
+  if (HARM.clickQ !== null) {
+    const x = Math.round(xOf(harmT(HARM.clickQ)));
+    g.fillStyle = COLOR.user; g.fillRect(x - 1, 0, 2, HARM_LANE);
+  }
+  g.restore();
+  g.fillStyle = '#fff'; g.fillRect(0, 0, KEYW, h);
+  g.fillStyle = COLOR.text2; g.font = '10px "Hiragino Sans", sans-serif'; g.textBaseline = 'middle';
+  g.fillText('調', 6, HARM_KEY_H / 2 + 1); g.fillText('和音', 6, HARM_KEY_H + 11);
+  if (HARM.cmp) { g.fillText('比べる', 4, HARM_LANE + 2 + HARM_LANE / 2); }
+  // 再生位置
+  const xc = xOf(S.cursor);
+  if (xc >= KEYW && xc <= w) { g.fillStyle = player.playing ? COLOR.user : COLOR.text; g.fillRect(Math.round(xc), 0, 1.5, h); }
+}
+
+// 1 つの推定の段: 上に調(変わる所に名前)、下に和音(機能で色分け、ローマ数字)、終止の印(赤い字)と句の頭(太い線と {)
+function drawHarmLane(g, d, y, w, t0, t1, main, other) {
+  const kh = HARM_KEY_H, ch = HARM_LANE - kh - 2;
+  g.font = '11px "Hiragino Sans", sans-serif'; g.textBaseline = 'middle';
+  const otherMarks = other ? harmMarks(other) : null;
+  let lastKey = null, first = true;
+  for (const s of d.segs) {
+    const ta = harmT(s.q), tb = harmT(s.end);
+    if (tb < t0 || ta > t1) { lastKey = s.key; continue; }
+    const xa = xOf(ta), xb = xOf(tb);
+    // 調(長調は薄い黄、短調は薄い紫)
+    g.fillStyle = /^[a-g]/.test(s.key) ? '#ece6f8' : '#f8f2dc';
+    g.fillRect(xa, y, xb - xa, kh);
+    if (s.key !== lastKey || first) {   // 調の変わる所と、見えている最初の和音に調の名前
+      g.fillStyle = '#4a3d99'; g.font = '600 10px "Hiragino Sans", sans-serif';
+      g.fillText(s.key || '?', Math.max(xa, KEYW) + 3, y + kh / 2 + 1);
+      g.fillStyle = '#b9b2dc'; g.fillRect(xa, y, 1, kh);
+    }
+    lastKey = s.key; first = false;
+    // 和音
+    g.fillStyle = FN_COLOR[s.function] || FN_COLOR['']; g.fillRect(xa, y + kh + 1, xb - xa, ch);
+    g.fillStyle = FN_EDGE[s.function] || FN_EDGE['']; g.fillRect(xa, y + kh + 1, 1, ch);
+    if (xb - xa > 14) {
+      g.font = '11px "Hiragino Sans", sans-serif'; g.fillStyle = COLOR.text;
+      g.save(); g.beginPath(); g.rect(xa + 1, y, xb - xa - 2, HARM_LANE); g.clip();
+      g.fillText(s.roman, xa + 3, y + kh + 1 + ch / 2);
+      g.restore();
+    }
+    // 終止(相手にない・種類が違うものは赤い枠)
+    if (s.cadence) {
+      g.font = '600 10px "Hiragino Sans", sans-serif';
+      const lbl = s.cadence, tw = g.measureText(lbl).width + 6;
+      const diff = otherMarks && !otherMarks.cad.some(([q, k]) => near(q, s.q) && k === s.cadence);
+      g.fillStyle = diff ? '#e34948' : '#b23a39'; g.fillRect(xa - tw, y + kh + 1, tw, 12);
+      g.fillStyle = '#fff'; g.fillText(lbl, xa - tw + 3, y + kh + 7);
+    }
+  }
+  // 句の頭
+  for (const q of d.phrases) {
+    const x = xOf(harmT(q));
+    if (x < KEYW - 4 || x > w) continue;
+    const diff = otherMarks && !otherMarks.ph.some((p) => near(p, q));
+    g.fillStyle = diff ? '#e34948' : '#0b0b0b'; g.fillRect(Math.round(x) - 1, y, 3, HARM_LANE);
+    g.font = '700 14px "Hiragino Sans", sans-serif'; g.fillText('{', Math.round(x) + 3, y + kh / 2 + 1);
+  }
+}
+
+// ---- 帯での修正
+function renderHarmEdit() {
+  const el = $('harm-edit');
+  const s = HARM.data && HARM.sel >= 0 ? HARM.data.segs[HARM.sel] : null;
+  el.hidden = !s || $('harm').hidden;
+  if (el.hidden) { if (harmLayout()) resize(); return; }
+  const src = HARM.sources.find((x) => x.id === HARM.source) || {};
+  $('harm-pos').textContent = `${fmtQ(s)}〜` + (HARM.source === 'edited' ? '' : `(直すと「${src.label}」を元に人の修正を作ります)`);
+  $('harm-key').value = s.key; $('harm-roman').value = s.roman; $('harm-function').value = s.function;
+  $('harm-cadence').value = ['PAC', 'IAC', 'HC', 'DC'].includes(s.cadence) ? s.cadence : '';
+  if (s.cadence && !['PAC', 'IAC', 'HC', 'DC'].includes(s.cadence)) {
+    const o = document.createElement('option'); o.value = o.textContent = s.cadence; $('harm-cadence').appendChild(o); $('harm-cadence').value = s.cadence;
+  }
+  $('harm-phrase').checked = !!s.phrase;
+  const inside = HARM.clickQ !== null && HARM.clickQ > s.q + 1e-6 && HARM.clickQ < s.end - 1e-6;
+  $('harm-split').disabled = $('harm-split-phrase').disabled = !inside;
+  const at = inside ? fmtQ(harmPosOf(HARM.clickQ)) : '';
+  $('harm-split').title = inside ? `${at}で区切る` : '帯の、この和音の途中をクリックしてから';
+  $('harm-split-phrase').title = inside ? `${at}で区切り、そこから句を始める` : '帯の、この和音の途中をクリックしてから';
+  $('harm-merge').disabled = HARM.sel === 0;
+}
+function harmPosOf(q) {
+  const ms = HARM.measures;
+  let i = 0;
+  while (i + 1 < ms.length && ms[i + 1].q <= q + 1e-9) i++;
+  return { bar: ms[i].n, beat: q - ms[i].q + 1 };
+}
+const harmRow = (s) => ({ q: s.q, key: s.key, roman: s.roman, function: s.function, cadence: s.cadence, phrase: !!s.phrase });
+
+// 修正を当てはめて送る。fn(rows) が行の並びを書き換える(false を返せば何もしない)
+async function editHarm(fn, what) {
+  if (!S.name || !HARM.data) return;
+  const rows = HARM.data.segs.map(harmRow);
+  if (fn(rows) === false) return;
+  const src = HARM.sources.find((x) => x.id === HARM.source) || {};
+  let overwrite = false;
+  if (HARM.source !== 'edited' && HARM.sources.some((x) => x.id === 'edited')) {
+    const c = await askChoice('人の修正がすでにあります', `「${src.label}」を元に人の修正を作り直しますか?\n前の人の修正は harmony.tsv.bak に残ります。`,
+                              [['go', '作り直す', true], ['cancel', 'やめる']]);
+    if (c !== 'go') { renderHarmEdit(); return; }
+    overwrite = true;
+  }
+  const before = HARM.source === 'edited' ? HARM.data.segs.map(harmRow) : null;
+  const ok = await sendHarm(rows, src.label, overwrite, HARM.sel >= 0 && rows[HARM.sel] ? rows[HARM.sel].q : null);
+  if (ok && before) { HARM.undo.push(before); $('harm-undo').disabled = false; }
+  if (ok) status(`楽譜分析を直しました(${what})。プロジェクトの harmony.tsv に書きました。`);
+}
+// selQ: 送った後に選んでおく和音の位置(省くと今選んでいる和音)
+async function sendHarm(rows, baseLabel, overwrite = false, selQ) {
+  const name = S.name, sel = selQ !== undefined ? selQ : HARM.sel >= 0 && HARM.data.segs[HARM.sel] ? HARM.data.segs[HARM.sel].q : null;
+  try {
+    const res = await sendChecked((o) => fetch(`/api/projects/${encodeURIComponent(name)}/analysis`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rows, base_label: HARM.source === 'edited' ? '' : baseLabel, base_mtime: HARM.editedMtime,
+                             compare: HARM.compare, overwrite, ...o }) }),
+    { title: '分析の修正が別の画面で保存されています', labels: { overwrite: '上書き', cancel: 'やめる' } });
+    if (!res) { await loadHarm(); return false; }
+    const r = await res.json();
+    if (name !== S.name) return false;
+    setHarm(r);
+    if (sel !== null) { HARM.sel = harmSegAt(HARM.data.segs, sel); renderHarmEdit(); draw(); }
+    return true;
+  } catch (err) { status('楽譜分析を直せませんでした: ' + err.message); renderHarmEdit(); return false; }
+}
+function harmField(field, value) {
+  const i = HARM.sel;
+  editHarm((rows) => {
+    const r = rows[i];
+    if (!r || r[field] === value) return false;
+    r[field] = value;
+    if (field === 'roman' || field === 'key') r.function = '';   // 機能は和音と調から決め直す
+  }, { key: '調', roman: '和音', function: '機能', cadence: '終止', phrase: '句の頭' }[field]);
+}
+function harmSplit(phrase) {
+  const i = HARM.sel, q = HARM.clickQ;
+  editHarm((rows) => {
+    const r = rows[i];
+    if (!r || q === null || q <= r.q || (rows[i + 1] && q >= rows[i + 1].q)) return false;
+    rows.splice(i + 1, 0, { ...r, q, cadence: '', phrase: !!phrase });
+    HARM.sel = i + 1;
+  }, phrase ? '句の頭を足した' : '区切りを足した');
+}
+function harmMerge() {
+  const i = HARM.sel;
+  editHarm((rows) => {
+    if (i <= 0) return false;
+    rows.splice(i, 1);
+    HARM.sel = i - 1;
+  }, '区切りを消した');
+}
+async function harmUndo() {
+  if (!HARM.undo.length || HARM.source !== 'edited') return;
+  const rows = HARM.undo.pop();
+  $('harm-undo').disabled = !HARM.undo.length;
+  if (await sendHarm(rows, '')) status('楽譜分析の修正を1つ取り消しました。');
+}
+
+async function exportHarm() {
+  if (!S.name) return;
+  if (!HARM.sources.some((x) => x.id === 'edited')) { status('書き出す楽譜分析の修正がありません(和声・句の帯で直すと作られます)。'); return; }
+  try {
+    const res = await sendChecked((o) => fetch(`/api/projects/${encodeURIComponent(S.name)}/analysis_export`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...o }) }),
+    { labels: { overwrite: '置き換える(前のものは .bak に)', cancel: 'やめる' } });
+    if (!res) { status('楽譜分析の TSV は書き出しませんでした。'); return; }
+    const r = await res.json();
+    status(`楽譜分析の修正を書き出しました(note_table が使います): ${r.path}`);
+    loadHarm();
+  } catch (err) { status('楽譜分析の TSV を書き出せませんでした: ' + err.message); }
+}
+
+// プロジェクト・楽譜が変わったら読み直す(照合の後に loadHarm)
+function resetHarm() {
+  Object.assign(HARM, { loaded: false, available: false, data: null, cmp: null, source: null, compare: '', sel: -1, clickQ: null,
+                        undo: [], anchorKey: '' });
+  $('harm').hidden = true; $('harm-edit').hidden = true;
+}
+const harmCanvas = $('harm-band');
+harmCanvas.addEventListener('mousedown', (e) => {
+  if (!HARM.data) return;
+  const r = harmCanvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  if (x < KEYW) return;
+  const q = harmQ(tOf(x));
+  if (y > HARM_LANE + 1 && HARM.cmp) {   // 比べる段: 表示だけ
+    const s = HARM.cmp.segs[harmSegAt(HARM.cmp.segs, q)];
+    status(`比べる推定: ${fmtQ(s)} ${s.key}: ${s.roman}(${s.function || '-'})${s.cadence ? ' ' + s.cadence : ''}${s.phrase ? ' 句の頭' : ''}`);
+    return;
+  }
+  HARM.sel = harmSegAt(HARM.data.segs, q);
+  HARM.clickQ = harmSnap(q);
+  renderHarmEdit(); draw();
+});
+harmCanvas.addEventListener('mousemove', (e) => {
+  if (!HARM.data) return;
+  const r = harmCanvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  if (x < KEYW) { harmCanvas.title = ''; return; }
+  const d = y > HARM_LANE + 1 && HARM.cmp ? HARM.cmp : HARM.data, q = harmQ(tOf(x)), s = d.segs[harmSegAt(d.segs, q)];
+  harmCanvas.title = s ? `${fmtQ(s)} 調 ${s.key} ・ ${s.roman}(${s.function || '機能なし'})${s.cadence ? ' ・ 終止 ' + s.cadence : ''}${s.phrase ? ' ・ 句の頭' : ''}` : '';
+});
+harmCanvas.addEventListener('wheel', (e) => canvas.dispatchEvent(new WheelEvent('wheel', e)), { passive: true });
+$('harm-source').onchange = (e) => { HARM.undo = []; loadHarm(e.target.value, HARM.compare === e.target.value ? '' : HARM.compare); };
+$('harm-compare').onchange = (e) => loadHarm(HARM.source, e.target.value);
+$('harm-key').onchange = (e) => harmField('key', e.target.value.trim());
+$('harm-roman').onchange = (e) => harmField('roman', e.target.value.trim());
+$('harm-function').onchange = (e) => harmField('function', e.target.value);
+$('harm-cadence').onchange = (e) => harmField('cadence', e.target.value);
+$('harm-phrase').onchange = (e) => harmField('phrase', e.target.checked);
+$('harm-split').onclick = () => harmSplit(false);
+$('harm-split-phrase').onclick = () => harmSplit(true);
+$('harm-merge').onclick = harmMerge;
+$('harm-close').onclick = () => { HARM.sel = -1; HARM.clickQ = null; renderHarmEdit(); draw(); };
+$('harm-undo').onclick = harmUndo;
+$('btn-export-harm').onclick = exportHarm;
+$('show-harm').onchange = () => { if (harmLayout()) resize(); renderHarmEdit(); };
+$('harm').addEventListener('mouseenter', () => setHotArea('harm'));
+$('harm').addEventListener('mouseleave', () => setHotArea(null));
+
 window.addEventListener('beforeunload', (e) => { if (S.dirty) { e.preventDefault(); e.returnValue = ''; } });
 window.addEventListener('resize', resize);
 canvas.tabIndex = 0;
