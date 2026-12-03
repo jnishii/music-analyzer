@@ -27,3 +27,5 @@ docs/development/triage.json.bak
 
 # IDyOM の学習データ(バッハのコラール集、リポジトリの外へのリンク)
 BCMCL
+# 和音名のプログラム harmonic_analysis(GPL-3、リポジトリの外へのリンク)
+harmonic_analysis
