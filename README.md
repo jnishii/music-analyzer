@@ -17,7 +17,7 @@ src/
     roles.py             楽譜上の役割(同じ時刻に始まる音の中での位置と数。和音の最高音・内声・最低音・単音)
   alignment/             楽譜と演奏の対応付け(共通の土台)      依存: music_io
     align.py             演奏の音と楽譜の音の対応付け(matchファイルと同じ形で出力)
-    notation.py          違い(抜け・余分・弾き間違い・リズム)と、演奏を楽譜に書き起こす。Verovio での描画
+    notation.py          違い(抜け・余分・弾き間違い・リズム)と、演奏を楽譜に書き起こす。Verovio での描画(ページ・1段の楽譜)
   piano_transcribe/      録音 -> 演奏MIDI                      依存: music_io, alignment
     kong.py              高解像度ピアノ採譜モデル(Kong ら)。torch が必要
     refine.py            人が直した音を、録音(モデルのフレームごとの出力)に合わせて詰め直す
@@ -34,6 +34,7 @@ src/
     app/                 楽曲分析アプリ(ページの楽譜に分析を重ねて見る・推定を比べる・楽譜の音を鳴らす。ブラウザで開く)
   performance_analysis/  楽譜と演奏MIDIの対比                  依存: music_io, score_analysis, alignment
     viewer/              元の楽譜と演奏から書き起こした楽譜を並べて表示する GUI
+    app/                 演奏の分析アプリ(横のタイムラインに 1段の楽譜・和声と句・予測と実際の発音のずれ・局所テンポ)
     note_table.py        音符1つを1行とする表(局所テンポ、タイミングのずれ、ベロシティ など)
     tempo.py             局所テンポの推定(曲末・フェルマータで区切り、テンポが急に変わる所だけ窓を狭める)
 scripts/
@@ -47,7 +48,7 @@ docs/
   score_analysis_evaluation.md  調・和声・終止の自動分析の方法と評価(DCML の注釈との比較)、誤りの傾向
   score_analysis_methods.md     和声・調・終止・句の推定の既存手法の調査(比較表・推奨)と、手法を比べる仕組み・楽曲分析アプリ
   deviation_analysis.md  目的 3 の最初の分析: 楽譜のどこ(終止・和声・和音の中の位置)でタイミングとベロシティのずれが起きるか
-  performance/           score_viewer.py, make_note_tables.py, align_midi.py, eval_alignment.py, compare_note_tables.py,
+  performance/           performance_app.py, score_viewer.py, make_note_tables.py, align_midi.py, eval_alignment.py, compare_note_tables.py,
                          check_musicxml.py, plot_tempo.py, eval_local_tempo.py, analyze_deviation.py
   score/                 analysis_app.py, analyze_harmony.py, eval_harmony.py, list_expert.py, method_tsv.py, compare_methods.py,
                          baseline_methods.py(物差しの手法: LBDM と music21)
@@ -283,6 +284,35 @@ python3 scripts/performance/score_viewer.py   # 起動するとブラウザで h
 
 採譜モデルの出力を使うときの「違い」には、演奏の違いと採譜の誤りの両方が含まれる。採譜の GUI で直してから比べるとよい。
 繰り返し記号は展開しない(楽譜に書かれた順のまま)。演奏の楽譜ではスラー・ペダル記号を省く。
+
+## 演奏の分析(GUI)
+
+楽譜上の情報(和声・句など)が演奏表現にどう反映されているかを見る。演奏のデータは直さない(読むだけで、何も書かない)。
+
+```sh
+python3 scripts/performance/performance_app.py   # 起動するとブラウザで http://127.0.0.1:8767/ が開く(make performance でも同じ)
+# --port 8767  --host  --no-open  --browser は採譜の GUI と同じ
+# --data PEDB のフォルダ、--projects 採譜の GUI のプロジェクトの場所(既定 output/annotator)、
+# --analysis 楽曲分析の TSV の置き場所(既定 output/score_analysis)
+```
+
+- 演奏: PEDB の演奏(人手の対応付け match か、同時記録 MIDI を楽譜と自動で対応付け)、採譜の GUI のプロジェクトで保存した MIDI
+  (<名前>.mid とプロジェクトの楽譜)、MIDI と楽譜のパス(録音は任意)。選んだ演奏は URL(`?perf=pedb:<演奏名>:match` など)に残る
+- 楽曲分析: `<--analysis>/<楽譜のファイル名>.harmony.tsv`(scripts/score/analyze_harmony.py や採譜の GUI の「楽譜分析の TSV の書き出し」で作る)
+  を読む。なければ和声・句の帯を出さない(自動推定はしない)
+- 画面は採譜の GUI に近い横のタイムライン(時刻が横軸)。上から
+  - 1段の楽譜: 楽譜の位置を、局所テンポの曲線で求めた予測の時刻に置く。音符と実際の発音を線で結ぶ(線の色はずれ)。
+    弾かれなかった音は赤、音高の誤りは橙。音符をクリックするとその音へ移る
+  - 和声・句の帯: 局所の調・ローマ数字(機能で色分け)・終止・句の頭(ロールにも破線)
+  - MIDI ロール: 楽譜の音ごとに、予測の発音(紫の細い印)と実際の発音(棒)を線で結ぶ。棒の色はずれ
+    (実際 − 予測 = note_table の timing_dev_ms。青 = 早い、橙 = 遅い、±60ms で飽和)、濃さはベロシティ。
+    「色: ベロシティ」で velocity_z の濃さに切り替える。弾かれなかった音は赤い破線の枠、楽譜にない音・装飾の音は灰色の枠。
+    音にマウスを重ねると、予測と実際の発音・ずれ・ベロシティ・局所テンポ・和音を下の行に出す
+  - グラフ: 局所テンポ(BPM)の曲線(中身は今後検討する。T43)
+- 予測の発音は note_table と同じ局所テンポの曲線(tempo.py の adaptive)の値。出来事のない位置(弾かれなかった音など)は曲線の点の間を直線で結ぶ
+- 操作: ホイールで横に送る(ロールの上では縦)、⌘/Ctrl + ホイールで拡大縮小、Alt/⌥ + ホイールで音域、ドラッグで動かす、
+  目盛りのクリックで再生位置、スペースで再生・停止、Home で頭へ。再生は演奏 MIDI の合成音と、録音のある演奏は録音
+  (PEDB の録音は同時記録 MIDI より約 30〜60ms 早い一定のずれがあるが、補正しない)
 
 ## PEDB のファイルについて
 

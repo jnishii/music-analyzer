@@ -63,9 +63,7 @@ def analyze_match(perf, tpqn, score, dups, match, missing, half_beats=4.0, tempo
     """1演奏分の表(行のリスト)と要約を返す。match, missing は load_match の形。
     half_beats: テンポを平滑化する窓の半幅(四分音符)。tempo_method: 局所テンポの推定法(tempo.METHODS)"""
     by_id, shared = group_by_note(match, dups)
-    st, et = event_times(by_id)
-    fer = sorted({n['stime'] / tpqn for n in score.values() if 'Fer' in (n['ornament'] or '')})
-    p_, s_, _ = tempo.fit_tempo(st / tpqn, et, half_beats, tempo_method, fer)
+    st, et, p_, s_ = tempo_curve(tpqn, score, by_id, half_beats, tempo_method)
     pred, slope = dict(zip(st, p_)), dict(zip(st, s_))
     ev_time = dict(zip(st, et))
 
@@ -112,6 +110,15 @@ def analyze_match(perf, tpqn, score, dups, match, missing, half_beats=4.0, tempo
                    mean_tempo_bpm=60 / np.median([slope[s] for s in st if slope[s] > 0]),
                    vel_mean=vmu, vel_sd=vsd)
     return rows, summary
+
+
+def tempo_curve(tpqn, score, by_id, half_beats=4.0, tempo_method='adaptive'):
+    """局所テンポの曲線。by_id は group_by_note の1つ目。
+    戻り値: (出来事の楽譜時刻(tick), 出来事の時刻(秒), 曲線の値 = 予測した時刻(秒), 傾き = 1拍の秒)。いずれも出来事ごとの配列"""
+    st, et = event_times(by_id)
+    fer = sorted({n['stime'] / tpqn for n in score.values() if 'Fer' in (n['ornament'] or '')})
+    p_, s_, _ = tempo.fit_tempo(st / tpqn, et, half_beats, tempo_method, fer)
+    return st, et, p_, s_
 
 
 def group_by_note(match, dups):

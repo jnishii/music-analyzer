@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>演奏の分析</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>演奏の分析<span class="ro" title="演奏のデータは直しません(読むだけ)">見るだけ</span></h1>
+  <label>演奏 <select id="perf"></select></label>
+  <label id="how-wrap" hidden title="PEDB の演奏の、楽譜との対応付け">対応付け
+    <select id="how"><option value="match">人手の対応付け(match)</option><option value="midi">同時記録 MIDI(自動)</option></select>
+  </label>
+  <span id="file-form" hidden>
+    <input id="file-midi" type="text" placeholder="演奏の MIDI のパス" size="28">
+    <input id="file-score" type="text" placeholder="楽譜(MusicXML)のパス" size="28">
+    <input id="file-audio" type="text" placeholder="録音のパス(任意)" size="20">
+    <button id="file-open" class="primary">開く</button>
+  </span>
+  <div class="spacer"></div>
+  <div id="summary"></div>
+</header>
+
+<div id="toolbar" class="needs-data">
+  <div class="tgroup">
+    <span class="cap">再生</span>
+    <button id="btn-rewind" title="頭に戻る(Home)">⏮</button>
+    <button id="btn-play" title="スペース">▶ 再生</button>
+    <div class="group" role="radiogroup" title="再生する音">
+      <label><input type="radio" name="mode" value="audio">録音</label>
+      <label><input type="radio" name="mode" value="midi" checked>MIDI</label>
+      <label><input type="radio" name="mode" value="both">両方</label>
+    </div>
+    <label class="slider" title="録音の音量">録音<input id="vol-audio" type="range" min="0" max="1" step="0.05" value="0.8"></label>
+    <label class="slider" title="演奏 MIDI の合成音の音量">MIDI<input id="vol-midi" type="range" min="0" max="1" step="0.05" value="0.6"></label>
+  </div>
+  <div class="tgroup">
+    <span class="cap">表示</span>
+    <div class="group">
+      <span class="glabel">時間</span>
+      <button id="btn-zoom-out" title="時間を縮小(Ctrl/⌘ + ホイール でも拡大縮小)">－</button>
+      <button id="btn-zoom-in" title="時間を拡大">＋</button>
+      <button id="btn-fit" title="曲の全体を表示">全体</button>
+    </div>
+    <div class="group">
+      <span class="glabel">音域</span>
+      <button id="btn-vzoom-out" title="音域を広く(ロールの上で Alt/⌥ + ホイール でも変えられる)">－</button>
+      <button id="btn-vzoom-in" title="音域を狭く">＋</button>
+      <button id="btn-vfit" title="弾いた音の音域がちょうど入るようにする">合わせる</button>
+    </div>
+    <label title="1段の楽譜を出す(楽譜の位置は、局所テンポの曲線で求めた予測の時刻に置く)"><input id="show-strip" type="checkbox" checked>1段の楽譜</label>
+    <label title="楽曲分析(局所の調・ローマ数字・機能・終止・句の頭)の帯を出す"><input id="show-harm" type="checkbox" checked>和声・句</label>
+    <label title="局所テンポのグラフを出す"><input id="show-graph" type="checkbox" checked>グラフ</label>
+  </div>
+  <div class="tgroup">
+    <span class="cap">ロール</span>
+    <label title="演奏の音の棒の色">色
+      <select id="color-by"><option value="dev">発音のずれ</option><option value="vel">ベロシティ</option></select>
+    </label>
+    <label title="楽譜に従って予測した発音の位置に細い印を付け、実際の発音と線で結ぶ"><input id="show-pred" type="checkbox" checked>予測の発音</label>
+    <span id="legend-dev" class="legend" title="実際の発音 − 予測の発音(timing_dev_ms)。±60ms で色が飽和する。棒の濃さはベロシティ">
+      早い<i class="grad"></i>遅い<span class="note">(±60ms)</span></span>
+    <span id="legend-vel" class="legend" hidden title="ベロシティ(演奏の中で標準化した値 velocity_z)。±2 で色が飽和する">
+      弱い<i class="grad vel"></i>強い</span>
+    <span class="legend"><i class="sw pred"></i>予測の発音 <i class="sw miss"></i>弾かれなかった音 <i class="sw extra"></i>楽譜にない音・装飾の音</span>
+  </div>
+</div>
+
+<main id="center">
+  <div id="empty" class="note">演奏を選んでください。</div>
+  <div id="strip" hidden>
+    <div class="strip-label">楽譜</div>
+    <div id="strip-view" title="音符をクリックすると、その音の位置へ移る"></div>
+    <canvas id="strip-links"></canvas>
+  </div>
+  <div id="harm" hidden>
+    <div class="harm-head"><span class="cap">楽曲分析</span> <span id="harm-kind" class="hbadge"></span> <span id="harm-path" class="note"></span></div>
+    <canvas id="harm-band"></canvas>
+  </div>
+  <div id="harm-none" class="note" hidden></div>
+  <div id="roll-wrap"><canvas id="roll" tabindex="0"></canvas></div>
+  <div id="graph" hidden>
+    <div class="graph-head"><span class="cap">グラフ</span>
+      <select id="graph-kind" title="グラフの中身(今は局所テンポだけ。ほかは後日)"><option value="tempo">局所テンポ(BPM)</option></select>
+      <span class="note">局所テンポ = 拍位置ごとの出来事の時刻に当てた曲線の傾き(note_table・tempo.py)</span></div>
+    <canvas id="graph-canvas"></canvas>
+  </div>
+</main>
+<footer id="status">演奏を選んでください。ホイール: 横にずらす(ロールでは縦) / ⌘・Ctrl + ホイール: 拡大縮小 / ドラッグ: 動かす / 目盛りをクリック: そこへ移る / スペース: 再生</footer>
+<script src="app.js"></script>
+</body>
+</html>
