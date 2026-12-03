@@ -35,6 +35,9 @@
 - 演奏名の o/s は「奏者自身の解釈 / 指定された解釈」と思われる。h, a, w, p, f, m などの記号は未確認
 - 録音は Disklavier で MIDI と同時記録。WAV は MIDI より約30〜60ms早い一定のずれ(時計のずれは見られない)
 - xml は演奏から作ったものではなく楽譜。`*auto_match*.txt` が人手で修正された対応付けの正解
+- 専門家の和声の注釈: リポジトリ直下の `expert/`(git の管理外。環境変数 `HARMONY_EXPERT_DIR` で変えられる)に
+  DCML の注釈(`expert/dcml/<mozart_piano_sonatas など>/harmonies/*.tsv` と LICENSE)。**CC BY-NC-SA 4.0 なのでリポジトリに入れない・公開しない**。
+  PEDB の 6 曲に対応(score_analysis/expert.py)。和声・終止・句は「人が直した TSV > 専門家の注釈 > 自動分析」の順に使う
 
 ## これまでの結果(2026-11-19)
 
