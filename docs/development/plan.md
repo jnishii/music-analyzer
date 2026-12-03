@@ -1069,7 +1069,7 @@ CLAUDE.md の候補 1。自動分析は誤るので、人が直せる形にす�
   依存の追加はユーザーの判断なので、推奨と選択肢を示して止まる
 
 完了条件
-- [ ] 和声・調・句のそれぞれで候補の比較表(公開の数字。出典つき)
+- [x] 和声・調・句のそれぞれで候補の比較表(公開の数字。出典つき。docs/score_analysis/methods.md の各節。印の付け忘れを 2026-12-03 に直した)
 - [x] 推奨と、採用するときの作業の見積もり
 - [x] 複数の手法を同じ基準で比べるスクリプトと、手法ごとの TSV
 
@@ -1387,7 +1387,7 @@ SCRIPT_DIRS に dev_dashboard / scripts/dev を足す)。起動 scripts/dev/dev_
 - [x] CLAUDE.md の約束
 
 作業記録
-- 2026-12-03 完了(Opus)。src/dev_dashboard/triage.py(読み書き・ファイルの形)、POST /api/triage(op: mark・ask・unask。409 は music_io/files.FileExists)、
+- 2026-12-03 完了(Opus、3e94e0b)。src/dev_dashboard/triage.py(読み書き・ファイルの形)、POST /api/triage(op: mark・ask・unask。409 は music_io/files.FileExists)、
   画面は「2. 次の作業を選ぶ」の各行の「印・質問」(行の下に開く欄)と絞り込み、全体の画面の数。docs/development/triage.json は空の形で置いた(.bak は git の管理外)。
   ファイルの形と Claude が書くキー(questions[].answer・answered_at、task)は docs/development/overview.md の 4.4。CLAUDE.md の作業上の約束に 1 行
 - 判断: 409 の後の「最新に当てる」は、最新のファイルにその操作だけを当てる(Claude の答えを消さない)。答えのある質問は取り消せない。印の取り消しで理由も消す。
