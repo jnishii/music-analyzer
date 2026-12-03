@@ -16,11 +16,15 @@ COLS = ['performance', 'note_id', 'bar', 'beat', 'staff', 'voice', 'pitch', 'pit
         'chord_role', 'chord_size', 'staff_role', 'dur_beats', 'ornament', 'melody', 'status', 'n_perf_notes',
         'onset', 'offset', 'velocity', 'velocity_z', 'local_tempo_bpm', 'timing_dev_ms',
         'event_dev_ms', 'chord_async_ms', 'articulation',
-        'key', 'roman', 'function', 'cadence', 'beats_to_cadence', 'next_cadence']
+        'key', 'roman', 'function', 'cadence', 'beats_to_cadence', 'next_cadence',
+        'phrase', 'phrase_pos', 'beats_from_phrase_start', 'beats_to_phrase_end']
 # 楽譜分析(score_analysis/harmony.py)の列。key 局所の調 / roman ローマ数字 / function T S D /
 # cadence その音の位置に到着する終止(PAC IAC HC DC、なければ空) / beats_to_cadence 次の終止(その位置を含む)までの四分音符の数 /
-# next_cadence 次の終止の種類
-HARMONY_COLS = ['key', 'roman', 'function', 'cadence', 'beats_to_cadence', 'next_cadence']
+# next_cadence 次の終止の種類 /
+# phrase 句(フレーズ)の番号(1 から) / phrase_pos 句の中の位置(句の頭 0、次の句の頭 1) /
+# beats_from_phrase_start 句の頭からの四分音符の数 / beats_to_phrase_end 次の句の頭(最後の句は曲の終わり)までの四分音符の数
+HARMONY_COLS = ['key', 'roman', 'function', 'cadence', 'beats_to_cadence', 'next_cadence',
+                'phrase', 'phrase_pos', 'beats_from_phrase_start', 'beats_to_phrase_end']
 
 
 def analyze(root, perf, half_beats=4.0, tempo_method='adaptive', harmony_dir=None):

@@ -29,6 +29,7 @@ src/
   score_analysis/        楽譜の分析                            依存: music_io
     melody.py            旋律の判定(暫定: 上段の最高音)
     harmony.py           局所の調・和声(ローマ数字・機能)・終止の自動分析と、人が直せる TSV の読み書き
+    phrase.py            句(フレーズ)の境界(休み・打鍵の間隔・終止の候補・拍節・句の長さの規則)
   performance_analysis/  楽譜と演奏MIDIの対比                  依存: music_io, score_analysis, alignment
     viewer/              元の楽譜と演奏から書き起こした楽譜を並べて表示する GUI
     note_table.py        音符1つを1行とする表(局所テンポ、タイミングのずれ、ベロシティ など)
@@ -114,14 +115,15 @@ python3 scripts/performance/plot_tempo.py bac-inv001-o-p1 bac-inv001-s-p1 bac-in
 python3 scripts/performance/eval_local_tempo.py --split test   # 局所テンポの推定法の比較(docs/local_tempo_evaluation.md)
 python3 scripts/performance/analyze_deviation.py [--dcml <DCML の注釈>]   # 楽譜の位置ごとのずれの分析 -> output/deviation_analysis/(docs/deviation_analysis.md)
 # 表の楽譜分析の列: key 局所の調(大文字=長調、小文字=短調)、roman ローマ数字、function T/S/D、
-#   cadence その位置に到着する終止(PAC/IAC/HC/DC)、beats_to_cadence 次の終止までの四分音符の数、next_cadence 次の終止の種類
+#   cadence その位置に到着する終止(PAC/IAC/HC/DC)、beats_to_cadence 次の終止までの四分音符の数、next_cadence 次の終止の種類、
+#   phrase 句の番号、phrase_pos 句の中の位置(0〜1)、beats_from_phrase_start / beats_to_phrase_end 句の頭から / 次の句の頭までの四分音符の数
 
-# 楽譜分析(調・和声・終止)
+# 楽譜分析(調・和声・終止・句)
 python3 scripts/score/analyze_harmony.py                    # PEDB の全楽譜 -> output/score_analysis/<楽譜名>.harmony.tsv
 python3 scripts/score/analyze_harmony.py 楽譜.xml           # 任意の MusicXML
-#   TSV は人が直せる(値の書き換え・行の追加と削除)。あれば note_table は自動分析より優先して使う。
+#   TSV は人が直せる(値の書き換え・行の追加と削除。句の頭は phrase の列の {)。あれば note_table は自動分析より優先して使う。
 #   人が直したファイル(auto-sha1 の印が合わない)は書き直さない(--overwrite で書き直し、元を .bak に残す)
-python3 scripts/score/eval_harmony.py --dcml <DCML の注釈>  # DCML の注釈との比較(docs/score_analysis_evaluation.md)
+python3 scripts/score/eval_harmony.py --dcml <DCML の注釈>  # DCML の注釈との比較(和声・終止・句の頭。docs/score_analysis_evaluation.md)
 
 python3 -m pytest tests
 ```
