@@ -31,7 +31,6 @@ MIDI から書き起こした楽譜を並べて表示する。違いごとの判
     今の更新時刻と違えば 409(別の画面で保存されている)。保存の前に project.json.bak に1世代前を残す
     (自動保存 auto は照合だけ行い、.bak も MIDI も作らない)
 """
-import concurrent.futures
 import contextlib
 import io
 import json
@@ -49,6 +48,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
 
+from alignment import notation
 from music_io import audio, files, midi, webutil
 from piano_transcribe import onset_check, onset_eval, refine
 from piano_transcribe.annotator import analysis, edits, start, view
@@ -65,7 +65,8 @@ def safe_name(s):
 
 
 # verovio は(プロセスで)最初に使ったスレッドでしか正しく動かないので、楽譜の描画はプロセスで1本のスレッドで行う
-RENDER_THREAD = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+# (演奏の分析アプリ・score_viewer と共有する。alignment/notation.py)
+RENDER_THREAD = notation.RENDER_THREAD
 
 
 class Store:

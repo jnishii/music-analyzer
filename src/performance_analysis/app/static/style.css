@@ -1,0 +1,86 @@
+/* 演奏の分析アプリ。色・文字・帯の作りは採譜 GUI(annotator の style.css)に合わせてある */
+:root {
+  --surface: #fcfcfb;
+  --surface-2: #f3f2ee;
+  --border: #dddcd6;
+  --text: #0b0b0b;
+  --text-2: #52514e;
+  --muted: #8a8983;
+  --model: #2a78d6;
+  --user: #eb6834;
+  --weak: #e34948;
+  --score: #6250d6;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; }
+body {
+  display: flex; flex-direction: column; background: var(--surface); color: var(--text);
+  font: 13px/1.45 "Hiragino Sans", "Noto Sans CJK JP", system-ui, sans-serif;
+}
+header, #toolbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+  padding: 7px 12px; border-bottom: 1px solid var(--border);
+}
+header { background: #fff; }
+header h1 { font-size: 15px; margin: 0 4px 0 0; font-weight: 600; }
+header .ro { font-size: 11px; font-weight: 400; border: 1px solid var(--border); border-radius: 8px; padding: 0 7px; margin-left: 8px; color: var(--text-2); }
+.spacer { flex: 1; }
+#summary { color: var(--text-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+#toolbar { gap: 6px 0; padding: 5px 12px; }
+.tgroup { display: flex; flex-wrap: nowrap; white-space: nowrap; align-items: center; gap: 6px; padding: 0 12px; border-left: 1px solid var(--border); }
+.tgroup:first-child { padding-left: 0; border-left: none; }
+.cap { font-size: 11px; color: var(--muted); }
+.glabel { color: var(--text-2); }
+body.nodata .needs-data { opacity: .4; pointer-events: none; }
+.group { display: flex; align-items: center; gap: 4px; }
+button, select, input[type=text] {
+  font: inherit; color: var(--text); background: #fff; border: 1px solid var(--border);
+  border-radius: 6px; padding: 4px 9px; cursor: pointer;
+}
+input[type=text] { cursor: text; }
+header select { max-width: 340px; }
+button:hover { background: var(--surface-2); }
+button:disabled { color: var(--muted); cursor: default; background: #fff; }
+button.primary { border-color: var(--model); color: var(--model); font-weight: 600; }
+.slider { display: flex; align-items: center; gap: 4px; color: var(--text-2); }
+.slider input { width: 80px; }
+label { color: var(--text-2); user-select: none; }
+label:has(input[type=radio]:disabled) { opacity: .45; }
+.note { color: var(--text-2); font-size: 12px; }
+.legend { display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); font-size: 12px; }
+.grad { display: inline-block; width: 70px; height: 9px; border-radius: 2px;
+        background: linear-gradient(90deg, #2a78d6, #8a8983, #eb6834); }
+.grad.vel { background: linear-gradient(90deg, rgba(98, 80, 214, .18), rgba(98, 80, 214, 1)); }
+.sw { display: inline-block; width: 14px; height: 9px; border-radius: 2px; margin-left: 6px; }
+.sw.pred { width: 3px; background: var(--score); }
+.sw.miss { border: 1.5px dashed var(--weak); }
+.sw.extra { border: 1.5px solid var(--muted); background: #fff; }
+#center { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+#empty { padding: 16px; }
+/* 1段の楽譜。#strip-view の左端はロールの鍵盤の右端(KEYW = 46px)に揃える */
+#strip { position: relative; flex: none; height: 136px; background: #fff; border-bottom: 1px solid var(--border); }
+#strip .strip-label { position: absolute; left: 8px; top: 48px; font-size: 10px; color: var(--text-2); }
+#strip-view { position: absolute; left: 46px; right: 0; top: 0; height: 110px; overflow: hidden; cursor: pointer; }
+#strip-view > svg { position: absolute; top: 0; left: 0; overflow: visible; }
+#strip-links { position: absolute; left: 0; bottom: 0; width: 100%; height: 26px; display: block; pointer-events: none; }
+#strip-view g.note.sel { color: #eb6834; fill: #eb6834; }
+#strip-view g.note.play { color: #2a78d6; fill: #2a78d6; }
+#strip-view g.note:hover { color: #2a78d6; fill: #2a78d6; }
+/* 楽曲分析の帯(annotator の T36 と同じ描き方) */
+#harm { flex: none; background: #fff; border-bottom: 1px solid var(--border); font-size: 12px; }
+#harm .harm-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; padding: 2px 8px; }
+#harm-band { display: block; width: 100%; height: 38px; }
+#harm-none { padding: 3px 8px; border-bottom: 1px solid var(--border); background: #fff; }
+.hbadge { font-size: 11px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--border); color: var(--text-2); }
+.hbadge.edited { color: var(--user); border-color: var(--user); }
+.hbadge.expert { color: var(--score); border-color: var(--score); }
+#roll-wrap { flex: 1; position: relative; min-height: 160px; }
+#roll { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; cursor: grab; }
+#roll.drag { cursor: grabbing; }
+#graph { flex: none; background: #fff; border-top: 1px solid var(--border); }
+#graph .graph-head { display: flex; align-items: center; gap: 10px; padding: 2px 8px; }
+#graph .graph-head select { padding: 1px 6px; }
+#graph-canvas { display: block; width: 100%; height: 130px; }
+#status { padding: 4px 12px; border-top: 1px solid var(--border); color: var(--text-2); font-size: 12px; background: #fff;
+          white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }

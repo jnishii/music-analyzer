@@ -9,7 +9,6 @@
       match 以外は楽譜と自動で対応付ける(performance_analysis/align.py)
 採譜の GUI とはファイル(保存した MIDI)だけでつながる。採譜のコードには依存しない。
 """
-import concurrent.futures
 import glob
 import json
 import os
@@ -34,7 +33,8 @@ class Viewer:
         self.trans = os.path.abspath(trans)
         self.cache = {}
         # verovio は最初に使ったスレッドでしか正しく動かない(別スレッドでは読み込みに失敗する)ので、描画は1本のスレッドで行う
-        self.render_thread = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        # (annotator・演奏の分析アプリと共有する)
+        self.render_thread = notation.RENDER_THREAD
 
     def options(self):
         pedb_perfs = pedb.list_performances(self.root) if os.path.isdir(self.root) else []

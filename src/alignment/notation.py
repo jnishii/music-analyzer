@@ -13,6 +13,8 @@
 
 依存: music21(楽譜の組み立てと MusicXML の書き出し)
 """
+import concurrent.futures
+
 import numpy as np
 
 from music_io import musicxml
@@ -278,6 +280,10 @@ def _m21_name(it, fifths):
     return (flat if fifths < 0 else sharp)[p % 12] + str(p // 12 - 1)
 
 
+# Verovio は最初に使った(読み込んだ)スレッドでしか正しく動かない(別のスレッドでは字形を読めずに描画に失敗する)。
+# 描画はプロセスで1本のこのスレッドから行う(annotator・score_viewer・演奏の分析アプリで共有する。同じプロセスで動かしても壊れないように)
+RENDER_THREAD = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+
 VEROVIO = {'pageWidth': 2100, 'pageHeight': 60000, 'scale': 35, 'adjustPageHeight': True, 'footer': 'none',
            'header': 'none', 'svgAdditionalAttribute': ['measure@n'], 'svgViewBox': True}
 
@@ -294,3 +300,50 @@ def render_svgs(xmls, options=None):
             raise ValueError('楽譜の描画に失敗しました: ' + tk.getLog()[-300:])
         svgs.append(''.join(tk.renderToSVG(p) for p in range(1, tk.getPageCount() + 1)))
     return svgs
+
+
+# 1段の楽譜(時間の軸に沿った帯)の描画。採譜 GUI(annotator)と演奏の分析アプリで共有する(T42 で annotator/score.py から移した)。
+# Verovio の横の間隔(spacingLinear)を、楽譜の幅が
+# 「1秒あたり段の高さの STRIP_RATIO 倍」に近くなるように選ぶ。画面では段の高さを 110px、時間を 120px/秒で
+# 表示するので、既定の拡大率で楽譜と録音の時間の幅がおおよそ揃う(曲の音の密度によらない。annotator と演奏の分析アプリの app.js の STRIP_RATIO と同じ)
+STRIP_RATIO = 120 / 110
+STRIP_OPTIONS = {'breaks': 'none', 'scale': 35, 'footer': 'none', 'header': 'none', 'svgViewBox': True,
+                 'svgAdditionalAttribute': ['measure@n'], 'adjustPageHeight': True, 'adjustPageWidth': True,
+                 'spacingNonLinear': 0.6, 'mnumInterval': 1}   # 小節番号は毎小節(送ると段の始めが見えないので)
+
+
+_strip_spacing = {}   # (楽譜の識別, 長さ) -> 選んだ spacingLinear(照合のたびに探し直さない)
+
+
+def render_strip(xml, seconds, key=None):
+    """改行なしの1段の SVG。seconds は楽譜全体の演奏の長さ(秒)。key は楽譜の識別(同じなら間隔の選び方を使い回す)。
+    注意: Verovio は最初に使ったスレッドでしか正しく動かないので、サーバーでは描画のスレッドから呼ぶこと"""
+    import re
+    import verovio
+    tk = verovio.toolkit()
+
+    def render(lin):
+        # 間隔の設定は読み込みのときに効く(redoLayout では変わらない)ので、そのたびに読み込む
+        tk.setOptions(dict(STRIP_OPTIONS, spacingLinear=lin))
+        if not tk.loadData(xml):
+            raise ValueError('楽譜の描画に失敗しました: ' + tk.getLog()[-300:])
+        svg = tk.renderToSVG(1)
+        w, h = map(float, re.search(r'viewBox="0 0 (\S+) (\S+)"', svg).groups())
+        return svg, w, h
+
+    ck = (key, round(seconds))
+    if ck in _strip_spacing:
+        return render(_strip_spacing[ck])[0]
+    best = (float('inf'), 0.25)
+    if seconds > 0:
+        lo, hi = 0.05, 1.0   # spacingLinear の範囲(Verovio の上限は 1)
+        for _ in range(7):   # 幅は spacingLinear に対しておおむね増えるので二分法で探す
+            mid = (lo + hi) / 2
+            _, w, h = render(mid)
+            best = min(best, (abs(w - seconds * h * STRIP_RATIO), mid))
+            if w < seconds * h * STRIP_RATIO:
+                lo = mid
+            else:
+                hi = mid
+    _strip_spacing[ck] = best[1]
+    return render(best[1])[0]
