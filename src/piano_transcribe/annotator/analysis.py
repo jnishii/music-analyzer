@@ -2,8 +2,9 @@
 
 楽譜分析そのものは score_analysis(harmony.py・phrase.py)が行う。ここは、プロジェクトの楽譜について
 「選べる推定」を集めて画面に渡し、画面での修正を人が直した TSV として書く。
-採譜のパッケージから楽譜分析を使うのはこのファイルだけ(tests/test_dependencies.py の例外)。score_analysis が
-なければ(リポジトリを分けた後など)、画面の分析の帯を出さないだけで、ほかの機能は動く。
+TSV の読み書きは music_io/analysis_tsv.py(T38)。score_analysis を使うのは「自動(auto)と専門家の注釈(expert)を
+その場で求める」ところだけ(tests/test_dependencies.py の例外。T40 で帯を読むだけにして、なくす)。score_analysis が
+なければ(リポジトリを分けた後など)、この 2 つの推定が選べなくなるだけで、TSV の帯と、ほかの機能は動く。
 
 推定(source)の ID
   edited          人の修正(このプロジェクト): <プロジェクト>/harmony.tsv。画面で直すと、ここに書く
@@ -12,7 +13,7 @@
   expert          専門家の注釈(T35。harmony.load_or_analyze が source='expert' を返すとき)
   auto            自作の自動分析(score_analysis/harmony.py。その場で求める)
   method:<名前>   ほかの手法の結果(T34): <分析の置き場所>/methods/<名前>/<楽譜のファイル名>.harmony.tsv
-最初に出すもの(使う順): 人の修正 > 専門家 > 分析の TSV > 自動。<分析の置き場所> の既定は harmony.DEFAULT_DIR(output/score_analysis)
+最初に出すもの(使う順): 人の修正 > 専門家 > 分析の TSV > 自動。<分析の置き場所> の既定は analysis_tsv.DEFAULT_DIR(output/score_analysis)
 
 プロジェクトの TSV と note_table の関係
   画面の修正はプロジェクトの harmony.tsv に残す(プロジェクトの作業ファイル。書くたびに 1 世代前を .bak に)。
@@ -24,6 +25,7 @@ import hashlib
 import os
 import time
 
+from music_io import analysis_tsv as tsv
 from music_io import files, musicxml
 
 EDITED = 'harmony.tsv'
@@ -75,13 +77,11 @@ def score_name(proj):
 
 def shared_path(proj, analysis_dir=None):
     """note_table が読む分析の TSV の場所(楽譜の元のファイル名から)"""
-    harmony = harmony_module()
-    return os.path.normpath(harmony.default_path(score_name(proj), analysis_dir))
+    return os.path.normpath(tsv.default_path(score_name(proj), analysis_dir))
 
 
 def _methods(proj, analysis_dir):
-    harmony = harmony_module()
-    root = os.path.normpath(os.path.join(analysis_dir or harmony.DEFAULT_DIR, 'methods'))
+    root = os.path.normpath(os.path.join(analysis_dir or tsv.DEFAULT_DIR, 'methods'))
     stem = os.path.basename(shared_path(proj, analysis_dir))
     if not os.path.isdir(root):
         return []
@@ -107,13 +107,13 @@ def sources(proj, analysis_dir=None):
     shared = None
     if os.path.exists(sp):
         try:
-            h = harmony.read(sp, tpqn, measures)
+            h = tsv.read(sp, tpqn, measures)
             shared = dict(id='shared', kind={'file': 'auto'}.get(h.source, h.source), path=sp,
                           label=f'分析の TSV({SOURCE_KIND.get(h.source, h.source)}、note_table が使う)')
         except ValueError as e:
             shared = dict(id='shared', kind='error', path=sp, label=f'分析の TSV(読めません: {e})')
-    try:   # 専門家の注釈(T35 の load_or_analyze が返すとき。分析の TSV がない場合)
-        if shared is None:
+    try:   # 専門家の注釈(T35 の load_or_analyze が返すとき。分析の TSV がない場合。推定の側(score_analysis)があるときだけ)
+        if shared is None and harmony is not None:
             h = harmony.load_or_analyze(xml, path=sp)
             if getattr(h, 'source', '') == 'expert':
                 out.append(dict(id='expert', label='専門家の注釈', kind='expert', path=getattr(h, 'path', None)))
@@ -121,7 +121,8 @@ def sources(proj, analysis_dir=None):
         pass
     if shared is not None:
         out.append(shared)
-    out.append(dict(id='auto', label='自動(自作の規則、harmony.py)', kind='auto', path=None))
+    if harmony is not None:
+        out.append(dict(id='auto', label='自動(自作の規則、harmony.py)', kind='auto', path=None))
     for m, p in _methods(proj, analysis_dir):
         out.append(dict(id='method:' + m, label=f'手法: {m}', kind='method', path=p))
     return out   # 並びが使う順: 人の修正 > 専門家 > 分析の TSV > 自動 > ほかの手法
@@ -132,12 +133,14 @@ def load(proj, sid, analysis_dir=None):
     harmony = harmony_module()
     xml = os.path.join(proj, 'score.xml')
     tpqn, _, measures = _score(xml)
+    if sid in ('auto', 'expert') and harmony is None:
+        raise ValueError(f'楽譜分析(score_analysis)がないので使えません: {sid}')
     if sid == 'auto':
         return harmony.analyze(xml)
     if sid == 'edited':
         if not _edited_ok(proj):
             raise ValueError('このプロジェクトの楽譜の人の修正がありません')
-        return harmony.read(os.path.join(proj, EDITED), tpqn, measures)
+        return tsv.read(os.path.join(proj, EDITED), tpqn, measures)
     if sid == 'expert':
         return harmony.load_or_analyze(xml, path=shared_path(proj, analysis_dir))
     if sid == 'shared':
@@ -148,8 +151,8 @@ def load(proj, sid, analysis_dir=None):
         path = None
     if not path or not os.path.exists(path):
         raise ValueError(f'推定がありません: {sid}')
-    h = harmony.read(path, tpqn, measures)
-    if h.phrases is None:   # 句の列のない古い形: 句は自動分析で補う(load_or_analyze と同じ)
+    h = tsv.read(path, tpqn, measures)
+    if h.phrases is None and harmony is not None:   # 句の列のない古い形: 句は自動分析で補う(load_or_analyze と同じ)
         auto = harmony.analyze(xml)
         h.phrases = sorted(round(t * h.tpqn / auto.tpqn) for t in auto.phrases)
         h.phrase_source = 'auto'
@@ -172,7 +175,6 @@ def to_json(h, xml):
     句の頭が和音の途中にあれば、そこで和音を 2 つに分ける(画面とファイルで句の頭を行の頭として扱うため)"""
     tpqn, _, measures = _score(xml)
     ph = sorted({round(p, 6) for p in (h.phrase_starts() or [])})
-    harmony = harmony_module()
     segs = []
     for s in h.segs:
         a, b = s['start'] / h.tpqn, s['end'] / h.tpqn
@@ -181,7 +183,7 @@ def to_json(h, xml):
             mi = _measure_at(measures, x, tpqn)
             m = measures[mi]
             segs.append(dict(q=x, end=y, mi=mi, bar=str(m['number']), beat=round(x - m['start'] / tpqn + 1, 4),
-                             key=harmony.key_name(*s['key']) if s['key'] else '', roman=s['roman'] or '',
+                             key=tsv.key_name(*s['key']) if s['key'] else '', roman=s['roman'] or '',
                              function=s['function'] or '', cadence=s['cadence'] if k == 0 else '',
                              phrase=any(abs(p - x) < 1e-6 for p in ph)))
     return dict(segs=segs, phrases=ph, phrase_source=h.phrase_source, source=h.source)
@@ -200,8 +202,6 @@ def score_info(xml):
 
 def get(proj, sid=None, compare=None, analysis_dir=None):
     """画面の分析の帯の中身: 選べる推定・選んだ推定(と比べる推定)の和音の並び・小節・音の始まり"""
-    if harmony_module() is None:
-        return dict(available=False, reason='楽譜分析(score_analysis)がありません')
     xml = os.path.join(proj, 'score.xml')
     if not os.path.exists(xml):
         return dict(available=False, reason='楽譜が指定されていません')
@@ -237,17 +237,16 @@ def _rows(body, xml):
 
 def build_text(proj, rows, base_label=''):
     """画面の行から、人が直した TSV の文字列を作る(読めない値は ValueError)"""
-    harmony = harmony_module()
     xml = os.path.join(proj, 'score.xml')
     tpqn, _, measures = _score(xml)
     if not rows:
         raise ValueError('和音が 1 つもありません')
-    h = harmony.from_rows(_rows(rows, xml), tpqn, measures, columns=harmony.COLUMNS)
+    h = tsv.from_rows(_rows(rows, xml), tpqn, measures, columns=tsv.COLUMNS)
     notes = [f'楽譜: {score_name(proj)}', f'score-sha1: {_sha1_file(xml)}',
              f'annotator で修正: {time.strftime("%Y-%m-%d %H:%M:%S")}']
     if base_label:
         notes.insert(0, f'元にした推定: {base_label}')
-    return harmony.to_text(h, edited=True, notes=notes)
+    return tsv.to_text(h, edited=True, notes=notes)
 
 
 def save(proj, body):
@@ -268,16 +267,15 @@ def save(proj, body):
 def export(proj, body, analysis_dir=None):
     """人の修正を note_table が読む場所(shared_path)へ書き出す。すでにあれば overwrite のときだけ置き換え、
     人が直したファイルなら前のものを .bak に残す"""
-    harmony = harmony_module()
     if not _edited_ok(proj):
         raise ValueError('書き出す人の修正がありません(帯で直すと作られます)')
     path = shared_path(proj, analysis_dir)
     text = open(os.path.join(proj, EDITED), encoding='utf-8').read()
     if os.path.exists(path):
         if not body.get('overwrite'):
-            kind = '人が直したファイル' if harmony.is_edited(path) else '自動の出力'
+            kind = '人が直したファイル' if tsv.is_edited(path) else '自動の出力'
             raise files.FileExists(path, f'分析の TSV がすでにあります({kind})', suggestion=None)
-        if harmony.is_edited(path):
+        if tsv.is_edited(path):
             files.backup(path)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     files.write_text(path, text, overwrite=True)

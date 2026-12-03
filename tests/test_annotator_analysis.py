@@ -7,7 +7,7 @@ import shutil
 
 import pytest
 
-from music_io import musicxml
+from music_io import analysis_tsv, musicxml
 from piano_transcribe.annotator import analysis
 from score_analysis import harmony
 from test_annotator_server import annotator_server, make_project  # noqa: F401 (fixture)
@@ -33,7 +33,7 @@ def _seg(data, bar, beat=1):
 
 @pytest.fixture
 def srv(annotator_server, proj, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(harmony, 'DEFAULT_DIR', proj[1])   # 分析の置き場所を検査の中に
+    monkeypatch.setattr(analysis_tsv, 'DEFAULT_DIR', proj[1])   # 分析の置き場所を検査の中に
     return annotator_server
 
 
