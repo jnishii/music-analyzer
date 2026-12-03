@@ -1364,7 +1364,7 @@ SCRIPT_DIRS に dev_dashboard / scripts/dev を足す)。起動 scripts/dev/dev_
 - [x] docs/development/overview.md(このアプリの概要。ほかの概要と同じ見出し)と docs/README.md の一覧・状況の表、README の使い方
 
 作業記録
-- 2026-12-03 完了(Opus)。src/dev_dashboard(読み取りは sources.py、画面の中身は dashboard.py、Markdown の変換は markdown.py、画面は static/)、
+- 2026-12-03 完了(Opus、4ff14a0)。src/dev_dashboard(読み取りは sources.py、画面の中身は dashboard.py、Markdown の変換は markdown.py、画面は static/)、
   scripts/dev/dev_app.py、make dev(8769)。依存は music_io だけ(test_dependencies に dev_dashboard と scripts/dev を足した)。書き込みの API は server.py の post_routes に足す形(T46)
 - 候補: 予定・検討中・作業中の機能、作業記録の「残した問題」(文ごと)、概要の 5・6(子の項目は親の頭を付けて 1 つずつ)、CLAUDE.md の候補、未着手・作業中・保留のタスク。
   ID は出どころと、本文を正規化した頭の 24 文字(数字・記号・空白・リンクの先を除く)の SHA-1。タスクは task-<ID>。「判断が要る」は決まった言葉(dashboard.JUDGE_WORDS)
