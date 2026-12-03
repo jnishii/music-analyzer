@@ -7,6 +7,9 @@
   score_analysis       -> music_io
   performance_analysis -> music_io, score_analysis, alignment
 scripts/ の下のフォルダも、対応するパッケージと同じ規則に従う。
+
+例外(EXCEPTIONS): 採譜 GUI の楽譜分析の帯(T36、piano_transcribe/annotator/analysis.py)だけは score_analysis を使う。
+関数の中で読み込み、score_analysis がなければ帯を出さないだけで、ほかは動く(任意の依存)。
 """
 import ast
 import pathlib
@@ -21,6 +24,7 @@ ALLOWED = {
     'performance_analysis': {'music_io', 'score_analysis', 'alignment'},
 }
 SCRIPT_DIRS = {'transcribe': 'piano_transcribe', 'score': 'score_analysis', 'performance': 'performance_analysis'}
+EXCEPTIONS = {'src/piano_transcribe/annotator/analysis.py': {'score_analysis'}}
 
 
 def imported_packages(path):
@@ -37,7 +41,7 @@ def imported_packages(path):
 def check(files, pkg):
     bad = []
     for f in files:
-        extra = imported_packages(f) - ALLOWED[pkg] - {pkg}
+        extra = imported_packages(f) - ALLOWED[pkg] - {pkg} - EXCEPTIONS.get(f.relative_to(ROOT).as_posix(), set())
         if extra:
             bad.append(f'{f.relative_to(ROOT)} -> {sorted(extra)}')
     return bad

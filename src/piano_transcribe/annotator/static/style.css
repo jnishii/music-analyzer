@@ -309,3 +309,20 @@ footer { padding: 5px 12px; border-top: 1px solid var(--border); color: var(--te
 
 /* おすすめの判定(録音に手がかりのない抜けでは「演奏どおり」) */
 #diff-detail .acts button.rec { border: 2px solid #2f7d32; font-weight: bold; }
+/* 楽譜分析の帯(T36)。#harm-band の左端の KEYW(46px)は段の名前、その右がピアノロールと同じ時間の軸 */
+#harm { flex: none; background: #fff; border-bottom: 1px solid var(--border); font-size: 12px; }
+#harm[hidden] { display: none; }
+#harm .harm-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; padding: 2px 8px; }
+#harm .harm-head label { display: flex; align-items: center; gap: 4px; color: var(--text-2); }
+#harm .harm-head select { max-width: 300px; }
+#harm .spacer { flex: 1; }
+#harm-band { display: block; width: 100%; height: 38px; cursor: pointer; }
+#harm-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px; padding: 3px 8px; border-top: 1px dashed var(--border); background: #fcfcfb; }
+#harm-edit[hidden] { display: none; }
+#harm-edit label { display: flex; align-items: center; gap: 4px; }
+#harm-edit .sep { width: 1px; height: 16px; background: var(--border); }
+#harm-pos { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.hbadge { font-size: 11px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--border); color: var(--text-2); white-space: nowrap; }
+.hbadge.edited { color: #eb6834; border-color: #eb6834; }
+.hbadge.expert { color: #1baf7a; border-color: #1baf7a; }
+.hbadge.auto, .hbadge.method { color: #2a78d6; border-color: #2a78d6; }

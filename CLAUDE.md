@@ -16,6 +16,7 @@
   そのため src/ の下でパッケージを分け、依存の向きを限っている(tests/test_dependencies.py で検査)
   - music_io(共通の入出力) <- alignment(楽譜と演奏の対応付け) <- piano_transcribe / performance_analysis
   - score_analysis(楽譜分析: 和声・構造)は music_io だけに依存し、performance_analysis が使う。採譜は楽譜分析を使わない
+    (例外: annotator の和声・句の帯 piano_transcribe/annotator/analysis.py だけが任意の依存として使う。なければ帯を出さない。T36)
   - 「楽譜を手がかりにした採譜」(統合 GUI)は採譜の側(piano_transcribe/annotator)。楽譜分析とは別の工程
   - performance_analysis は採譜のコードに依存せず、MIDI ファイルで受け取る
   - scripts/ も同じ単位(transcribe/, performance/, 今後 score/)に分ける

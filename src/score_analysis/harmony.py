@@ -667,13 +667,22 @@ def _sha1(body):
     return hashlib.sha1(body.encode('utf-8')).hexdigest()
 
 
-def to_text(h):
+AUTO_LINE = '# 自動分析(score_analysis/harmony.py)の結果。このファイルがあれば、自動分析より優先して使う\n'
+EDITED_LINE = '# 人が直したファイル(auto-sha1 の印を付けないので、自動分析では上書きしない)。このファイルがあれば、自動分析より優先して使う\n'
+
+
+def to_text(h, edited=False, notes=()):
+    """TSV の文字列。edited なら「人が直したファイル」として書く(auto-sha1 の印を付けないので is_edited が真になり、
+    自動では上書きされない)。notes は頭に足す注記の行(# は付けなくてよい。例: どの推定を元に直したか)"""
     body = _body(h)
-    head = HEADER
-    if getattr(h, 'expert', None):
-        head = head.replace('# 自動分析(score_analysis/harmony.py)の結果。',
-                            '# 専門家の注釈から作った分析(score_analysis/expert.py)。') + f'# expert: {h.expert}\n'
-    return head + f'# auto-sha1: {_sha1(body)}\n' + body
+    head = HEADER.replace(AUTO_LINE, EDITED_LINE) if edited else HEADER
+    if getattr(h, 'expert', None):   # 専門家の注釈から作った分析(人が直しても、元の注釈の名前は残す。T35)
+        if not edited:
+            head = head.replace('# 自動分析(score_analysis/harmony.py)の結果。',
+                                '# 専門家の注釈から作った分析(score_analysis/expert.py)。')
+        head += f'# expert: {h.expert}\n'
+    head += ''.join(f'# {x}\n' for x in notes)
+    return head + ('' if edited else f'# auto-sha1: {_sha1(body)}\n') + body
 
 
 def write(h, path, overwrite=False):
@@ -722,20 +731,36 @@ def is_edited(path):
 
 def read(path, tpqn, measures):
     """TSV を読んで Harmony にする。measures: musicxml.read の小節(bar・beat を位置にするため)"""
-    if tpqn % 2:   # 八分音符の位置を整数の tick で表せるように(analyze_score と同じ)
-        measures = [dict(m, start=m['start'] * 2, length=m['length'] * 2) for m in measures]
-        tpqn *= 2
     mark, body = _split(path)
     lines = body.splitlines()
     head = [c.strip() for c in lines[0].split('\t')]
+    rows = [dict(zip(head, [x.strip() for x in line.split('\t')]), _line=k) for k, line in enumerate(lines[1:], 2)]
+    origin = _expert_of(path)
+    source = 'edited' if mark != _sha1(body) else 'expert' if origin else 'file'
+    h = from_rows(rows, tpqn, measures, source=source, path=path, columns=head)
+    h.expert = origin
+    return h
+
+
+def from_rows(rows, tpqn, measures, source='edited', path=None, columns=None):
+    """行(列名 -> 文字列の dict。TSV の 1 行と同じ列: bar, beat, pos, key, roman, function, cadence, phrase)から
+    Harmony を作る。read と、画面での修正(annotator)が使う。
+    columns: 列名の並び(省くと行の列名の和)。phrase の列がなければ句は None(古い形のファイル。load_or_analyze が補う)。
+    行の _line は誤りの知らせに出す行番号(省くと 1 からの並びの番号)"""
+    if tpqn % 2:   # 八分音符の位置を整数の tick で表せるように(analyze_score と同じ)
+        measures = [dict(m, start=m['start'] * 2, length=m['length'] * 2) for m in measures]
+        tpqn *= 2
+    where = path or '修正'
+    head = list(columns) if columns is not None else sorted({k for r in rows for k in r if k != '_line'})
     if 'key' not in head or 'roman' not in head:
-        raise ValueError(f'列 key と roman が必要です: {path}')
+        raise ValueError(f'列 key と roman が必要です: {where}')
     by_num = {}
     for m in measures:
         by_num.setdefault(str(m['number']), m)
-    rows = []
-    for k, line in enumerate(lines[1:], 2):
-        c = dict(zip(head, [x.strip() for x in line.split('\t')]))
+    parsed = []
+    for i, c in enumerate(rows):
+        k = c.get('_line', i + 1)
+        c = {a: '' if b is None else str(b).strip() for a, b in c.items() if a != '_line'}
         bar = c.get('bar', '')
         try:
             if bar:
@@ -745,31 +770,27 @@ def read(path, tpqn, measures):
             else:
                 start = round(float(c['pos']) * tpqn)
         except (ValueError, KeyError) as e:
-            raise ValueError(f'{path} の {k} 行目の位置が読めません: {e}')
-        rows.append((start, k, c, bar))
-    rows.sort(key=lambda r: (r[0], r[1]))
+            raise ValueError(f'{where} の {k} 行目の位置が読めません: {e}')
+        parsed.append((start, k, c, bar))
+    parsed.sort(key=lambda r: (r[0], r[1]))
     segs, key, roman = [], None, ''
-    for i, (start, k, c, bar) in enumerate(rows):
+    for i, (start, k, c, bar) in enumerate(parsed):
         if c.get('key'):
             key = parse_key(c['key'])
             if key is None:
-                raise ValueError(f'{path} の {k} 行目の調が読めません: {c["key"]}')
+                raise ValueError(f'{where} の {k} 行目の調が読めません: {c["key"]}')
         if c.get('roman'):
             roman = c['roman']
         fn = c.get('function') or (function_of(roman, *key) if key else '')
         m = by_num.get(bar) or max((x for x in measures if x['start'] <= start), key=lambda x: x['start'],
                                    default=measures[0])
-        end = rows[i + 1][0] if i + 1 < len(rows) else measures[-1]['start'] + measures[-1]['length']
+        end = parsed[i + 1][0] if i + 1 < len(parsed) else measures[-1]['start'] + measures[-1]['length']
         cad = c.get('cadence', '').upper()
         segs.append(dict(start=start, end=end, bar=m['number'], beat=(start - m['start']) / tpqn + 1, key=key,
                          roman=roman, function=fn, cadence=cad, chord=None, bass=None))
     # 句の頭(phrase の列が空でない行)。列のない古いファイルは None(load_or_analyze が自動分析で補う)
-    phrases = sorted({start for start, _, c, _ in rows if c.get('phrase')}) if 'phrase' in head else None
-    origin = _expert_of(path)
-    source = 'edited' if mark != _sha1(body) else 'expert' if origin else 'file'
-    h = Harmony(tpqn, segs, source=source, path=path, phrases=phrases)
-    h.expert = origin
-    return h
+    phrases = sorted({start for start, _, c, _ in parsed if c.get('phrase')}) if 'phrase' in head else None
+    return Harmony(tpqn, segs, source=source, path=path, phrases=phrases)
 
 
 def load_or_analyze(xml_path, path=None, out_dir=None, expert_dir=None):
