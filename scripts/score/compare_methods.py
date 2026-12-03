@@ -18,7 +18,7 @@
   そのため「完全」(七の和音の種類と最低音)は出さない
 DEV / TEST の分け方は eval_harmony.py と同じ。手法の調整には DEV だけを使い、TEST を見て調整しないこと。
 注意: 外部の学習済みの手法は、DCML の注釈(モーツァルトのソナタ、ベートーヴェンのソナタの第 1 楽章 = BPS など)で学習していることがある。
-  TEST の曲がその学習データに入っていれば、その手法の数字は高く出る(docs/score_analysis_methods.md)
+  TEST の曲がその学習データに入っていれば、その手法の数字は高く出る(docs/score_analysis/methods.md)
 """
 import argparse
 import glob

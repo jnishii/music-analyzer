@@ -26,7 +26,7 @@
    P['cad_phrase'] = True にすると、終止を句の終わり(次の句の頭の前 1 小節と 1 拍)にある候補のうち点数の余裕が最も大きいもの
    1 つだけにする(しきい値は 1 点ゆるめる。句の途中の V -> I は終止にしない。次の句の頭にちょうど到着する V -> I は、
    ほかに候補がないときだけ採る)。ただし TEST では T31 の決め方より悪かったので、既定にはしていない
-   (docs/score_analysis_evaluation.md)
+   (docs/score_analysis/evaluation.md)
 """
 import functools
 import os
@@ -63,7 +63,7 @@ DEGREE_MINOR = {0: 'I', 2: 'II', 3: 'III', 5: 'IV', 7: 'V', 8: 'VI', 10: 'VII', 
 CHROMATIC_MAJOR = {1: 'bII', 3: 'bIII', 6: '#IV', 8: 'bVI', 10: 'bVII'}
 CHROMATIC_MINOR = {1: 'bII', 4: '#III', 6: '#IV', 9: '#VI'}
 
-# 重み(調整は bet-snt008-2 とインヴェンション1番の目視だけで行った。docs/score_analysis_evaluation.md)
+# 重み(調整は bet-snt008-2 とインヴェンション1番の目視だけで行った。docs/score_analysis/evaluation.md)
 P = dict(key_scale=12.0, key_change=8.0, key_dist=1.0, key_sig=0.05,
          outside=0.6, miss_root=0.3, miss_third=0.2, miss_fifth=0.05, seventh=0.15, bass_root=0.15, bass_tone=0.05,
          diatonic=0.12, applied=0.06, change=(0.35, 0.2, 0.08, 0.02), fifth_down=0.04,

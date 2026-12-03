@@ -6,7 +6,7 @@
   --source midi   同時記録MIDIを楽譜と自動で対応付ける(performance_analysis/align.py)
   --source kong   採譜モデルの出力(<trans>/kong/<演奏名>.npz)を楽譜と自動で対応付ける。録音 -> 表 の全自動
   --tempo         局所テンポの推定法。adaptive(既定)は曲末・フェルマータで区切り、テンポが急に変わる所だけ窓を狭める。
-                  fixed は 2026-12 までの方法(前後 --half 拍の固定の窓)。比較は docs/local_tempo_evaluation.md
+                  fixed は 2026-12 までの方法(前後 --half 拍の固定の窓)。比較は docs/performance/local_tempo_evaluation.md
 楽譜分析の列(key, roman, function, cadence, beats_to_cadence, next_cadence)は、output/score_analysis/<楽譜の名前>.harmony.tsv
 (scripts/score/analyze_harmony.py が書き、人が直せる)があればそれを、なければ自動分析を使う
 出力: <out>/notes/<演奏名>.csv, <out>/all_notes.csv, <out>/summary.csv

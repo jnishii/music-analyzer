@@ -20,7 +20,7 @@
 句の頭: DCML の phraseend の { と }{ の位置と、一対一の対応で 1 拍以内(付点四分・二分の拍子はその長さ)なら一致。1 小節以内も出す。
   曲の最初の音から 1 拍以内と、最後の音の始まりより後の句の頭は数えない
 --phrase-cadence を付けると、終止を句の境界を使って選ぶ(T32 の試み。既定は T31 の決め方。句の頭の数字は同じ)
-調整に使ったのは DEV の曲だけ。TEST の数字は調整に使っていない(T32 の手順は docs/score_analysis_evaluation.md)
+調整に使ったのは DEV の曲だけ。TEST の数字は調整に使っていない(T32 の手順は docs/score_analysis/evaluation.md)
 """
 import argparse
 import glob

@@ -49,24 +49,24 @@
   - 高解像度ピアノ採譜モデル(Kong ら、kong.py)が圧倒的に良い: 音符F1 0.96、発音誤差の中央値 約2ms、
     ベロシティ相関 0.88(絶対値は線形補正が必要、補正後の平均絶対誤差 約6)、ペダルF1 0.88。今後の録音のMIDI化はこれを基本にする
   - Kong の離鍵は「音が止んだ時刻」(ペダルで伸びた音の終わり)。MIDI の離鍵(鍵を離した時刻)とは別物
-  - 詳しい評価は docs/kong_evaluation.md。打鍵は中央値 1.8ms、和音内の時間差も相関 0.79。抜けた音は弱い音に集中、
+  - 詳しい評価は docs/transcription/kong_evaluation.md。打鍵は中央値 1.8ms、和音内の時間差も相関 0.79。抜けた音は弱い音に集中、
     余分な音の6割は再検出と倍音。ペダルを離していれば離鍵も約10ms。ベロシティは演奏内の相関 0.89、音高を入れた補正で平均絶対誤差 5.2
   - 楽譜情報つきの自作方式(guided.py)は、調整に使った8演奏以外では中央値 約15ms、11演奏で DTW が全体として外れる
   - 組み合わせ(hybrid、guided.assign_draft): Kong の音を guided の予測時刻の近くで楽譜に割り当てる。
     guided の外れをそのまま引き継ぐので、抜けた音の検出には使えない
-- 演奏MIDIと楽譜の対応付け(performance_analysis/align.py、詳細は docs/alignment_evaluation.md)
+- 演奏MIDIと楽譜の対応付け(performance_analysis/align.py、詳細は docs/performance/alignment_evaluation.md)
   - 楽譜音の対応の正解率: 同時記録MIDI 99.2%、Kong の出力 98.6%(TEST。ただし TEST を見て DTW を1度直した後。最初は 97.1% / 96.6%)
   - 全自動(録音 -> Kong -> 対応付け -> 表)の表は、人手の match からの表と 局所テンポ 相関 0.999、タイミングのずれ 0.945(中央値 2ms)、
     velocity_z 0.888。音の長さの比だけは使えない(Kong の離鍵)
   - 調整は DEV_PIECES(scripts/performance/eval_alignment.py)の7曲だけ。TEST を見て直すのは避ける
   - match ファイルの装飾の音の主(対応状態 0)の決め方は一定しない。装飾の音のラベルの正解率は 8 割程度
-- 局所テンポ(2026-12-03 改良、performance_analysis/tempo.py、docs/local_tempo_evaluation.md): 前後4拍の局所線形回帰を基本に、
+- 局所テンポ(2026-12-03 改良、performance_analysis/tempo.py、docs/performance/local_tempo_evaluation.md): 前後4拍の局所線形回帰を基本に、
   最後の出来事とフェルマータの次で区切り、偏りの大きい所だけ窓を狭める(adaptive、既定)。TEST で曲末の |ずれ| 85 -> 43ms、
   フェルマータの前の偏り −279 -> +5ms、本体は 95.5% の音で 10ms 未満の変化。以前の方法は --tempo fixed。
   最後の音の timing_dev は「手前のテンポを延ばした時刻からの遅れ」。楽譜にない長い間では区切らない
 
 - 楽譜分析の列(2026-12-03): 楽譜上の役割(music_io/roles.py。和音の中の位置 chord_role・同時の数 chord_size・staff_role)と、
-  調・和声・終止(score_analysis/harmony.py、docs/score_analysis_evaluation.md。key/roman/function/cadence/beats_to_cadence/next_cadence)。
+  調・和声・終止(score_analysis/harmony.py、docs/score_analysis/evaluation.md。key/roman/function/cadence/beats_to_cadence/next_cadence)。
   和声の自動分析は DCML の注釈との比較で TEST の調 70%・ローマ数字 53%・終止の適合率 42%・再現率 55% と誤りが多い。
   結果は output/score_analysis/<楽譜名>.harmony.tsv に書き、人が直したファイル(auto-sha1 が合わない)を優先し、上書きしない。
   分析に使う曲は人が確かめる前提。DCML の注釈は CC BY-NC-SA で、リポジトリに入れない
@@ -94,7 +94,7 @@
     (見落とした 2,767 音で相関 0.78 対 0.57、手がかりのない音でも 0.76)。発音時刻の詰め直しは手がかりのある音で誤差 19.9 -> 9.1ms
   - 論文用の方法の記述は Claude Docs「ピアノ録音からのオンセットとベロシティの推定(方法の記述・草稿)」
 
-- 採譜 GUI の拡張(2026-11-30〜12-02、工程表 docs/annotator_plan.md の T01〜T16 はすべて完了。各タスクの判断と未確認の点は工程表の作業記録)
+- 採譜 GUI の拡張(2026-11-30〜12-02、工程表 docs/development/plan.md の T01〜T16 はすべて完了。各タスクの判断と未確認の点は工程表の作業記録)
   - 入口: WAV 以外の録音(ffmpeg で PCM 24bit に変換。音量は変えない)、.mxl、ファイルの選択画面(--dir)、既存の MIDI を出発点にする
     (録音とのずれをモデルの発音時刻との対応で推定して補正を選ぶ。PEDB で +31ms)。同じ録音は SHA-1 で判定(source.json)
   - 修正: ペダルの編集と再調整、採譜し直す(しきい値だけなら model.npz の出力から決め直す。人の修正は retranscribe.py の規則で引き継ぐ)、
@@ -115,12 +115,12 @@
 - 採譜 GUI の続き(2026-12-02〜03、T17〜T28)
   - 1段の楽譜(波形・ピアノロールのすぐ上、音符単位の対応の線)、再生中の音符の強調、小節線、縦の拡大、波形の dB 表示、割れた音をつなぐ
   - 採譜の高速化: MPS・CUDA では区間をまとめてモデルに通す(kong.py、Mac で 48.5 -> 20.1 秒、結果は同じ)
-  - 提案の精度の評価(docs/missing_recovery_evaluation.md、extra_removal_evaluation.md):
+  - 提案の精度の評価(docs/transcription/missing_recovery_evaluation.md、extra_removal_evaluation.md):
     - 余分な音を消すのが正しいかは、その位置の発音の出力の山(peak)でほぼ決まる(AUC 0.93)。peak < 0.7 は 98% 正しい、≥ 0.9 は 93% が本物。
       後ろの音とつなぐのは消すより悪い。提案の信頼度はこの段の正しさにした
     - 抜けの候補の半分は奏者が弾いていない楽譜の音(主に和音の内声)で、録音の手がかりを組み合わせても改善は小さい(AUC 0.74 -> 0.77)。
       手がかりのない抜けは「演奏どおり」を勧める。まとめて当てはめるのは信頼度 0.9 以上だけ
-  - ベロシティの役割ごとの偏り(docs/velocity_role_evaluation.md): 偏りは小さく、役割での補正は旋律と伴奏の差を出しすぎるので入れない。
+  - ベロシティの役割ごとの偏り(docs/transcription/velocity_role_evaluation.md): 偏りは小さく、役割での補正は旋律と伴奏の差を出しすぎるので入れない。
     補正なしの velocity_z で旋律−伴奏の差は平均 0.98 倍、和音ごとの差は傾き 0.8(効果の大きさが約 0.8 倍に小さく出る)
 
 - 3つのアプリへの分離(2026-12-03、T38〜T42。工程表の「3つのアプリへの分離」)
@@ -132,16 +132,16 @@
   - アプリどうしはファイルだけでつなぐ: 演奏 MIDI と、楽譜ごとの分析の TSV(output/score_analysis/<楽譜名>.harmony.tsv。和声・調・終止・句。
     読み書きは music_io/analysis_tsv.py)。score_viewer(楽譜と書き起こしの比較)は今のまま残す
   - Verovio の描画スレッドは alignment/notation.py の RENDER_THREAD を全アプリで共有する(別のスレッドだと同じプロセスで後から描く方が失敗する)
-  - 既存手法の調査(docs/score_analysis_methods.md): 和声・調・句の比較表、LBDM・music21 を試した(自作より低い)。外部の手法(AnalysisGNN など)は未試用
+  - 既存手法の調査(docs/score_analysis/methods.md): 和声・調・句の比較表、LBDM・music21 を試した(自作より低い)。外部の手法(AnalysisGNN など)は未試用
 
 ## 次の作業の候補
 
-採譜 GUI(annotator)の拡張は docs/annotator_plan.md の工程表で進める(進み具合の正本。作業の前に読み、終えたら同じコミットで更新する)。
+採譜 GUI(annotator)の拡張は docs/development/plan.md の工程表で進める(進み具合の正本。作業の前に読み、終えたら同じコミットで更新する)。
 T01〜T42 は完了(楽譜分析・演奏の分析のアプリも同じ工程表で管理している)。続きの作業も、工程表にタスクを足して同じ形で進める。
 
 1. 演奏の分析アプリのグラフ・複数の演奏の重ね描き・分析の画面(T43、内容は検討中)。楽曲分析アプリの手法の管理とリズムの情報(T44)
 2. 楽譜分析の続き: 分析に使う曲の TSV を楽曲分析アプリで人が確かめる。外部の手法(AnalysisGNN、AugmentedNet)を試すか。
-   次の比較の評価データ(PEDB にない DCML の曲)。目的 3 の分析(docs/deviation_analysis.md)のやり直し
+   次の比較の評価データ(PEDB にない DCML の曲)。目的 3 の分析(docs/performance/deviation_analysis.md)のやり直し
 3. 採譜の改善の残り: ペダル中の離鍵(楽譜の音価とテンポからの事前の予測)、追加学習(修正の記録がたまってから)
 4. 統合 GUI の拡張: ピアノの音源での再生(合成音はペダルを反映しない)、ペダルの修正の件数を meta.json に入れる、
    判定の履歴(楽譜を差し替えたとき)を画面で見る、提案の精度の改善(重なる音を分離する NMF など)。

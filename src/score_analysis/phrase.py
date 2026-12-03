@@ -22,7 +22,7 @@ import math
 
 import numpy as np
 
-# 重み(調整は bet-snt008-2 だけで行った。docs/score_analysis_evaluation.md)
+# 重み(調整は bet-snt008-2 だけで行った。docs/score_analysis/evaluation.md)
 P = dict(rest=1.0, ioi=1.0, leap=0.3, fermata=1.5, silence=0.5, cadence=1.5, meter=0.5, repeat=1.0, motif=4,
          boundary=1.5, length=2.0, short=2.0, max_bars=32)
 

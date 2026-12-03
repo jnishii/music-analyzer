@@ -4,7 +4,7 @@
 
 使い方と処理の概要は README の「採譜の確認・修正(GUI)」。ここは細かい決まり・ファイルの形・API をまとめる。
 コードは `src/piano_transcribe/annotator/`(サーバー `server.py`、画面 `static/`)、起動は `scripts/transcribe/annotator.py`。
-拡張の経緯と各タスクの判断は `docs/annotator_plan.md` の作業記録。
+拡張の経緯と各タスクの判断は `docs/development/plan.md` の作業記録。
 
 ## 起動のオプション
 
@@ -231,11 +231,11 @@ project.json の `judgments_history`(`{score_name, replaced_at, judgments}` の�
 
 信頼度は、PEDB の TEST での「その段の提案が正しかった割合」で、理由の欄に出す。
 
-- 余分な音(docs/extra_removal_evaluation.md): 種類(再検出・倍音・その他)ではほとんど分けられず、その音の位置の発音の出力の山
+- 余分な音(docs/transcription/extra_removal_evaluation.md): 種類(再検出・倍音・その他)ではほとんど分けられず、その音の位置の発音の出力の山
   (peak、±30ms)で決まる。peak < 0.7 は消すのが 98.3% 正しい、0.7〜0.8 は 87%、0.8〜0.9 は 49%。peak ≥ 0.9 は 93% が本物なので
   提案しない(理由の欄に「本物の可能性が高い」)。直前の同じ音が 30ms 以内に終わっていれば、消す代わりに「前の音とつなぐ」
   (ペダル中の音の終わりの誤差 602ms -> 18ms)。後ろの音とつなぐ提案はしない(発音を余分な音の早い時刻に変えてしまう)
-- 抜けた音(docs/missing_recovery_evaluation.md): 予測時刻 ±100ms の発音の手がかり e の段で、足すのが正しかった割合は
+- 抜けた音(docs/transcription/missing_recovery_evaluation.md): 予測時刻 ±100ms の発音の手がかり e の段で、足すのが正しかった割合は
   e < 0.02 が約 30%、0.02〜0.05 が 59%、0.05〜0.1 が 68%、0.1 以上が 75%。抜けの候補の半分は奏者が弾いていない音(主に和音の内声)。
   足す音のベロシティは、手がかりがなくても予測時刻のモデルの出力で読む(方法 A)。
   理由の欄に、楽譜の和音の内声(同じ時刻の楽譜の音が 3 つ以上で最高音・最低音でない)と、同じ音高の音が鳴っている途中を出す

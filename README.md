@@ -41,17 +41,15 @@ scripts/
   transcribe/            annotator.py, eval_transcription.py, report_kong.py, transcribe_to_midi.py, save_kong_frames.py,
                          eval_added_velocity.py, eval_refine_onset.py, eval_score_autofix.py, eval_onset_methods.py,
                          eval_velocity_role.py
-docs/
-  kong_evaluation.md     採譜モデルの詳しい評価(打鍵・離鍵・ベロシティ・ペダル)と改善の検討
-  alignment_evaluation.md  演奏MIDIと楽譜の対応付けの評価、全自動の表と人手の表の比較
-  local_tempo_evaluation.md  局所テンポの推定法の比較(タイミングのずれとテンポの分け方の基準)
-  score_analysis_evaluation.md  調・和声・終止の自動分析の方法と評価(DCML の注釈との比較)、誤りの傾向
-  score_analysis_methods.md     和声・調・終止・句の推定の既存手法の調査(比較表・推奨)と、手法を比べる仕組み・楽曲分析アプリ
-  deviation_analysis.md  目的 3 の最初の分析: 楽譜のどこ(終止・和声・和音の中の位置)でタイミングとベロシティのずれが起きるか
   performance/           performance_app.py, score_viewer.py, make_note_tables.py, align_midi.py, eval_alignment.py, compare_note_tables.py,
                          check_musicxml.py, plot_tempo.py, eval_local_tempo.py, analyze_deviation.py
   score/                 analysis_app.py, analyze_harmony.py, eval_harmony.py, list_expert.py, method_tsv.py, compare_methods.py,
                          baseline_methods.py(物差しの手法: LBDM と music21)
+docs/                    文書。分類と一覧は docs/README.md
+  development/           工程表(plan.md)
+  transcription/         採譜(annotator)の仕様と、採譜モデル・提案の評価
+  score_analysis/        楽曲分析(和声・調・終止・句)の方法・評価・既存手法の調査、楽曲分析アプリの仕様
+  performance/           対応付け・局所テンポの評価、目的 3 の分析
 tests/
   test_dependencies.py   上の依存の向きが守られているかの検査
 ```
@@ -131,8 +129,8 @@ python3 scripts/performance/compare_note_tables.py output/note_tables_kong  # �
 python3 scripts/performance/plot_tempo.py bac-inv001-o-p1 bac-inv001-s-p1 bac-inv001-o-p2 bac-inv001-s-p2
 # 表の楽譜上の役割の列(装飾音は空): chord_role = 同じ時刻に始まる音の中の位置(single 単音 / top 最高音 / inner 内声 / bottom 最低音)、
 #   chord_size = 同じ時刻に始まる音の数、staff_role = 同じ譜表の中だけで見た位置(記号は chord_role と同じ)
-python3 scripts/performance/eval_local_tempo.py --split test   # 局所テンポの推定法の比較(docs/local_tempo_evaluation.md)
-python3 scripts/performance/analyze_deviation.py [--dcml <DCML の注釈>]   # 楽譜の位置ごとのずれの分析 -> output/deviation_analysis/(docs/deviation_analysis.md)
+python3 scripts/performance/eval_local_tempo.py --split test   # 局所テンポの推定法の比較(docs/performance/local_tempo_evaluation.md)
+python3 scripts/performance/analyze_deviation.py [--dcml <DCML の注釈>]   # 楽譜の位置ごとのずれの分析 -> output/deviation_analysis/(docs/performance/deviation_analysis.md)
 # 表の楽譜分析の列: key 局所の調(大文字=長調、小文字=短調)、roman ローマ数字、function T/S/D、
 #   cadence その位置に到着する終止(PAC/IAC/HC/DC)、beats_to_cadence 次の終止までの四分音符の数、next_cadence 次の終止の種類、
 #   phrase 句の番号、phrase_pos 句の中の位置(0〜1)、beats_from_phrase_start / beats_to_phrase_end 句の頭から / 次の句の頭までの四分音符の数
@@ -145,9 +143,9 @@ python3 scripts/score/analyze_harmony.py 楽譜.xml           # 任意の MusicX
 #   人が直したファイル(auto-sha1 の印が合わない)は書き直さない(--overwrite で書き直し、元を .bak に残す)。
 #   注釈から作ったファイルは、自動分析では上書きしない
 python3 scripts/score/list_expert.py                        # 注釈のある PEDB の楽譜の一覧と、小節の対応の確かめ(和音の音の割合)
-python3 scripts/score/eval_harmony.py                       # DCML の注釈との比較(和声・終止・句の頭。docs/score_analysis_evaluation.md)
+python3 scripts/score/eval_harmony.py                       # DCML の注釈との比較(和声・終止・句の頭。docs/score_analysis/evaluation.md)
 #   --source expert で注釈から作った分析を同じ注釈と比べる(変換の確かめ)、--source load で load_or_analyze の結果を比べる
-# 推定の手法の比較(既存の手法の調査と比べ方は docs/score_analysis_methods.md)
+# 推定の手法の比較(既存の手法の調査と比べ方は docs/score_analysis/methods.md)
 python3 scripts/score/method_tsv.py auto                    # 手法ごとの結果 -> output/score_analysis/methods/<手法>/<楽譜名>.harmony.tsv
 python3 scripts/score/method_tsv.py lbdm                    # 物差しの手法(依存なし): 句は lbdm、調・和声は music21 と music21-simple
 python3 scripts/score/method_tsv.py <手法> --result <結果> 楽譜.xml  # 外部の手法の結果(ラベルの表)を同じ形に
@@ -160,7 +158,7 @@ python3 -m pytest tests
 ## 採譜の確認・修正(GUI)
 
 録音から採譜モデルで作った MIDI(または手元の MIDI)を、楽譜と録音に照らして人が確かめ、直して保存するブラウザの画面。
-細かい決まり・ファイルの形・API は [docs/annotator_spec.md](docs/annotator_spec.md)。
+細かい決まり・ファイルの形・API は [docs/transcription/annotator_spec.md](docs/transcription/annotator_spec.md)。
 
 ```sh
 make annotator                                   # または python3 scripts/transcribe/annotator.py(ブラウザで http://127.0.0.1:8765/ が開く)
@@ -239,7 +237,7 @@ python3 scripts/transcribe/annotator.py --dir ./data   # 「選ぶ…」の一�
 
 ### 仕様
 
-[docs/annotator_spec.md](docs/annotator_spec.md): 起動のオプション、プロジェクトのフォルダ、ファイルを書き換えない決まり、
+[docs/transcription/annotator_spec.md](docs/transcription/annotator_spec.md): 起動のオプション、プロジェクトのフォルダ、ファイルを書き換えない決まり、
 開く(対応する形式・同じ録音の判定・出発点の MIDI とずれの推定)、採譜、修正(再調整・発音時刻の確認と記録の形)、
 楽譜との照合と判定、保存、書き出し(既定の書き出し先・同名のとき)、採譜し直す(修正の引き継ぎの規則)、meta.json、API、
 発音時刻の候補の手法の評価。
@@ -247,7 +245,7 @@ python3 scripts/transcribe/annotator.py --dir ./data   # 「選ぶ…」の一�
 ## 楽曲分析(GUI)
 
 楽譜ごとの調・和声(ローマ数字・機能)・終止・句の頭を、ページの楽譜に重ねて見る画面。細かい決まりと API は
-[docs/score_analysis_methods.md](docs/score_analysis_methods.md) の「楽曲分析アプリで見る」。帯の上で直すと楽譜ごとの分析の TSV に人が直したファイルとして書く(「楽曲分析アプリで直す」。T41)。
+[docs/score_analysis/app_spec.md](docs/score_analysis/app_spec.md)。帯の上で直すと楽譜ごとの分析の TSV に人が直したファイルとして書く(T41)。
 
 ```sh
 make analysis                                  # または python3 scripts/score/analysis_app.py(ブラウザで http://127.0.0.1:8767/ が開く)
@@ -325,7 +323,7 @@ python3 scripts/performance/performance_app.py   # 起動するとブラウザ�
 
 ## 採譜の評価
 
-Kong の詳しい評価と改善の検討は [docs/kong_evaluation.md](docs/kong_evaluation.md)。
+Kong の詳しい評価と改善の検討は [docs/transcription/kong_evaluation.md](docs/transcription/kong_evaluation.md)。
 
 `scripts/transcribe/eval_transcription.py`、PEDB 全100演奏、正解は同時記録MIDI(2026-11-19)。
 guided の調整に使った8演奏(DEV)を除いた92演奏(TEST)の値。発音時刻は方式ごと・演奏ごとの一定のずれを差し引いた後。

@@ -1,7 +1,7 @@
 # 句(フレーズ)の境界の推定方法(自作、score_analysis/phrase.py)
 
-T32 で作った、MusicXML から句の頭を求める方法の説明。評価の数字と調整の手順は docs/score_analysis_evaluation.md の
-「句(フレーズ)の境界と、それを使った終止の判定(T32)」、既存の手法との比較は docs/score_analysis_methods.md(T34)。
+T32 で作った、MusicXML から句の頭を求める方法の説明。評価の数字と調整の手順は docs/score_analysis/evaluation.md の
+「句(フレーズ)の境界と、それを使った終止の判定(T32)」、既存の手法との比較は docs/score_analysis/methods.md(T34)。
 結果は annotator の「和声・句」の帯(T36)に `{` と太線で出し、人が直せる(句の頭の追加・削除)。数字は 2026-12-03 のもの。
 
 ## 考え方
@@ -40,7 +40,7 @@ T32 で作った、MusicXML から句の頭を求める方法の説明。評価�
 細部:
 
 - **終止の候補**は harmony.py が作る(調・和音を求めた後の、V(7)/viio -> I、V -> vi、V で止まる進行と、句の終わりらしさの点数 pts。
-  docs/score_analysis_evaluation.md の T31 の節)。強さは (pts - しきい値 + 2) / 4 を 0〜1 に切ったもの。弱い拍の短い V から入る
+  docs/score_analysis/evaluation.md の T31 の節)。強さは (pts - しきい値 + 2) / 4 を 0〜1 に切ったもの。弱い拍の短い V から入る
   V -> I(句の頭の弱起に多い)は半分にする。終止としては採らない候補(しきい値に届かないもの)も、手がかりとしては使う
 - **繰り返し**: 旋律の音 k からの形 = (小節の中の位置, 続く 4 つの (音程, 打鍵の間隔))。移高しても同じ。弱起の小節は小節の終わりに揃えて位置を測る。
   曲の頭の形と同じ形が始まる音を「戻り」とする。戻りが 4 小節に 1 回より多い形(同じ音の連続など、どこにでもある形)は使わない
@@ -66,7 +66,7 @@ T32 で作った、MusicXML から句の頭を求める方法の説明。評価�
 best[j] = max_i (best[i] + 点数[j] - 1.5 - 長さの罰(bar[j] - bar[i])) を前から求め、最後に曲の終わりまでの句の罰を足して最大の
 終点から戻る。候補の数を N として O(N × 32 小節の中の候補の数)。
 
-重みの調整は DEV の 1 曲(bet-snt008-2)と、注釈のない PEDB の数曲の目視だけで行った(docs/score_analysis_evaluation.md)。
+重みの調整は DEV の 1 曲(bet-snt008-2)と、注釈のない PEDB の数曲の目視だけで行った(docs/score_analysis/evaluation.md)。
 重みは `phrase.P`(rest, ioi, leap, fermata, silence, cadence, meter, repeat, motif=4, boundary=1.5, length=2.0, short=2.0, max_bars=32)。
 
 ## 4. 終止の判定との関係
@@ -93,7 +93,7 @@ DCML の `{`・`}{` を句の頭とし、一対一の対応で 1 拍以内を一
 
 ## 7. 直すとき
 
-annotator の「和声・句」の帯(docs/annotator_spec.md の「楽譜分析の帯」)で、和音を選んで「句の頭」の印を付け外しするか、
+annotator の「和声・句」の帯(docs/transcription/annotator_spec.md の「楽譜分析の帯」)で、和音を選んで「句の頭」の印を付け外しするか、
 和音の途中をクリックして「ここから句」。修正はプロジェクトの harmony.tsv(T31 の TSV の phrase の列)に残り、
 「書き出す」→「楽譜分析の TSV」で note_table が読む場所に置ける。TSV を直接直すときは、句の頭の行の phrase の列に `{` を書く
 (bar・beat・phrase だけの行を足してもよい)。

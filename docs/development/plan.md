@@ -624,7 +624,7 @@ PEDB の録音の隣には Disklavier の MIDI(`<録音の名前>.mid`)があり
 
 仕様
 - 名前: scripts/transcribe/annotator.py、src/piano_transcribe/annotator/、output/annotator、make annotator、
-  score_viewer の `--annotator` と演奏の `annotator:<名前>`、docs/annotator_plan.md・docs/annotator_spec.md
+  score_viewer の `--annotator` と演奏の `annotator:<名前>`、docs/development/plan.md・docs/transcription/annotator_spec.md
 - 書き出しの既定の名前: `<録音の名前>_annotated.mid`、`_annotated_mix.wav`、`_annotated_view.html`
   (元の場所が分からないときはプロジェクトのフォルダの `<名前>_annotated.mid` など)
 - 上書きできるのは、このアプリが前に書き出したファイル(どれかのプロジェクトの meta.json の書き出しの記録にあるもの)だけ。
@@ -754,7 +754,7 @@ PEDB の録音の隣には Disklavier の MIDI(`<録音の名前>.mid`)があり
 完了条件
 - [x] 検査: 判定の履歴(サーバー)、送る前の確認の API(`GET /api/upload_check`)
 - [x] 手での確認(ヘッドレス Chrome): 各項目
-- [x] README・仕様(docs/annotator_spec.md)の記述と動作が一致する
+- [x] README・仕様(docs/transcription/annotator_spec.md)の記述と動作が一致する
 
 作業記録
 - 2026-12-02 完了(Sonnet、073de8d)。凡例は出発点の MIDI のプロジェクトで「出発点の MIDI のまま」。楽譜を違う楽譜に差し替えると、
@@ -766,7 +766,7 @@ PEDB の録音の隣には Disklavier の MIDI(`<録音の名前>.mid`)があり
 
 ## T24 抜けた弱い音の拾い直しの評価
 
-背景: 採譜モデルの抜けた音の 98% は付近に推定の音がないもので、弱い音に集中する(docs/kong_evaluation.md)。
+背景: 採譜モデルの抜けた音の 98% は付近に推定の音がないもので、弱い音に集中する(docs/transcription/kong_evaluation.md)。
 今の提案(楽譜の予測時刻 ±100ms でモデルの発音の出力の山を探す)は、足すのが正しかった割合 73%(eval_score_autofix.py)。
 見落とされた弱い音の多くはモデルの発音の出力がほぼ 0 で、別の手がかりが要る。
 
@@ -777,7 +777,7 @@ PEDB の録音の隣には Disklavier の MIDI(`<録音の名前>.mid`)があり
   倍音の位置のエネルギーの比など)。正解は同時記録 MIDI と match ファイル(実際に弾かれていて、発音が 50ms 以内)
 - 今の規則と、手がかりを組み合わせた判定(しきい値の組み合わせか、ロジスティック回帰などの簡単なもの。曲単位で分けて評価)を比べ、
   適合率・再現率(足すのが正しい割合と、拾えた抜けの割合)と、置いた発音時刻の誤差を報告する。ベロシティの推定(方法 A と、手がかりからの推定)も
-- 結果を docs/missing_recovery_evaluation.md に書く(方法・数字・結論と、annotator に入れるならどう入れるかの案)
+- 結果を docs/transcription/missing_recovery_evaluation.md に書く(方法・数字・結論と、annotator に入れるならどう入れるかの案)
 
 完了条件
 - [x] 全演奏(kong_frames が揃ったもの)で、DEV で調整・TEST で報告した数字
@@ -792,7 +792,7 @@ PEDB の録音の隣には Disklavier の MIDI(`<録音の名前>.mid`)があり
 
 ## T25 余分な音の判定の改善の評価
 
-背景: 余分な音の 47% は再検出、12% は倍音(docs/kong_evaluation.md)。今の削除の規則が正しかった割合は 再検出 88%・倍音 91%・その他 79%。
+背景: 余分な音の 47% は再検出、12% は倍音(docs/transcription/kong_evaluation.md)。今の削除の規則が正しかった割合は 再検出 88%・倍音 91%・その他 79%。
 
 仕様(評価だけ。画面・score.py は変えない)
 - scripts/transcribe/eval_extra_removal.py: 楽譜にない(対応しない)モデルの音ごとに特徴を求める。少なくとも: 前後の同じ音高の音との間隔、
@@ -800,7 +800,7 @@ PEDB の録音の隣には Disklavier の MIDI(`<録音の名前>.mid`)があり
   立ち上がり。正解は同時記録 MIDI(どの音とも対応しなければ採譜の誤り = 消すのが正しい)
 - 今の規則と、特徴を組み合わせた判定(曲単位で分けて評価)を比べ、消すのが正しい割合・拾えた誤りの割合を、種類ごとに報告する。
   割れた音は「消す」より「前後の音とつなぐ」(T22)が正しいかも確かめる(つないだときの離鍵の誤差)
-- 結果を docs/extra_removal_evaluation.md に書く(annotator に入れるならどう入れるかの案も)
+- 結果を docs/transcription/extra_removal_evaluation.md に書く(annotator に入れるならどう入れるかの案も)
 
 完了条件
 - [x] 全演奏で、DEV で調整・TEST で報告した数字
@@ -814,7 +814,7 @@ PEDB の録音の隣には Disklavier の MIDI(`<録音の名前>.mid`)があり
 
 ## T26 評価の結果を提案に反映する
 
-T24・T25 の結果(docs/missing_recovery_evaluation.md、docs/extra_removal_evaluation.md)を annotator の提案に入れる。
+T24・T25 の結果(docs/transcription/missing_recovery_evaluation.md、docs/transcription/extra_removal_evaluation.md)を annotator の提案に入れる。
 
 仕様
 - 余分な音: 信頼度を peak の段の正しさに(< 0.7: 98.3%、0.7〜0.8: 87.3%、0.8〜0.9: 49.3%)。peak ≥ 0.9 は提案なし。
@@ -834,7 +834,7 @@ T24・T25 の結果(docs/missing_recovery_evaluation.md、docs/extra_removal_eva
 
 ## T27 ベロシティの楽譜上の役割ごとの偏りと補正の評価
 
-背景: Kong のベロシティは演奏内の相関 0.89 だが、和音内の強弱の差が 0.81 倍に縮む(docs/kong_evaluation.md)。旋律の強調の分析
+背景: Kong のベロシティは演奏内の相関 0.89 だが、和音内の強弱の差が 0.81 倍に縮む(docs/transcription/kong_evaluation.md)。旋律の強調の分析
 (目的 3)に直接効く。annotator は楽譜を持つので、楽譜上の役割で補正できるなら、照合のあとに使える。
 
 仕様(評価だけ。画面・score.py は変えない)
@@ -845,7 +845,7 @@ T24・T25 の結果(docs/missing_recovery_evaluation.md、docs/extra_removal_eva
   (和音の平均からの差に係数を掛ける)。指標は 演奏内の相関、velocity_z の誤差、平均絶対誤差、和音内の差の相関と傾き・どちらが強いかの一致、
   旋律(和音の最高音)と伴奏の差の再現。DEV_PIECES で係数を決め TEST で報告(1曲抜きも)
 - 役割は楽譜(MusicXML)と match だけから決める(score_analysis に依存しない。annotator で使えるように music_io の範囲で)
-- 結果を docs/velocity_role_evaluation.md に書く(方法・数字・結論と、annotator・note_table に入れるならどう入れるかの案)
+- 結果を docs/transcription/velocity_role_evaluation.md に書く(方法・数字・結論と、annotator・note_table に入れるならどう入れるかの案)
 
 完了条件
 - [x] 全演奏で、DEV で調整・TEST で報告した数字
@@ -861,7 +861,7 @@ T24・T25 の結果(docs/missing_recovery_evaluation.md、docs/extra_removal_eva
 
 ## T28 抜けの提案に文脈の理由と、勧める判定
 
-T24 の案(docs/missing_recovery_evaluation.md「annotator に入れるならどう入れるか」の 1・3)を入れる。
+T24 の案(docs/transcription/missing_recovery_evaluation.md「annotator に入れるならどう入れるか」の 1・3)を入れる。
 
 仕様
 - 抜けの理由に、楽譜の和音の内声(同じ時刻の楽譜の音が 3 つ以上で、最高音・最低音でない)と、同じ音高の音が予測時刻に鳴っている途中
@@ -897,7 +897,7 @@ T24 の案(docs/missing_recovery_evaluation.md「annotator に入れるならど
 - 調整は DEV_PIECES(scripts/performance/eval_alignment.py)の曲で行い、TEST で報告する
 - 選んだ方法を note_table.local_fit(か、その呼び出し)に入れる。既定を変えるなら、今の方法も引数で選べるように残す
   (make_note_tables.py の --half などと整合させる)。plot_tempo.py で曲末の様子を図で確かめる(図はコミットしない)
-- 結果を docs/local_tempo_evaluation.md に書く(方法・数字・結論・残した問題)
+- 結果を docs/performance/local_tempo_evaluation.md に書く(方法・数字・結論・残した問題)
 
 完了条件
 - [x] DEV で決め、TEST で報告した比較の数字
@@ -915,7 +915,7 @@ T24 の案(docs/missing_recovery_evaluation.md「annotator に入れるならど
 
 ## T30 楽譜上の役割の列
 
-T27(docs/velocity_role_evaluation.md「annotator・note_table に入れるならどう入れるか」)の案を入れる。楽譜分析(目的 1・3)の最初の列。
+T27(docs/transcription/velocity_role_evaluation.md「annotator・note_table に入れるならどう入れるか」)の案を入れる。楽譜分析(目的 1・3)の最初の列。
 
 仕様
 - music_io に score_roles(score) を置く(scripts/transcribe/eval_velocity_role.py の score_roles を移す。楽譜の stime・staff・pitch・kind だけを使う。
@@ -954,7 +954,7 @@ CLAUDE.md の候補 1。自動分析は誤るので、人が直せる形にす�
   並行して T29 が note_table の局所テンポの計算を変えるので、列の追加と行の組み立てだけにする
 - 評価: 正解の付いた分析が手に入る曲(例: DCML のモーツァルトのピアノ・ソナタの注釈は K.331 を含む、など。使えるか・ライセンスを確かめ、
   データはリポジトリに入れない)と、PEDB の数曲の手での確認(インヴェンション1番の 7 小節目のト長調への終止・15 小節目のイ短調への終止など)。
-  数字(調の一致率、ローマ数字の一致率、終止の検出の適合率・再現率)と、誤りの傾向を docs/score_analysis_evaluation.md に書く
+  数字(調の一致率、ローマ数字の一致率、終止の検出の適合率・再現率)と、誤りの傾向を docs/score_analysis/evaluation.md に書く
 - scripts/score/ にスクリプト(全曲の分析を出力する、評価する)
 
 完了条件
@@ -977,7 +977,7 @@ CLAUDE.md の候補 1。自動分析は誤るので、人が直せる形にす�
 ## T32 フレーズ境界の判定と終止の判定の改善
 
 背景: T31 の終止の判定は適合率 42%・再現率 55%(半終止 4/13)。誤りの多くは「句の途中の V→I を終止と読む」「半終止の後の I を IAC と読む」で、
-フレーズ境界が要る(docs/score_analysis_evaluation.md)。フレーズ境界そのものも目的 3 の説明変数(句の頭・句の終わりからの距離)になる。
+フレーズ境界が要る(docs/score_analysis/evaluation.md)。フレーズ境界そのものも目的 3 の説明変数(句の頭・句の終わりからの距離)になる。
 
 仕様
 - score_analysis にフレーズ境界の判定を置く(手がかりの例: 休符、長い音、旋律の跳躍・形、終止の候補、小節の区切りの規則性、繰り返す音型)。
@@ -987,7 +987,7 @@ CLAUDE.md の候補 1。自動分析は誤るので、人が直せる形にす�
 - note_table に列を足す: phrase(句の番号)、phrase_pos(句の中の位置 0〜1)、beats_from_phrase_start など
 - 評価: DCML の注釈のフレーズの印({ と })と終止の印で、境界の適合率・再現率(許容 ±1 拍など)、終止の判定の T31 からの変化。
   DEV / TEST は T31 と同じ分け方。TEST を見て調整しない
-- 結果を docs/score_analysis_evaluation.md に追記する
+- 結果を docs/score_analysis/evaluation.md に追記する
 
 完了条件
 - [x] フレーズ境界の判定と検査(合成の楽譜)
@@ -1021,7 +1021,7 @@ CLAUDE.md の候補 1。自動分析は誤るので、人が直せる形にす�
   (scipy・pandas・sklearn は使える。statsmodels はない)
 - 自動の和声・終止は誤りが多い(T31)。DCML の注釈がある曲(scratchpad/T31/dcml、PEDB のうちモーツァルト・ベートーヴェン・ショパンのマズルカの一部)
   では、注釈の終止で同じ分析をして、自動の終止での結論と変わらないかを確かめる
-- 図は output/ の下に(コミットしない)。結果を docs/deviation_analysis.md に書く(方法・数字・図の説明・結論・限界)
+- 図は output/ の下に(コミットしない)。結果を docs/performance/deviation_analysis.md に書く(方法・数字・図の説明・結論・限界)
 
 完了条件
 - [x] 全演奏の分析の数字と、曲単位の信頼区間
@@ -1061,7 +1061,7 @@ CLAUDE.md の候補 1。自動分析は誤るので、人が直せる形にす�
   小さな変換部(scripts/score/ の下。外部の手法は、あとで別の環境で動かした結果のファイルを読む形。今は自作の自動分析と専門家の注釈で動かす)と、同じ注釈・同じ基準で
   複数の手法を並べて評価するスクリプト(scripts/score/compare_methods.py。調・ローマ数字・根音・終止・句の頭の一致率を手法ごと・曲ごとに)を作る。
   手法ごとの TSV は output/score_analysis/methods/<手法>/ に置く(T36 で画面で切り替えて見られるように)
-- 結果を docs/score_analysis_methods.md に書く: 比較表、推奨(採用するもの、そのための依存の追加とその重さ、T31・T32 の自作との使い分け)。
+- 結果を docs/score_analysis/methods.md に書く: 比較表、推奨(採用するもの、そのための依存の追加とその重さ、T31・T32 の自作との使い分け)。
   依存の追加はユーザーの判断なので、推奨と選択肢を示して止まる
 
 完了条件
@@ -1070,7 +1070,7 @@ CLAUDE.md の候補 1。自動分析は誤るので、人が直せる形にす�
 - [x] 複数の手法を同じ基準で比べるスクリプトと、手法ごとの TSV
 
 作業記録
-- 2026-12-03 完了(Opus、56ed491)。docs/score_analysis_methods.md: 和声・調(9 候補)・終止(3)・句(7)の既存手法の比較表(公開の数字・出典つき。
+- 2026-12-03 完了(Opus、56ed491)。docs/score_analysis/methods.md: 和声・調(9 候補)・終止(3)・句(7)の既存手法の比較表(公開の数字・出典つき。
   外部のコードは取得・実行していない)、関連する手法(OMNISIA・Humdrum・Algomus。ユーザーの参考)、推奨の選択肢
   (AnalysisGNN > AugmentedNet > LBDM と music21 の物差し。別の環境で推定して TSV だけを持ち込む)と見積もり
 - scripts/score/method_tsv.py(手法ごとの TSV。外部の結果は「ラベルの表」で読む)と compare_methods.py(DCML で手法ごと・曲ごと)。
@@ -1116,8 +1116,8 @@ CLAUDE.md の候補 1。自動分析は誤るので、人が直せる形にす�
 - 推定の比較(ユーザーの希望): 同じ楽譜に複数の推定(自動の各手法・専門家・人の修正)があれば、表示する推定を選べ、
   2つを並べて違う所を目立たせられるようにする(手法ごとの TSV は T34 が output/score_analysis/methods/<手法>/ に置く。
   なければ自作の自動分析と専門家の注釈だけでよい)。修正を始めるときは、選んでいる推定を元にする
-- 句の推定方法の文書: docs/score_analysis_methods.md(T34 が書く)とは別に、今の自作の句の推定(phrase.py)の方法を
-  docs/score_analysis_evaluation.md か新しい文書に、手がかり・重み・動的計画法・既知の誤りを含めて説明する
+- 句の推定方法の文書: docs/score_analysis/methods.md(T34 が書く)とは別に、今の自作の句の推定(phrase.py)の方法を
+  docs/score_analysis/evaluation.md か新しい文書に、手がかり・重み・動的計画法・既知の誤りを含めて説明する
 - score_viewer(performance_analysis/viewer)にも表示するかは、手間が小さければ入れる(修正は annotator だけでよい)
 
 完了条件
@@ -1129,7 +1129,7 @@ CLAUDE.md の候補 1。自動分析は誤るので、人が直せる形にす�
 - 2026-12-03 完了(Opus、48ef3ce)。1段の楽譜の下に「和声・句」の帯(調・ローマ数字・機能の色・終止・句の頭)。推定(人の修正 > 専門家 > 分析の TSV >
   自動 > methods/<手法>/)を選べ、「比べる」で2つを並べて違う所を赤く示し、違いの割合を出す。帯で直すとプロジェクトの harmony.tsv
   (auto-sha1 なし = 人が直したファイル)に書き、「書き出す」で note_table が読む output/score_analysis に置く(置き換えは確認、.bak)。
-  句の推定方法は docs/phrase_estimation.md
+  句の推定方法は docs/score_analysis/phrase_estimation.md
 - 判断(依存の向きの例外): 採譜のパッケージから score_analysis を使うのは annotator/analysis.py だけ(関数の中で読み込む任意の依存。
   test_dependencies の EXCEPTIONS と CLAUDE.md に記載)。harmony.read を from_rows に分けた(TSV の形は不変)
 - 取り込み: T35 と harmony.py の to_text・read がぶつかり、両方を合わせた(専門家の注釈から作った分析を人が直しても # expert: の行を残す)。
@@ -1139,7 +1139,7 @@ CLAUDE.md の候補 1。自動分析は誤るので、人が直せる形にす�
 
 ## T37 物差しの手法: LBDM と music21
 
-T34 の推奨の 3(docs/score_analysis_methods.md)。ユーザーの決定で、外部の手法より先にこれを試す。
+T34 の推奨の 3(docs/score_analysis/methods.md)。ユーザーの決定で、外部の手法より先にこれを試す。
 
 仕様
 - 句の境界: LBDM(Cambouropoulos の Local Boundary Detection Model)を自分で実装する(依存なし。論文の式どおりに、音高・間隔・休みの変化の強さ。
@@ -1151,7 +1151,7 @@ T34 の推奨の 3(docs/score_analysis_methods.md)。ユーザーの決定で、
   compare_methods.py で自作(auto)・専門家の注釈と同じ基準で比べる。手法の名前は lbdm、music21、music21-simple など
 - 調整は DEV だけ。TEST は 2 度使っているので、TEST の数字は参考として最後に 1 度だけ。手法の実装は score_analysis に入れず scripts/score/ の
   下に置く(採用するかは結果を見てユーザーが決める)
-- 結果を docs/score_analysis_methods.md に追記する(手法の説明・数字・自作との違い・誤りの傾向)
+- 結果を docs/score_analysis/methods.md に追記する(手法の説明・数字・自作との違い・誤りの傾向)
 
 完了条件
 - [x] LBDM と music21 の手法が methods/ に書け、compare_methods で自作と並ぶ
@@ -1233,7 +1233,7 @@ T34 の推奨の 3(docs/score_analysis_methods.md)。ユーザーの決定で、
 - 確かめたこと: ヘッドレス Chrome(担当と取り込み時に K.331 を専門家と自動で比べた画面)、PEDB の 61 楽譜で小節の数の対応
 - 判断: piano_transcribe・performance_analysis を import せず必要な部品を写した(to_json・合成音・比べる処理など。共有は T40・T42 で)。
   精度の表は scripts の compare_methods を起動スクリプトから渡す(評価を score_analysis に移せばなくせる)。描画の検査は Verovio のため別プロセス
-- 残した問題: 段の頭が休符のとき帯の頭が少し空く、比べる段の終止の札が重なることがある。docs は score_analysis_methods.md に節を足した
+- 残した問題: 段の頭が休符のとき帯の頭が少し空く、比べる段の終止の札が重なることがある。docs は score_analysis_methods.md に節を足した(2026-12-03 に docs/score_analysis/app_spec.md に移した)
 
 ## T42 (C1)演奏の分析アプリの骨組み
 
@@ -1279,7 +1279,7 @@ T34 の推奨の 3(docs/score_analysis_methods.md)。ユーザーの決定で、
   CLAUDE.md の例外の行)をなくす。「自動」の推定は、分析の TSV があればそれを出す(なければ帯に「楽曲分析アプリで分析してください」)
 - 今あるプロジェクトの harmony.tsv(T36 で帯から直したもの)は、楽譜ごとの TSV(output/score_analysis/<楽譜名>.harmony.tsv)に引き継ぐ道を用意する:
   プロジェクトを開いたときに harmony.tsv があれば案内を出し、「楽譜ごとの分析に移す」で書き出す(既にあれば確認、.bak)。黙って消さない・上書きしない
-- docs/annotator_spec.md・README・CLAUDE.md の記述を合わせる
+- docs/transcription/annotator_spec.md・README・CLAUDE.md の記述を合わせる
 - 並行して T41(楽曲分析アプリの修正)と T42(演奏の分析アプリ。annotator の画面の部品を共有する可能性がある)が動く。annotator の画面の変更は帯の部分に限る
 
 完了条件

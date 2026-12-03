@@ -19,7 +19,7 @@ Melodic Segmentation", ISMIR 2008 の 2.2 節の書き方に従った(式・重�
   S_n > k × (それより前の強さの、線形の重み(1, 2, ..., n-1)の標準偏差)+ 同じ重みの平均 のとき境界。
   論文の式は「重みつきの平均と標準偏差」と書いてあり、ここでは普通の重みつきの標準偏差(Σw(S-平均)^2 / Σw の平方根)にした
 - 加えて、最小の間隔(min_gap、小節): 間隔より近い境界は、強いものを残す(ピアノ曲の上の輪郭は細かく動くので)。
-  k と min_gap は DEV で決めた(LBDM_P の値。docs/score_analysis_methods.md)
+  k と min_gap は DEV で決めた(LBDM_P の値。docs/score_analysis/methods.md)
 
 ## music21(調: floatingKey、和音: chordify + romanNumeralFromChord)
 
@@ -27,7 +27,7 @@ Melodic Segmentation", ISMIR 2008 の 2.2 節の書き方に従った(式・重�
   前後 windowSize 小節の重みつきの多数決で滑らかにする)。windowSize は DEV で決めた(M21_P)。
   注意: music21 10.5.2 の滑らかにする処理は、覚えておいた小節ごとの表を写さずに書き換えるので、足し算が後の小節に積み重なり、
   windowSize が 3 以上ではほぼ曲全体が 1 つの調になる。music21 の既定の動きを測るため、ここでは直していない
-  (直したときの DEV の数字は docs/score_analysis_methods.md)
+  (直したときの DEV の数字は docs/score_analysis/methods.md)
 - 拍ごとの和音: score.chordify() の和音を拍(x/4 は四分音符、x/8 の複合拍子は付点四分音符、x/2 は二分音符)ごとにまとめ、
   1 つの music21 の和音にして romanNumeralFromChord(和音, その小節の調) でローマ数字にする
   - music21(既定): 拍の中で鳴るすべての音(非和声音も、music21 の既定のまま含める)

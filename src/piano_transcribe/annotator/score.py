@@ -22,12 +22,12 @@ from music_io import musicxml, roles
 from .. import refine
 
 # 余分な音を消すのが正しかった割合を、その音の位置の発音の出力の山(peak: ±30ms の reg_onset_output の最大)の段ごとに
-# (PEDB の TEST 77演奏・2,728 音、scripts/transcribe/eval_extra_removal.py、docs/extra_removal_evaluation.md)。
+# (PEDB の TEST 77演奏・2,728 音、scripts/transcribe/eval_extra_removal.py、docs/transcription/extra_removal_evaluation.md)。
 # 種類(再検出・倍音・その他)では正しさはほとんど分けられず、peak でほぼ決まる。peak ≥ 0.9 は 93% が本物なので消す提案をしない
 DELETE_BY_PEAK = [(0.7, 0.983), (0.8, 0.873), (0.9, 0.493)]   # (peak の上限, 消すのが正しかった割合)
 KEEP_PEAK = 0.9
 # 抜けた楽譜の音を足すのが正しかった割合を、予測時刻 ±100ms の発音の手がかり(e)の段ごとに(PEDB の TEST、
-# scripts/transcribe/eval_missing_recovery.py、docs/missing_recovery_evaluation.md の e ≥ τ の表から段ごとに求めた)。
+# scripts/transcribe/eval_missing_recovery.py、docs/transcription/missing_recovery_evaluation.md の e ≥ τ の表から段ごとに求めた)。
 # 抜けの候補の半分は奏者が弾いていない音(主に和音の内声)で、手がかりのない候補(e < 0.02)は足して正しいのが約 3 割
 ADD_BY_EVIDENCE = [(0.02, 0.30), (0.05, 0.59), (0.1, 0.68), (float('inf'), 0.745)]   # (e の上限, 足すのが正しかった割合)
 DELETE_LABEL = {'redetect': '再検出(1つの音が割れた)', 'harmonic': '倍音', 'other': 'その他'}
