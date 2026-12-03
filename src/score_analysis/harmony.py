@@ -1,4 +1,4 @@
-"""楽譜分析: 局所の調・和声(ローマ数字・機能)・終止
+"""楽譜分析: 局所の調・和声(ローマ数字・機能)・終止・句の境界(phrase.py)
 
 入力は MusicXML(music_io.musicxml.read)。結果は「楽譜の位置(四分音符) -> 調・和音」の区間の並び(Harmony)。
 人が読める・直せる TSV に保存でき、そのファイルがあれば自動分析より優先して使う(load_or_analyze)。
@@ -20,7 +20,13 @@
    V, vii が D、副次ドミナントは D。終止の 6-4(I64 の次が同じ最低音の V)は D
 6. 終止(PAC 完全終止 / IAC 不完全終止 / HC 半終止 / DC 偽終止): 和音の進行(V(7) -> I、V(7) -> vi、V で止まる)に、
    句の終わりらしさの点数(小節の頭か強い拍・到着した和音が 1 拍以上続く・上段の音が 1 拍以上伸びるか次の音まで間がある・
-   前に S の和音か終止の 6-4)を足し、しきい値を超えたものを終止とする。PAC は V も I も基本形で、到着の最高音が主音のもの
+   前に S の和音か終止の 6-4)を足したものを終止の候補とする。PAC は V も I も基本形で、到着の最高音が主音のもの
+   既定(T31 の決め方): しきい値を超えた候補を前から採り、終止の直後 2 拍以内の終止は数えない
+7. 句(T32、phrase.py): 終止の候補も手がかりの一つにして句の頭を求める。
+   P['cad_phrase'] = True にすると、終止を句の終わり(次の句の頭の前 1 小節と 1 拍)にある候補のうち点数の余裕が最も大きいもの
+   1 つだけにする(しきい値は 1 点ゆるめる。句の途中の V -> I は終止にしない。次の句の頭にちょうど到着する V -> I は、
+   ほかに候補がないときだけ採る)。ただし TEST では T31 の決め方より悪かったので、既定にはしていない
+   (docs/score_analysis_evaluation.md)
 """
 import functools
 import hashlib
@@ -29,6 +35,7 @@ import os
 import numpy as np
 
 from music_io import files, musicxml
+from score_analysis import phrase
 
 # 既定の置き場所(git の管理外)
 DEFAULT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'output', 'score_analysis')
@@ -62,11 +69,11 @@ FUNCTION_MINOR = {0: 'T', 2: 'S', 3: 'T', 5: 'S', 7: 'D', 8: 'T', 10: 'D', 11: '
 P = dict(key_scale=12.0, key_change=8.0, key_dist=1.0, key_sig=0.05,
          outside=0.6, miss_root=0.3, miss_third=0.2, miss_fifth=0.05, seventh=0.15, bass_root=0.15, bass_tone=0.05,
          diatonic=0.12, applied=0.06, change=(0.35, 0.2, 0.08, 0.02), fifth_down=0.04,
-         cad_auth=3, cad_half=5, cad_dec=4)
+         cad_auth=3, cad_half=5, cad_dec=4, cad_phrase=False, cad_relax=1)
 
-COLUMNS = ['bar', 'beat', 'pos', 'key', 'roman', 'function', 'cadence', 'chord', 'bass']
+COLUMNS = ['bar', 'beat', 'pos', 'key', 'roman', 'function', 'cadence', 'phrase', 'chord', 'bass']
 HEADER = """\
-# 楽譜分析(調・和声・終止)。1 行が 1 つの和音で、次の行の位置まで続く
+# 楽譜分析(調・和声・終止・句)。1 行が 1 つの和音で、次の行の位置まで続く
 # 自動分析(score_analysis/harmony.py)の結果。このファイルがあれば、自動分析より優先して使う
 # 列
 #   bar      小節番号(MusicXML の measure の number)
@@ -76,6 +83,8 @@ HEADER = """\
 #   roman    ローマ数字(V7, ii6, V65/V, viio7, bII6 など。N は和音なし)。空なら前の行と同じ
 #   function 機能(T / S / D)。空なら roman と key から決め直す(roman を直したら、ここを空にするとよい)
 #   cadence  この位置に到着する終止(PAC 完全終止 / IAC 不完全終止 / HC 半終止 / DC 偽終止 / 空)
+#   phrase   { ならこの位置から句(フレーズ)が始まる(空なら句の途中)。句の頭だけを足すときは bar・beat・phrase だけの行を足す。
+#            この列のない古いファイルでは、句は自動分析で決める
 #   chord, bass  和音と最低音の音名(参考。読み込みでは使わない)
 # 直し方: 値を書き換える・行を足す・行を消す。行の順は問わない(位置で並べ直す)。
 # 下の auto-sha1 は自動の出力のままかを見分ける印(消してもよい。消すと「人が直したファイル」とみなし、自動では上書きしない)
@@ -366,8 +375,10 @@ def _stop_after(notes, t, beat):
     return not later or min(later) - t >= beat
 
 
-def _cadences(segs, notes, tpqn, p=P):
-    """区間のリストに cadence を書き込む"""
+def _cadence_candidates(segs, notes, tpqn, p=P):
+    """終止の候補: [dict(j=印を付ける区間の番号, kind, pts=句の終わりらしさの点数, thr=しきい値, at=到着(tick),
+    beat, bar=小節の長さ(tick), half=半終止か)]。一つの区間に、完全・不完全・偽終止の候補と半終止の候補が 1 つずつまで"""
+    out = []
     for j in range(1, len(segs)):
         a, b = segs[j - 1], segs[j]
         if b['chord'] is None or a['chord'] is None:
@@ -394,45 +405,87 @@ def _cadences(segs, notes, tpqn, p=P):
         before = segs[j - 2] if j >= 2 else None
         if before is not None and before['function'] == 'S' or a['cad64']:
             pts += 1
-        kind = None
-        if (dom_a or lt_a or c64_a) and (tonic_b or susp) and pts >= p['cad_auth']:
+        # 弱い拍の短い V から入るもの(句の頭の弱起に多い)は、句の境界の手がかりとしては弱くする
+        common = dict(beat=beat, bar=b['bar_len'], upbeat=a['end'] - a['start'] < beat and a['strength'] == 0 and not a['cad64'])
+        if (dom_a or lt_a or c64_a) and (tonic_b or susp):
             top = _top_at(notes, nxt['start'] if susp else b['start'])
             if (dom_a or c64_a) and a['bass'] == ra and top is not None and top['pitch'] % 12 == tonic:
                 kind = 'PAC'
             else:
                 kind = 'IAC'
-        elif dom_a and (rb - tonic) % 12 == (8 if minor else 9) and qb in ('M', 'm') and pts >= p['cad_dec']:
-            kind = 'DC'
-        last = max((s for s in segs[:j] if s['cadence']), key=lambda s: s['start'], default=None)
-        if last is not None and b['start'] - last['start'] <= 2 * beat:
-            continue   # 終止の直後(2 拍以内)の終止は、同じ終止の続きとみなす
-        if kind:
-            b['cadence'] = kind
-            continue
+            out.append(dict(j=j, kind=kind, pts=pts, thr=p['cad_auth'], at=b['start'], half=False, **common))
+        elif dom_a and (rb - tonic) % 12 == (8 if minor else 9) and qb in ('M', 'm'):
+            out.append(dict(j=j, kind='DC', pts=pts, thr=p['cad_dec'], at=b['start'], half=False, **common))
         # 半終止: V(三和音、基本形)で止まる。終止の 6-4 から入るときは 6-4 の位置を到着とする
         dom_b = (rb - tonic) % 12 == 7 and qb == 'M' and b['bass'] == rb
         if dom_b:
-            arr = a if a['cad64'] else b
-            hp = {3: 2, 2: 1}.get(arr['strength'], 0)
-            hp += 1 if b['end'] - arr['start'] >= 2 * beat else 0
+            arr = j - 1 if a['cad64'] else j
+            hp = {3: 2, 2: 1}.get(segs[arr]['strength'], 0)
+            hp += 1 if b['end'] - segs[arr]['start'] >= 2 * beat else 0
             hp += 2 if _stop_after(notes, b['start'], beat) else 0
-            nxt = segs[j + 1] if j + 1 < len(segs) else None
             if nxt is None or nxt['chord'] is None or nxt['function'] == 'T' or nxt['key'] != b['key']:
                 hp += 1
             if before is not None and before['function'] == 'S' or a['cad64']:
                 hp += 1
-            if hp >= p['cad_half']:
-                arr['cadence'] = 'HC'
+            out.append(dict(j=arr, kind='HC', pts=hp, thr=p['cad_half'], at=segs[arr]['start'], half=True,
+                            beat=beat, bar=b['bar_len'], after=j))
+    return out
+
+
+def _select_t31(segs, cands):
+    """T31 の決め方(句の境界を使わない): しきい値を超えた候補を前から採り、終止の直後(2 拍以内)の終止は数えない"""
+    by_j = {}
+    for c in cands:
+        by_j.setdefault(c.get('after', c['j']), []).append(c)
+    for j in sorted(by_j):
+        b = segs[j]
+        auth = [c for c in by_j[j] if not c['half']]
+        beat = by_j[j][0]['beat']
+        last = max((s for s in segs[:j] if s['cadence']), key=lambda s: s['start'], default=None)
+        if last is not None and b['start'] - last['start'] <= 2 * beat:
+            continue   # 終止の直後(2 拍以内)の終止は、同じ終止の続きとみなす
+        if auth and auth[0]['pts'] >= auth[0]['thr']:
+            b['cadence'] = auth[0]['kind']
+            continue
+        for c in by_j[j]:
+            if c['half'] and c['pts'] >= c['thr']:
+                segs[c['j']]['cadence'] = 'HC'
+
+
+def _select_by_phrase(segs, cands, bounds, end, p=P):
+    """句の終わりにある候補だけを終止とする。句の頭 s(と曲の終わり)ごとに、到着が s の前 1 小節と 1 拍
+    (曲の終わりは 2 小節)の中で、前の句の頭より後の候補のうち、しきい値 - cad_relax を超えて点数の余裕が最も大きいもの
+    (同じなら後のもの)を 1 つ採る。
+    句の頭にちょうど到着する V -> I(句の終わりと次の句の頭が重なる)は、ほかに候補がないときだけ採る
+    (V で止まって次の句が I で始まるときは、その前の V の半終止を採るように)"""
+    ends = list(bounds[1:]) + [end]
+    for k, s in enumerate(ends):
+        lo = bounds[k]
+        last = k == len(ends) - 1
+        zone = [c for c in cands if lo < c['at'] <= s and s - c['at'] <= (2 * c['bar'] if last else c['bar'] + c['beat'])
+                and c['pts'] >= c['thr'] - p['cad_relax'] and (c['at'] < s or not c['half'])]
+        zone = [c for c in zone if c['at'] < s] or zone
+        if zone:
+            c = max(zone, key=lambda c: (c['pts'] - c['thr'], c['at']))
+            segs[c['j']]['cadence'] = c['kind']
+
+
+def _cadence_cues(cands):
+    """句の境界の手がかりとしての終止の候補: [(到着(tick), 強さ 0〜1)]"""
+    return [(c['at'], min(1.0, max(0.0, (c['pts'] - c['thr'] + 2) / 4)) * (0.5 if c.get('upbeat') else 1.0)) for c in cands]
 
 
 # ---------------------------------------------------------------- 全体
 
 class Harmony:
     """区間(seg)のリスト。seg: dict(start, end(tick), bar, beat, key(主音, 短調か), roman, function, cadence, chord, bass)
+    phrases: 句の頭の位置(tick)の並び(分からなければ None)
     source は 'auto'(自動分析) / 'file'(自動の出力のままのファイル) / 'edited'(人が直したファイル)"""
 
-    def __init__(self, tpqn, segs, source='auto', path=None):
+    def __init__(self, tpqn, segs, source='auto', path=None, phrases=None):
         self.tpqn, self.segs, self.source, self.path = tpqn, segs, source, path
+        self.phrases = sorted(phrases) if phrases is not None else None
+        self.phrase_source = source if phrases is not None else None   # 句をどこから得たか(古い TSV では 'auto')
         self._starts = np.array([s['start'] for s in segs])
         self._cad = sorted((s['start'], s['cadence']) for s in segs if s.get('cadence'))
 
@@ -447,10 +500,27 @@ class Harmony:
         """[(位置(四分音符), 種類)]"""
         return [(t / self.tpqn, k) for t, k in self._cad]
 
+    def phrase_starts(self):
+        """句の頭の位置(四分音符)のリスト(分からなければ None)"""
+        return None if self.phrases is None else [t / self.tpqn for t in self.phrases]
+
+    def phrase_at(self, q):
+        """位置 q(四分音符)を含む句: (番号(1 から), 頭(tick), 次の句の頭か曲の終わり(tick))。句が分からなければ None。
+        最初の句の頭より前の位置は、最初の句に含める"""
+        if not self.phrases or not self.segs:
+            return None
+        t = q * self.tpqn
+        i = max(0, int(np.searchsorted(self.phrases, t + 1e-6, 'right')) - 1)
+        start = self.phrases[i] if i > 0 else min(self.phrases[0], self.segs[0]['start'])
+        end = self.phrases[i + 1] if i + 1 < len(self.phrases) else max(self.segs[-1]['end'], t)
+        return i + 1, start, end
+
     def note_columns(self, q):
-        """位置 q(四分音符)に始まる音の列: key, roman, function, cadence, beats_to_cadence, next_cadence"""
+        """位置 q(四分音符)に始まる音の列: key, roman, function, cadence, beats_to_cadence, next_cadence,
+        phrase, phrase_pos, beats_from_phrase_start, beats_to_phrase_end"""
         s = self.at(q)
-        r = dict(key='', roman='', function='', cadence='', beats_to_cadence=None, next_cadence='')
+        r = dict(key='', roman='', function='', cadence='', beats_to_cadence=None, next_cadence='',
+                 phrase=None, phrase_pos=None, beats_from_phrase_start=None, beats_to_phrase_end=None)
         if s is None:
             return r
         r.update(key=key_name(*s['key']) if s['key'] else '', roman=s['roman'], function=s['function'])
@@ -461,7 +531,36 @@ class Harmony:
                 if abs(c - t) < 1e-6:
                     r['cadence'] = k
                 break
+        ph = self.phrase_at(q)
+        if ph is not None:
+            k, a, b = ph
+            r.update(phrase=k, phrase_pos=min(1.0, max(0.0, (t - a) / (b - a))) if b > a else 0.0,
+                     beats_from_phrase_start=max(0.0, t - a) / self.tpqn, beats_to_phrase_end=max(0.0, b - t) / self.tpqn)
         return r
+
+
+def _split_at_phrases(segs, bounds, measures, tpqn):
+    """句の頭が区間の途中にあれば、そこで区間を 2 つに分ける(ファイルの行で句の頭を表せるように)。印 phrase を付ける"""
+    mst = np.array([m['start'] for m in measures])
+    out = []
+    bs = sorted(bounds)
+    k = 0
+    for s in segs:
+        s = dict(s, phrase=False)
+        while k < len(bs) and bs[k] < s['start']:
+            k += 1
+        while k < len(bs) and bs[k] < s['end']:
+            t = bs[k]
+            k += 1
+            if t == s['start']:
+                s['phrase'] = True
+                continue
+            m = measures[max(0, int(np.searchsorted(mst, t, 'right')) - 1)]
+            first = dict(s, end=t)
+            s = dict(s, start=t, bar=m['number'], beat=(t - m['start']) / tpqn + 1, cadence='', strength=0, phrase=True)
+            out.append(first)
+        out.append(s)
+    return out
 
 
 def analyze_score(tpqn, notes, measures, p=P):
@@ -493,8 +592,9 @@ def analyze_score(tpqn, notes, measures, p=P):
         if segs and segs[-1]['_lab'] == lab or (segs and ch is None and not sounding[i]):
             segs[-1]['end'] = g[1]
             continue
+        m = mstart[g[2]]
         segs.append(dict(_lab=lab, start=g[0], end=g[1], bar=g[2], strength=g[3], key=keys[i], chord=ch, bass=b,
-                         beat_unit=unit[g[2]], cadence='', cad64=False))
+                         beat_unit=unit[g[2]], bar_len=tpqn * 4 * m['beats'] // m['beat_type'], cadence='', cad64=False))
     for j, s in enumerate(segs):
         m = mstart[s['bar']]
         s['beat'] = (s['start'] - m['start']) / tpqn + 1
@@ -510,10 +610,19 @@ def analyze_score(tpqn, notes, measures, p=P):
                     (b['chord'][0] - tonic) % 12 == 7 and a['bass'] == b['bass']:
                 a['cad64'] = True
                 a['function'] = 'D'
-    _cadences(segs, notes, tpqn, p)
+    # 終止: 候補を作り、句の境界を求め(候補も手がかりの一つ)、句の終わりにある候補を終止とする
+    cands = _cadence_candidates(segs, notes, tpqn, p)
+    bounds = phrase.boundaries(tpqn, notes, measures, _cadence_cues(cands))
+    if p.get('cad_phrase'):
+        _select_by_phrase(segs, cands, bounds, measures[-1]['start'] + measures[-1]['length'], p)
+    else:
+        _select_t31(segs, cands)
     for s in segs:
         s.pop('_lab')
-    return Harmony(tpqn, segs)
+    segs = _split_at_phrases(segs, bounds, measures, tpqn)
+    h = Harmony(tpqn, segs, phrases=bounds)
+    h.cadence_candidates = cands   # 確認用(終止の候補)
+    return h
 
 
 @functools.lru_cache(maxsize=64)
@@ -541,11 +650,12 @@ def _fmt_num(x):
 
 def _body(h):
     lines = ['\t'.join(COLUMNS)]
+    phr = set(h.phrases or ())
     for s in h.segs:
         chord = '' if s.get('chord') is None else PC_NAMES[s['chord'][0]] + SYMBOL[s['chord'][1]]
         lines.append('\t'.join([str(s['bar']), _fmt_num(s['beat']), _fmt_num(s['start'] / h.tpqn),
                                 key_name(*s['key']) if s['key'] else '', s['roman'], s['function'], s['cadence'],
-                                chord, PC_NAMES[s['bass']] if s.get('bass') is not None else '']))
+                                '{' if s['start'] in phr else '', chord, PC_NAMES[s['bass']] if s.get('bass') is not None else '']))
     return '\n'.join(lines) + '\n'
 
 
@@ -592,6 +702,9 @@ def is_edited(path):
 
 def read(path, tpqn, measures):
     """TSV を読んで Harmony にする。measures: musicxml.read の小節(bar・beat を位置にするため)"""
+    if tpqn % 2:   # 八分音符の位置を整数の tick で表せるように(analyze_score と同じ)
+        measures = [dict(m, start=m['start'] * 2, length=m['length'] * 2) for m in measures]
+        tpqn *= 2
     mark, body = _split(path)
     lines = body.splitlines()
     head = [c.strip() for c in lines[0].split('\t')]
@@ -630,13 +743,21 @@ def read(path, tpqn, measures):
         cad = c.get('cadence', '').upper()
         segs.append(dict(start=start, end=end, bar=m['number'], beat=(start - m['start']) / tpqn + 1, key=key,
                          roman=roman, function=fn, cadence=cad, chord=None, bass=None))
-    return Harmony(tpqn, segs, source='file' if mark == _sha1(body) else 'edited', path=path)
+    # 句の頭(phrase の列が空でない行)。列のない古いファイルは None(load_or_analyze が自動分析で補う)
+    phrases = sorted({start for start, _, c, _ in rows if c.get('phrase')}) if 'phrase' in head else None
+    return Harmony(tpqn, segs, source='file' if mark == _sha1(body) else 'edited', path=path, phrases=phrases)
 
 
 def load_or_analyze(xml_path, path=None, out_dir=None):
-    """TSV(既定は default_path)があればそれを、なければ自動分析を返す"""
+    """TSV(既定は default_path)があればそれを、なければ自動分析を返す。
+    句の列のない古い TSV では、句だけ自動分析のものを使う(phrase_source が 'auto')"""
     path = path or default_path(xml_path, out_dir)
     if os.path.exists(path):
         tpqn, _, _, measures = musicxml.read(xml_path)
-        return read(path, tpqn, measures)
+        h = read(path, tpqn, measures)
+        if h.phrases is None:
+            auto = analyze(xml_path)
+            h.phrases = sorted(round(t * h.tpqn / auto.tpqn) for t in auto.phrases)
+            h.phrase_source = 'auto'
+        return h
     return analyze(xml_path)

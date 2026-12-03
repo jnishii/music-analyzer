@@ -12,7 +12,10 @@
   完全:       ローマ数字に加えて、和音の型(七の和音の種類まで)と最低音が一致
   DCML の終止の 6-4(V(64))は I64 として比べる(この分析は I64 と書くため)
 終止: DCML の cadence(PAC IAC HC DC EC PC)と、位置の差が 1.5 拍(四分音符)以内なら一致。適合率・再現率と、一致したものの種類の一致率
-調整に使ったのは DEV の曲だけ。TEST の数字は調整に使っていない
+句の頭: DCML の phraseend の { と }{ の位置と、一対一の対応で 1 拍以内(付点四分・二分の拍子はその長さ)なら一致。1 小節以内も出す。
+  曲の最初の音から 1 拍以内と、最後の音の始まりより後の句の頭は数えない
+--phrase-cadence を付けると、終止を句の境界を使って選ぶ(T32 の試み。既定は T31 の決め方。句の頭の数字は同じ)
+調整に使ったのは DEV の曲だけ。TEST の数字は調整に使っていない(T32 の手順は docs/score_analysis_evaluation.md)
 """
 import argparse
 import csv
@@ -67,18 +70,20 @@ def load_dcml(path, measures, tpqn, barmap):
     """DCML の和音のラベルを PEDB の楽譜の位置(tick)に置いたリスト"""
     by_num = {str(m['number']): m for m in measures}
     full = {str(m['number']): m['beats'] * tpqn * 4 // m['beat_type'] for m in measures}
-    out = []
+    out, phrases = [], set()
     for r in csv.DictReader(open(path, encoding='utf-8'), delimiter='\t'):
+        mn = int(r['mn'])
+        bars = [b for b in by_num if (barmap(int(b)) if barmap and b.isdigit() else int(b) if b.lstrip('-').isdigit() else None) == mn]
+        offs = [(by_num[b], Fraction(r['mn_onset']) * 4 * tpqn - max(0, full[b] - by_num[b]['length'])) for b in bars]
+        if '{' in (r.get('phraseend') or ''):   # 句の頭({ と }{)
+            phrases |= {m['start'] + int(off) for m, off in offs if off >= 0}
         if not r.get('chord') or r['chord'] == '@none' or not r.get('root'):
             continue
         g = r['globalkey']
         gk = (harmony.KEY_NAMES[g[0].upper() + g[1:]], g[0].islower())
         lk = rel_key(r['localkey'], *gk)
-        mn = int(r['mn'])
-        bars = [b for b in by_num if (barmap(int(b)) if barmap and b.isdigit() else int(b) if b.lstrip('-').isdigit() else None) == mn]
-        for b in bars:
-            m = by_num[b]
-            off = Fraction(r['mn_onset']) * 4 * tpqn - max(0, full[b] - m['length'])
+        for m, off in offs:
+            b = str(m['number'])
             if off < 0:
                 continue
             root = (lk[0] + 7 * int(r['root'])) % 12
@@ -89,13 +94,25 @@ def load_dcml(path, measures, tpqn, barmap):
             out.append(dict(start=m['start'] + int(off), key=lk, root=root, qual=QUAL.get(ct, ct), type=TYPE.get(ct, ct),
                             bass=bass, cadence=r.get('cadence') or '', label=r['chord'], bar=b))
     out.sort(key=lambda x: x['start'])
+    return out, sorted(phrases)
+
+
+def match_points(pred, gold, tol):
+    """位置の一対一の対応(差の小さい組から貪欲に)。tol: 位置ごとの許容(tick)の関数。戻り値: [(予測の番号, 正解の番号)]"""
+    pairs = sorted((abs(p - g), i, j) for i, p in enumerate(pred) for j, g in enumerate(gold) if abs(p - g) <= tol(g))
+    ui, uj, out = set(), set(), []
+    for _, i, j in pairs:
+        if i not in ui and j not in uj:
+            ui.add(i)
+            uj.add(j)
+            out.append((i, j))
     return out
 
 
-def evaluate(name, xml, dcml_path, barmap, verbose=False):
+def evaluate(name, xml, dcml_path, barmap, verbose=False, p=harmony.P):
     tpqn, notes, _, measures = musicxml.read(xml)
-    h = harmony.analyze(xml)
-    ref = load_dcml(dcml_path, measures, tpqn, barmap)
+    h = harmony.analyze_score(tpqn, list(notes.values()), measures, p)
+    ref, gold_ph = load_dcml(dcml_path, measures, tpqn, barmap)
     starts = np.array([r['start'] for r in ref])
     end = measures[-1]['start'] + measures[-1]['length']
     step = tpqn // 2
@@ -135,17 +152,35 @@ def evaluate(name, xml, dcml_path, barmap, verbose=False):
             pairs.append((t, k, gold[best[1]][1]))
         else:
             pairs.append((t, k, None))
-    if verbose:
-        mstart = {m['number']: m for m in measures}
+    # 句の頭: 曲の最初の音から 1 拍以内と、最後の音の始まりより後は数えない。許容は 1 拍(付点四分・二分の拍子はその長さ)と 1 小節
+    onsets = sorted(n['stime'] for n in notes.values() if n['kind'] == 'chord')
+    mst = np.array([m['start'] for m in measures])
 
+    def meas(t):
+        return measures[max(0, int(np.searchsorted(mst, t, 'right')) - 1)]
+
+    def beat(t):
+        m = meas(t)
+        return tpqn * 3 // 2 if m['beat_type'] >= 8 and m['beats'] % 3 == 0 else tpqn * 4 // m['beat_type']
+
+    def inside(t):
+        return t - onsets[0] > beat(onsets[0]) and t <= onsets[-1]
+    gph = [t for t in gold_ph if inside(t)]
+    pph = [round(t * tpqn) for t in h.phrase_starts() if inside(round(t * tpqn))]
+    ph_hit = match_points(pph, gph, beat)
+    ph_bar = match_points(pph, gph, lambda g: meas(g)['beats'] * tpqn * 4 // meas(g)['beat_type'])
+    if verbose:
         def where(t):
-            m = max((m for m in measures if m['start'] <= t), key=lambda m: m['start'])
+            m = meas(t)
             return f"{m['number']}:{(t - m['start']) / tpqn + 1:g}"
         print('  予測した終止:', ', '.join(f'{where(t)} {k}' + (f'(正解 {g})' if g else '(誤り)') for t, k, g in pairs))
         print('  見落とした終止:', ', '.join(f'{where(g[0])} {g[1]}' for i, g in enumerate(gold) if i not in used))
-        del mstart
+        hit_p, hit_g = {i for i, _ in ph_hit}, {j for _, j in ph_hit}
+        print('  予測した句の頭:', ', '.join(where(t) + ('' if i in hit_p else '(誤り)') for i, t in enumerate(pph)))
+        print('  見落とした句の頭:', ', '.join(where(t) for j, t in enumerate(gph) if j not in hit_g))
     return cnt, confusion, dict(gold=len(gold), pred=len(pred), hits=hits, same=same,
-                                gold_by=_count(k for _, k in gold), hit_by=_count(gold[i][1] for i in used))
+                                gold_by=_count(k for _, k in gold), hit_by=_count(gold[i][1] for i in used),
+                                ph_gold=len(gph), ph_pred=len(pph), ph_hits=len(ph_hit), ph_bar=len(ph_bar))
 
 
 def _count(xs):
@@ -168,6 +203,12 @@ def report(title, rows):
     print(f"{title}: 調 {s['key'] / n:.1%}  根音 {s['root'] / n:.1%}  ローマ数字 {s['roman'] / n:.1%}  完全 {s['full'] / n:.1%}  "
           f"最低音 {s['bass'] / n:.1%}  | 終止 正解 {cad['gold']} 予測 {cad['pred']} 一致 {cad['hits']} "
           f"(適合率 {prec:.0%} 再現率 {rec:.0%}、種類の一致 {cad['same']}/{cad['hits']})")
+    ph = {k: sum(x[k] for _, _, x in rows) for k in ('ph_gold', 'ph_pred', 'ph_hits', 'ph_bar')}
+
+    def pr(h):
+        return f"適合率 {h / ph['ph_pred'] if ph['ph_pred'] else float('nan'):.0%} 再現率 {h / ph['ph_gold'] if ph['ph_gold'] else float('nan'):.0%}"
+    print(f"   句の頭: 正解 {ph['ph_gold']} 予測 {ph['ph_pred']} 一致(1 拍以内) {ph['ph_hits']}({pr(ph['ph_hits'])})"
+          f"  1 小節以内 {ph['ph_bar']}({pr(ph['ph_bar'])})")
     if conf:
         tot = sum(conf.values())
         print('   調の誤りの内訳: ' + ', '.join(f'{k} {v / tot:.0%}' for k, v in sorted(conf.items(), key=lambda x: -x[1])))
@@ -178,7 +219,9 @@ ap.add_argument('--dcml', required=True, help='DCML のリポジトリを置い�
 ap.add_argument('--data', help='PEDBのフォルダ(既定: 環境変数 PEDB_DIR か リポジトリ直下の data)')
 ap.add_argument('--verbose', nargs='*', default=[], help='終止の一つ一つを出す曲')
 ap.add_argument('--only', nargs='*', help='この曲だけ(調整のときは DEV だけを見る)')
+ap.add_argument('--phrase-cadence', action='store_true', help='終止を句の境界を使って選ぶ(T32 の試み。既定は T31 の決め方)')
 a = ap.parse_args()
+params = dict(harmony.P, cad_phrase=a.phrase_cadence)
 root = pedb.data_dir(a.data)
 res = {}
 for name, (xml, repo, f, barmap) in PIECES.items():
@@ -188,7 +231,7 @@ for name, (xml, repo, f, barmap) in PIECES.items():
     if not path:
         print(name, ': DCML の注釈がありません')
         continue
-    res[name] = evaluate(name, os.path.join(root, xml), path[0], barmap, name in a.verbose)
+    res[name] = evaluate(name, os.path.join(root, xml), path[0], barmap, name in a.verbose, params)
     report(f'{name:13s}' + (' (DEV)' if name in DEV else ''), [res[name]])
 print()
 if any(k in DEV for k in res):
