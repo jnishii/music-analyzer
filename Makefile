@@ -11,3 +11,6 @@ viewer:
 
 performance:
 	.venv/bin/python scripts/performance/performance_app.py --browser safari
+
+dev:
+	.venv/bin/python scripts/dev/dev_app.py --browser safari

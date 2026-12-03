@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>開発管理</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>開発管理 <span class="ro" title="文書が正本。このアプリは読んで並べるだけ">読むだけ</span></h1>
+  <span id="summary"></span>
+  <span class="spacer"></span>
+  <button id="btn-reload" title="文書を読み直す(R)">↻ 読み直す</button>
+</header>
+<main>
+  <nav id="nav">
+    <a href="#overview" data-view="overview">1. 全体</a>
+    <a href="#candidates" data-view="candidates">2. 次の作業を選ぶ</a>
+    <a href="#tasks" data-view="tasks">3. タスク</a>
+    <a href="#methods" data-view="methods">4. 手法と評価</a>
+    <a href="#checks" data-view="checks">5. 食い違いの検査 <span id="nav-checks" class="badge"></span></a>
+    <a href="#doc" data-view="doc">6. 文書を読む</a>
+    <div class="navnote">文書(docs/・CLAUDE.md)が正本。直すのは文書の側で、画面は読み直すと変わる。</div>
+  </nav>
+  <section id="view"></section>
+</main>
+<footer id="status"></footer>
+<script src="app.js"></script>
+</body>
+</html>

@@ -37,6 +37,9 @@ src/
     app/                 演奏の分析アプリ(横のタイムラインに 1段の楽譜・和声と句・予測と実際の発音のずれ・局所テンポ)
     note_table.py        音符1つを1行とする表(局所テンポ、タイミングのずれ、ベロシティ など)
     tempo.py             局所テンポの推定(曲末・フェルマータで区切り、テンポが急に変わる所だけ窓を狭める)
+  dev_dashboard/         開発管理アプリ(docs/ と CLAUDE.md を読んで並べる。読むだけ)  依存: music_io
+    sources.py           文書の読み取り(文書の形に頼る所はここだけ)
+    dashboard.py         画面の中身(全体・次の作業の候補・タスク・手法と評価・食い違いの検査・文書)
 scripts/
   transcribe/            annotator.py, eval_transcription.py, report_kong.py, transcribe_to_midi.py, save_kong_frames.py,
                          eval_added_velocity.py, eval_refine_onset.py, eval_score_autofix.py, eval_onset_methods.py,
@@ -45,8 +48,9 @@ scripts/
                          check_musicxml.py, plot_tempo.py, eval_local_tempo.py, analyze_deviation.py
   score/                 analysis_app.py, analyze_harmony.py, eval_harmony.py, list_expert.py, method_tsv.py, compare_methods.py,
                          baseline_methods.py(物差しの手法: LBDM と music21)
+  dev/                   dev_app.py(開発管理アプリ)
 docs/                    文書。分類と一覧は docs/README.md
-  development/           工程表(plan.md)
+  development/           工程表(plan.md)、評価の基準、開発管理アプリの概要
   transcription/         採譜(annotator)の仕様と、採譜モデル・提案の評価
   score_analysis/        楽曲分析(和声・調・終止・句)の方法・評価・既存手法の調査、楽曲分析アプリの仕様
   performance/           対応付け・局所テンポの評価、目的 3 の分析
@@ -312,6 +316,26 @@ python3 scripts/performance/performance_app.py   # 起動するとブラウザ�
 - 操作: ホイールで横に送る(ロールの上では縦)、⌘/Ctrl + ホイールで拡大縮小、Alt/⌥ + ホイールで音域、ドラッグで動かす、
   目盛りのクリックで再生位置、スペースで再生・停止、Home で頭へ。再生は演奏 MIDI の合成音と、録音のある演奏は録音
   (PEDB の録音は同時記録 MIDI より約 30〜60ms 早い一定のずれがあるが、補正しない)
+
+## 開発管理(GUI)
+
+開発の情報(工程表・各アプリの概要・評価の記録・CLAUDE.md の次の作業の候補)を一覧し、次の作業を決めやすくする画面。
+文書が正本で、このアプリは読んで並べるだけ(何も書かない)。概要は [docs/development/overview.md](docs/development/overview.md)。
+
+```sh
+make dev                                       # または python3 scripts/dev/dev_app.py(ブラウザで http://127.0.0.1:8769/ が開く)
+# --port 8769  --host  --no-open  --browser は採譜の GUI と同じ。--root 読むリポジトリ(既定はこのリポジトリ)
+```
+
+- 左で画面を切り替える(数字キー 1〜6、R で読み直す)
+  1. 全体: アプリごとの機能の数(済・作業中・予定・検討中)と主な数字(docs/README.md の状況の表)、最後に完了したタスク、未着手のタスク、ユーザーの決定、最近のコミット
+  2. 次の作業を選ぶ: 予定・検討中の機能、作業記録の残した問題、概要の問題点・今後、CLAUDE.md の次の作業の候補、未着手のタスクを 1 つの表に。
+     アプリ・種類・言葉で絞り込み、「判断が要る」(ユーザーの判断・後日検討 などを含む)だけも出せる。各行の ID は文の細かい直しでは変わらない(T46 で印を結び付ける)
+  3. タスク: 工程表の表をアプリ別・状態別に。行を選ぶとその節(仕様・完了条件・作業記録)
+  4. 手法と評価: 各アプリの概要の「4. 主な手法と評価」を手法ごとに、評価データ(TEST)を使った記録を横に
+  5. 食い違いの検査: 完了したタスクの機能が概要で予定のまま、概要の最終更新より後のタスク、リンク切れ、docs/README.md の一覧にない文書、節のないタスク、完了条件の印の抜け
+  6. 文書を読む: docs/・CLAUDE.md・README.md(リンクをたどれる。ほかのファイルは読めない)
+- 文書の形(見出し・表の列)に頼る読み取りは src/dev_dashboard/sources.py に集めてある。形を変えたら `python -m pytest tests/test_dev_dashboard.py` で確かめる
 
 ## PEDB のファイルについて
 

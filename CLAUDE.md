@@ -19,7 +19,8 @@
     (annotator の和声・句の帯は楽譜ごとの TSV を music_io/analysis_tsv.py で読むだけ。T40 で例外をなくした)
   - 「楽譜を手がかりにした採譜」(統合 GUI)は採譜の側(piano_transcribe/annotator)。楽譜分析とは別の工程
   - performance_analysis は採譜のコードに依存せず、MIDI ファイルで受け取る
-  - scripts/ も同じ単位(transcribe/, performance/, 今後 score/)に分ける
+  - dev_dashboard(開発管理アプリ、make dev、T45)は music_io だけに依存し、docs/ と CLAUDE.md を読んで並べるだけ。文書の形に頼る読み取りは sources.py に集める
+  - scripts/ も同じ単位(transcribe/, performance/, score/, dev/)に分ける
 - 中心のデータ構造は「楽譜の音符1つを1行とする表」(performance_analysis/note_table.py)。楽譜分析の結果も、演奏のずれも、この表の列として足していく
 - 処理の流れ: 録音 -> [採譜] -> 演奏MIDI -> [楽譜との対応付け] -> 音符ごとの表 -> [楽譜分析の列を追加] -> 統計分析
 - 録音からの推定は「楽譜情報つき」: 楽譜から予測した時刻の近くだけを探す。採譜モデルの下書きを楽譜で補正する形を目指す

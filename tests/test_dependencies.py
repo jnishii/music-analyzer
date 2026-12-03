@@ -6,21 +6,23 @@
   piano_transcribe     -> music_io, alignment
   score_analysis       -> music_io
   performance_analysis -> music_io, score_analysis, alignment
+  dev_dashboard        -> music_io(開発管理アプリ。文書を読むだけ)
 scripts/ の下のフォルダも、対応するパッケージと同じ規則に従う。
 """
 import ast
 import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-OURS = {'music_io', 'alignment', 'piano_transcribe', 'score_analysis', 'performance_analysis'}
+OURS = {'music_io', 'alignment', 'piano_transcribe', 'score_analysis', 'performance_analysis', 'dev_dashboard'}
 ALLOWED = {
     'music_io': set(),
     'alignment': {'music_io'},
     'piano_transcribe': {'music_io', 'alignment'},
     'score_analysis': {'music_io'},
     'performance_analysis': {'music_io', 'score_analysis', 'alignment'},
+    'dev_dashboard': {'music_io'},
 }
-SCRIPT_DIRS = {'transcribe': 'piano_transcribe', 'score': 'score_analysis', 'performance': 'performance_analysis'}
+SCRIPT_DIRS = {'transcribe': 'piano_transcribe', 'score': 'score_analysis', 'performance': 'performance_analysis', 'dev': 'dev_dashboard'}
 EXCEPTIONS = {}   # 例外はなし(T40 で annotator の帯が score_analysis を使わなくなった)
 
 
