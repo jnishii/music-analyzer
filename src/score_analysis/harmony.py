@@ -82,7 +82,8 @@ HEADER = """\
 #   key      局所の調(大文字=長調 C F# Bb、小文字=短調 a c# eb)。空なら前の行と同じ
 #   roman    ローマ数字(V7, ii6, V65/V, viio7, bII6 など。N は和音なし)。空なら前の行と同じ
 #   function 機能(T / S / D)。空なら roman と key から決め直す(roman を直したら、ここを空にするとよい)
-#   cadence  この位置に到着する終止(PAC 完全終止 / IAC 不完全終止 / HC 半終止 / DC 偽終止 / 空)
+#   cadence  この位置に到着する終止(PAC 完全終止 / IAC 不完全終止 / HC 半終止 / DC 偽終止 / 空。
+#            専門家の注釈には EC 回避された終止 / PC 変格終止 もある)
 #   phrase   { ならこの位置から句(フレーズ)が始まる(空なら句の途中)。句の頭だけを足すときは bar・beat・phrase だけの行を足す。
 #            この列のない古いファイルでは、句は自動分析で決める
 #   chord, bass  和音と最低音の音名(参考。読み込みでは使わない)
@@ -480,10 +481,13 @@ def _cadence_cues(cands):
 class Harmony:
     """区間(seg)のリスト。seg: dict(start, end(tick), bar, beat, key(主音, 短調か), roman, function, cadence, chord, bass)
     phrases: 句の頭の位置(tick)の並び(分からなければ None)
-    source は 'auto'(自動分析) / 'file'(自動の出力のままのファイル) / 'edited'(人が直したファイル)"""
+    source は 'auto'(自動分析) / 'file'(自動の出力のままのファイル) / 'edited'(人が直したファイル) /
+    'expert'(専門家の注釈。score_analysis/expert.py。注釈から作ったままの TSV も)。
+    expert: 専門家の注釈から作ったなら、どの注釈か(TSV の頭に書く。人が直したファイルでも元の注釈を残す)"""
 
     def __init__(self, tpqn, segs, source='auto', path=None, phrases=None):
         self.tpqn, self.segs, self.source, self.path = tpqn, segs, source, path
+        self.expert = None
         self.phrases = sorted(phrases) if phrases is not None else None
         self.phrase_source = source if phrases is not None else None   # 句をどこから得たか(古い TSV では 'auto')
         self._starts = np.array([s['start'] for s in segs])
@@ -652,7 +656,7 @@ def _body(h):
     lines = ['\t'.join(COLUMNS)]
     phr = set(h.phrases or ())
     for s in h.segs:
-        chord = '' if s.get('chord') is None else PC_NAMES[s['chord'][0]] + SYMBOL[s['chord'][1]]
+        chord = '' if s.get('chord') is None else PC_NAMES[s['chord'][0]] + SYMBOL.get(s['chord'][1], s['chord'][1])
         lines.append('\t'.join([str(s['bar']), _fmt_num(s['beat']), _fmt_num(s['start'] / h.tpqn),
                                 key_name(*s['key']) if s['key'] else '', s['roman'], s['function'], s['cadence'],
                                 '{' if s['start'] in phr else '', chord, PC_NAMES[s['bass']] if s.get('bass') is not None else '']))
@@ -665,13 +669,19 @@ def _sha1(body):
 
 def to_text(h):
     body = _body(h)
-    return HEADER + f'# auto-sha1: {_sha1(body)}\n' + body
+    head = HEADER
+    if getattr(h, 'expert', None):
+        head = head.replace('# 自動分析(score_analysis/harmony.py)の結果。',
+                            '# 専門家の注釈から作った分析(score_analysis/expert.py)。') + f'# expert: {h.expert}\n'
+    return head + f'# auto-sha1: {_sha1(body)}\n' + body
 
 
 def write(h, path, overwrite=False):
     """TSV に書く。path があれば、自動の出力のまま(人が直していない)ときだけ置き換える。人が直したファイルは
     overwrite=True のときだけ置き換え、元を .bak に残す。置き換えなかったら files.FileExists"""
     if os.path.exists(path):
+        if h.source == 'auto' and not overwrite and not is_edited(path) and _expert_of(path):
+            raise files.FileExists(path, f'専門家の注釈から作ったファイルなので、自動分析では上書きしません: {path}', suggestion=None)
         if is_edited(path):
             if not overwrite:
                 raise files.FileExists(path, f'人が直したファイルなので上書きしません: {path}', suggestion=None)
@@ -692,6 +702,16 @@ def _split(path):
         if line.strip():
             body.append(line)
     return mark, '\n'.join(body) + '\n'
+
+
+def _expert_of(path):
+    """TSV の頭の「# expert:」(専門家の注釈から作ったファイルなら、どの注釈か)。なければ None"""
+    for line in open(path, encoding='utf-8-sig'):
+        if not line.startswith('#'):
+            break
+        if line.startswith('# expert:'):
+            return line.split(':', 1)[1].strip()
+    return None
 
 
 def is_edited(path):
@@ -745,13 +765,31 @@ def read(path, tpqn, measures):
                          roman=roman, function=fn, cadence=cad, chord=None, bass=None))
     # 句の頭(phrase の列が空でない行)。列のない古いファイルは None(load_or_analyze が自動分析で補う)
     phrases = sorted({start for start, _, c, _ in rows if c.get('phrase')}) if 'phrase' in head else None
-    return Harmony(tpqn, segs, source='file' if mark == _sha1(body) else 'edited', path=path, phrases=phrases)
+    origin = _expert_of(path)
+    source = 'edited' if mark != _sha1(body) else 'expert' if origin else 'file'
+    h = Harmony(tpqn, segs, source=source, path=path, phrases=phrases)
+    h.expert = origin
+    return h
 
 
-def load_or_analyze(xml_path, path=None, out_dir=None):
-    """TSV(既定は default_path)があればそれを、なければ自動分析を返す。
-    句の列のない古い TSV では、句だけ自動分析のものを使う(phrase_source が 'auto')"""
+def load_or_analyze(xml_path, path=None, out_dir=None, expert_dir=None):
+    """使う順: 人が直した TSV > 専門家の注釈(注釈から作った TSV か、注釈そのもの) > 自動の TSV > 自動分析。
+    TSV の既定は default_path。専門家の注釈の置き場所は expert_dir(既定は expert.expert_dir())。
+    句の列のない古い TSV と、句の印のない注釈では、句だけ自動分析のものを使う(phrase_source が 'auto')"""
+    from score_analysis import expert
     path = path or default_path(xml_path, out_dir)
+    h = None
+    if os.path.exists(path) and (is_edited(path) or _expert_of(path)):
+        tpqn, _, _, measures = musicxml.read(xml_path)
+        h = read(path, tpqn, measures)
+    if h is None:
+        h = expert.harmony_for(xml_path, expert_dir)
+    if h is not None:
+        if h.phrases is None:
+            auto = analyze(xml_path)
+            h.phrases = sorted(round(t * h.tpqn / auto.tpqn) for t in auto.phrases)
+            h.phrase_source = 'auto'
+        return h
     if os.path.exists(path):
         tpqn, _, _, measures = musicxml.read(xml_path)
         h = read(path, tpqn, measures)

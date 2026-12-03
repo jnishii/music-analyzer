@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """調・和声・終止の自動分析(score_analysis/harmony.py)を、DCML の人手の注釈と比べる
 
-使い方: python3 scripts/score/eval_harmony.py --dcml <DCML のリポジトリを置いたフォルダ> [--data PEDBのフォルダ] [--verbose 曲名]
+使い方: python3 scripts/score/eval_harmony.py [--dcml <DCML のリポジトリを置いたフォルダ>] [--data PEDBのフォルダ] [--verbose 曲名]
+  [--source auto|expert|load]
   --dcml の下に mozart_piano_sonatas/ beethoven_piano_sonatas/ chopin_mazurkas/ の harmonies/*.harmonies.tsv を置く
-  (https://github.com/DCMLab の各リポジトリ。CC BY-NC-SA 4.0。リポジトリには入れない)
+  (https://github.com/DCMLab の各リポジトリ。CC BY-NC-SA 4.0。リポジトリには入れない)。
+  既定は専門家の注釈の置き場所(環境変数 HARMONY_EXPERT_DIR か <リポジトリ>/expert)の dcml
+  --source expert: 同じ注釈から作った分析(score_analysis/expert.py)を注釈と比べる(変換の確かめ。100% 近くになるはず)
+  --source load: load_or_analyze が返す分析(人が直した TSV > 専門家の注釈 > 自動)。TSV から読んだときは和音の音がないので、
+                 根音・ローマ数字は 0 になる(調・終止・句は比べられる)
 
 比べ方(楽譜の八分音符の格子の各点で、その時点の両方のラベルを比べ、時間の割合で数える)
   調:         主音と長短が一致
@@ -18,83 +23,29 @@
 調整に使ったのは DEV の曲だけ。TEST の数字は調整に使っていない(T32 の手順は docs/score_analysis_evaluation.md)
 """
 import argparse
-import csv
 import glob
 import os
 import sys
-from fractions import Fraction
 
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'src'))
 from music_io import musicxml, pedb  # noqa: E402
-from score_analysis import harmony  # noqa: E402
+from score_analysis import expert, harmony  # noqa: E402
 
 
-def k331_unfold(bar):
-    """K.331 第1楽章の主題(PEDB は繰り返しを展開して 36 小節): PEDB の小節 -> DCML の小節"""
-    return bar if bar <= 8 else bar - 8 if bar <= 26 else bar - 18
-
-
-# PEDB の曲: (演奏フォルダ/楽譜, DCML のリポジトリ, DCML のファイル名, 小節の対応)
-PIECES = {
-    'bet-snt008-2': ('bet-snt008-2-h-p2/bet-snt008-2-h-p2.xml', 'beethoven_piano_sonatas', '08-2', None),
-    'moz-snt331-1': ('moz-snt331-1-p-p1/moz-snt331-1-p_rep.xml', 'mozart_piano_sonatas', 'K331-1', k331_unfold),
-    'bet-snt008-1': ('bet-snt008-1-s-p1/bet-snt008-1-henle.xml', 'beethoven_piano_sonatas', '08-1', None),
-    'bet-snt008-3': ('bet-snt008-3-s-p2/bet-snt008-3-p2.xml', 'beethoven_piano_sonatas', '08-3', None),
-    'chp-mzr013': ('chp-mzr013-s-p1/chp-mzr013_p1.xml', 'chopin_mazurkas', 'BI77-4op17-4', None),
-    'chp-mzr019': ('chp-mzr019-s-p1/chp-mzr019.xml', 'chopin_mazurkas', 'BI105-2op30-2', None),
+# PEDB の曲: 演奏フォルダ/楽譜(注釈と小節の対応は score_analysis/expert.py の CATALOG)
+SCORES = {
+    'bet-snt008-2': 'bet-snt008-2-h-p2/bet-snt008-2-h-p2.xml',
+    'moz-snt331-1': 'moz-snt331-1-p-p1/moz-snt331-1-p_rep.xml',
+    'bet-snt008-1': 'bet-snt008-1-s-p1/bet-snt008-1-henle.xml',
+    'bet-snt008-3': 'bet-snt008-3-s-p2/bet-snt008-3-p2.xml',
+    'chp-mzr013': 'chp-mzr013-s-p1/chp-mzr013_p1.xml',
+    'chp-mzr019': 'chp-mzr019-s-p1/chp-mzr019.xml',
 }
 DEV = ['bet-snt008-2']
-
-DEG_MAJOR = {'I': 0, 'II': 2, 'III': 4, 'IV': 5, 'V': 7, 'VI': 9, 'VII': 11}
-DEG_MINOR = {'I': 0, 'II': 2, 'III': 3, 'IV': 5, 'V': 7, 'VI': 8, 'VII': 10}
-QUAL = {'M': 'M', 'm': 'm', 'o': 'o', '+': '+', 'Mm7': 'M', 'MM7': 'M', 'mm7': 'm', 'mM7': 'm', '%7': 'o', 'o7': 'o',
-        '+7': '+', '+M7': '+', 'ø7': 'o'}
-TYPE = {'%7': 'ø7', '+7': 'Mm7', 'mM7': 'mm7', '+M7': 'MM7'}
-
-
-def rel_key(numeral, tonic, minor):
-    """DCML の localkey(I, vi, bIII, V/V など)を (主音, 短調か) にする"""
-    for part in reversed(numeral.split('/')):
-        acc = 0
-        while part and part[0] in 'b#':
-            acc += -1 if part[0] == 'b' else 1
-            part = part[1:]
-        d = (DEG_MINOR if minor else DEG_MAJOR)[part.upper()]
-        tonic, minor = (tonic + d + acc) % 12, part.islower()
-    return tonic, minor
-
-
-def load_dcml(path, measures, tpqn, barmap):
-    """DCML の和音のラベルを PEDB の楽譜の位置(tick)に置いたリスト"""
-    by_num = {str(m['number']): m for m in measures}
-    full = {str(m['number']): m['beats'] * tpqn * 4 // m['beat_type'] for m in measures}
-    out, phrases = [], set()
-    for r in csv.DictReader(open(path, encoding='utf-8'), delimiter='\t'):
-        mn = int(r['mn'])
-        bars = [b for b in by_num if (barmap(int(b)) if barmap and b.isdigit() else int(b) if b.lstrip('-').isdigit() else None) == mn]
-        offs = [(by_num[b], Fraction(r['mn_onset']) * 4 * tpqn - max(0, full[b] - by_num[b]['length'])) for b in bars]
-        if '{' in (r.get('phraseend') or ''):   # 句の頭({ と }{)
-            phrases |= {m['start'] + int(off) for m, off in offs if off >= 0}
-        if not r.get('chord') or r['chord'] == '@none' or not r.get('root'):
-            continue
-        g = r['globalkey']
-        gk = (harmony.KEY_NAMES[g[0].upper() + g[1:]], g[0].islower())
-        lk = rel_key(r['localkey'], *gk)
-        for m, off in offs:
-            b = str(m['number'])
-            if off < 0:
-                continue
-            root = (lk[0] + 7 * int(r['root'])) % 12
-            bass = (lk[0] + 7 * int(float(r['bass_note']))) % 12 if r.get('bass_note') not in (None, '') else None
-            ct = r['chord_type']
-            if r['numeral'] == 'V' and r.get('changes') == '64' and not r.get('relativeroot'):
-                root, ct = lk[0], ('m' if lk[1] else 'M')   # 終止の 6-4 は I64 として
-            out.append(dict(start=m['start'] + int(off), key=lk, root=root, qual=QUAL.get(ct, ct), type=TYPE.get(ct, ct),
-                            bass=bass, cadence=r.get('cadence') or '', label=r['chord'], bar=b))
-    out.sort(key=lambda x: x['start'])
-    return out, sorted(phrases)
+QUAL = expert.QUAL
+load_dcml = expert.load_dcml   # 以前の名前(T34 の compare_methods などから)
 
 
 def match_points(pred, gold, tol):
@@ -109,10 +60,16 @@ def match_points(pred, gold, tol):
     return out
 
 
-def evaluate(name, xml, dcml_path, barmap, verbose=False, p=harmony.P):
+def evaluate(name, xml, dcml_path, barmap, verbose=False, p=harmony.P, source='auto', out_dir=None):
+    """source: 'auto'(自動分析) / 'expert'(同じ注釈から作った分析。変換の確かめ) / 'load'(load_or_analyze が返すもの)"""
     tpqn, notes, _, measures = musicxml.read(xml)
-    h = harmony.analyze_score(tpqn, list(notes.values()), measures, p)
-    ref, gold_ph = load_dcml(dcml_path, measures, tpqn, barmap)
+    if source == 'expert':
+        h = expert.from_file(xml, dcml_path, barmap)
+    elif source == 'load':
+        h = harmony.load_or_analyze(xml, out_dir=out_dir)
+    else:
+        h = harmony.analyze_score(tpqn, list(notes.values()), measures, p)
+    ref, gold_ph = expert.load_dcml(dcml_path, measures, tpqn, barmap)
     starts = np.array([r['start'] for r in ref])
     end = measures[-1]['start'] + measures[-1]['length']
     step = tpqn // 2
@@ -122,11 +79,12 @@ def evaluate(name, xml, dcml_path, barmap, verbose=False, p=harmony.P):
         r = ref[int(np.searchsorted(starts, t, 'right')) - 1]
         s = h.at(t / tpqn)
         cnt['n'] += 1
-        if s['chord'] is None:
+        kk = s['key'] == r['key']
+        if s['chord'] is None:   # 和音なし。TSV から読んだ分析(和音の音を持たない)は調だけを比べる
+            cnt['key'] += kk and source == 'load'
             continue
         root, q = s['chord']
-        qual = QUAL[q] if q in QUAL else q[0]
-        kk = s['key'] == r['key']
+        qual = QUAL.get(q, q)
         cnt['key'] += kk
         cnt['root'] += root == r['root']
         rom = kk and root == r['root'] and qual == r['qual']
@@ -215,7 +173,9 @@ def report(title, rows):
 
 
 ap = argparse.ArgumentParser()
-ap.add_argument('--dcml', required=True, help='DCML のリポジトリを置いたフォルダ')
+ap.add_argument('--dcml', help='DCML のリポジトリを置いたフォルダ(既定: 専門家の注釈の置き場所の dcml)')
+ap.add_argument('--source', choices=['auto', 'expert', 'load'], default='auto', help='比べる分析(既定: 自動分析)')
+ap.add_argument('--out', help='--source load で読む TSV のフォルダ(既定: output/score_analysis)')
 ap.add_argument('--data', help='PEDBのフォルダ(既定: 環境変数 PEDB_DIR か リポジトリ直下の data)')
 ap.add_argument('--verbose', nargs='*', default=[], help='終止の一つ一つを出す曲')
 ap.add_argument('--only', nargs='*', help='この曲だけ(調整のときは DEV だけを見る)')
@@ -224,14 +184,18 @@ a = ap.parse_args()
 params = dict(harmony.P, cad_phrase=a.phrase_cadence)
 root = pedb.data_dir(a.data)
 res = {}
-for name, (xml, repo, f, barmap) in PIECES.items():
+dcml = a.dcml or os.path.join(expert.expert_dir(), 'dcml')
+for name, xml in SCORES.items():
     if a.only and name not in a.only:
         continue
-    path = glob.glob(os.path.join(a.dcml, repo, 'harmonies', f + '*.tsv'))
+    e = expert.CATALOG[name]
+    path = glob.glob(os.path.join(dcml, e['repo'], 'harmonies', e['file'] + '*.tsv'))
     if not path:
         print(name, ': DCML の注釈がありません')
         continue
-    res[name] = evaluate(name, os.path.join(root, xml), path[0], barmap, name in a.verbose, params)
+    xml = os.path.join(root, xml)
+    barmap = expert.barmap_for(e, musicxml.read(xml)[3])
+    res[name] = evaluate(name, xml, path[0], barmap, name in a.verbose, params, a.source, a.out)
     report(f'{name:13s}' + (' (DEV)' if name in DEV else ''), [res[name]])
 print()
 if any(k in DEV for k in res):

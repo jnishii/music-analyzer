@@ -30,6 +30,7 @@ src/
     melody.py            旋律の判定(暫定: 上段の最高音)
     harmony.py           局所の調・和声(ローマ数字・機能)・終止の自動分析と、人が直せる TSV の読み書き
     phrase.py            句(フレーズ)の境界(休み・打鍵の間隔・終止の候補・拍節・句の長さの規則)
+    expert.py            専門家の和声の注釈(DCML)を楽譜の位置に対応させて分析にする(繰り返しの展開・括弧も)
   performance_analysis/  楽譜と演奏MIDIの対比                  依存: music_io, score_analysis, alignment
     viewer/              元の楽譜と演奏から書き起こした楽譜を並べて表示する GUI
     note_table.py        音符1つを1行とする表(局所テンポ、タイミングのずれ、ベロシティ など)
@@ -46,7 +47,7 @@ docs/
   deviation_analysis.md  目的 3 の最初の分析: 楽譜のどこ(終止・和声・和音の中の位置)でタイミングとベロシティのずれが起きるか
   performance/           score_viewer.py, make_note_tables.py, align_midi.py, eval_alignment.py, compare_note_tables.py,
                          check_musicxml.py, plot_tempo.py, eval_local_tempo.py, analyze_deviation.py
-  score/                 analyze_harmony.py, eval_harmony.py
+  score/                 analyze_harmony.py, eval_harmony.py, list_expert.py
 tests/
   test_dependencies.py   上の依存の向きが守られているかの検査
 ```
@@ -93,6 +94,20 @@ curl -L -o "models/CRNN_note_F1=0.9677_pedal_F1=0.9186.pth" \
 
 出力は `output/`（git の管理外）に書かれる。
 
+### 専門家の和声の注釈(任意)
+
+和声・終止・句は、専門家の注釈がある曲ではそれを使う(使う順: 人が直した TSV > 専門家の注釈 > 自動分析)。
+今使えるのは DCML(Digital and Cognitive Musicology Lab)の注釈で、PEDB の 6 曲(ベートーヴェンの悲愴の 3 楽章、
+モーツァルト K.331 第1楽章、ショパンのマズルカ Op.17-4・Op.30-2)に対応させてある(`score_analysis/expert.py` の CATALOG)。
+
+- 置き場所: 引数 `--expert` > 環境変数 `HARMONY_EXPERT_DIR` > 既定値 リポジトリ直下の `expert/`(git の管理外。シンボリックリンクでもよい)。
+  `expert/dcml/<リポジトリ名>/harmonies/<曲>.harmonies.tsv` の形に置く(https://github.com/DCMLab の
+  mozart_piano_sonatas・beethoven_piano_sonatas・chopin_mazurkas の harmonies と LICENSE)
+- ライセンス: DCML の注釈は **CC BY-NC-SA 4.0**(表示・非営利・継承)。リポジトリにもコミットにも入れない。
+  注釈から作った TSV(output/score_analysis/)の頭には、元の注釈のファイルとライセンスが書かれる。
+  これを使った結果を公開するときは、DCML の注釈であることを表示し、非営利・同じライセンスの条件に従う
+- 注釈がない・置いていないときは、これまでどおり自動分析を使う
+
 ## 使い方
 
 ```sh
@@ -121,9 +136,13 @@ python3 scripts/performance/analyze_deviation.py [--dcml <DCML の注釈>]   # �
 # 楽譜分析(調・和声・終止・句)
 python3 scripts/score/analyze_harmony.py                    # PEDB の全楽譜 -> output/score_analysis/<楽譜名>.harmony.tsv
 python3 scripts/score/analyze_harmony.py 楽譜.xml           # 任意の MusicXML
+#   専門家の注釈のある楽譜は注釈から作る(TSV の頭に「# expert: 注釈のファイル」。--auto-only で自動分析だけ)
 #   TSV は人が直せる(値の書き換え・行の追加と削除。句の頭は phrase の列の {)。あれば note_table は自動分析より優先して使う。
-#   人が直したファイル(auto-sha1 の印が合わない)は書き直さない(--overwrite で書き直し、元を .bak に残す)
-python3 scripts/score/eval_harmony.py --dcml <DCML の注釈>  # DCML の注釈との比較(和声・終止・句の頭。docs/score_analysis_evaluation.md)
+#   人が直したファイル(auto-sha1 の印が合わない)は書き直さない(--overwrite で書き直し、元を .bak に残す)。
+#   注釈から作ったファイルは、自動分析では上書きしない
+python3 scripts/score/list_expert.py                        # 注釈のある PEDB の楽譜の一覧と、小節の対応の確かめ(和音の音の割合)
+python3 scripts/score/eval_harmony.py                       # DCML の注釈との比較(和声・終止・句の頭。docs/score_analysis_evaluation.md)
+#   --source expert で注釈から作った分析を同じ注釈と比べる(変換の確かめ)、--source load で load_or_analyze の結果を比べる
 
 python3 -m pytest tests
 ```
