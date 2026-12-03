@@ -28,7 +28,7 @@ Host ヘッダが localhost・IP 以外の要求は 403(DNS リバインディ�
 | source.json | 元の録音の記録(元のパス・大きさ・更新時刻・SHA-1・変換したか。同じ録音の判定に使う) |
 | model.npz | 採譜モデルの結果(音符・ペダル・見落としの候補・フレームごとの出力)。採譜し直すと前のものは model.npz.bak |
 | score.xml | 楽譜(MusicXML の複製。指定したときだけ) |
-| harmony.tsv | 楽譜分析の人の修正(和声・句の帯で直したとき。T31 の TSV の形。1世代前は harmony.tsv.bak) |
+| harmony.tsv | (T36 の古い形)帯で直した楽譜分析。T40 から帯は読むだけで新しくは作らない。残っていれば「楽譜ごとの分析に移す」で output/score_analysis/ へ |
 | start.mid | 出発点の MIDI の複製(作るときに MIDI を指定したときだけ)。画面の最初の音符・ペダルはこれ |
 | project.json | 修正後の音符・ペダル・削除した音・違いごとの判定・発音時刻の確認(onset_checks)・保存時刻。1世代前は project.json.bak |
 | meta.json | 処理条件と修正の件数(下の「meta.json」) |
@@ -187,32 +187,25 @@ after が常に保存した MIDI の時刻と一致するので、読む側は�
   その違いを開く。音を選ぶと、対応する楽譜の音符をオレンジにする
 - 楽譜の音符 ID は `P<パート>-<小節番号>-<小節内の note 要素の通し番号>`(画面の状態欄に出る)
 
-### 楽譜分析の帯(和声・句、T36)
+### 楽譜分析の帯(和声・句、T36。T40 で読むだけに)
 
 - 1段の楽譜の下に、楽譜分析(score_analysis/harmony.py・phrase.py の形)を、ピアノロールと同じ時間の軸で出す(「和声・句」で切り替え)。
   上の段は局所の調(黄 = 長調、紫 = 短調。変わる所に名前)、下の段は和音(ローマ数字。青 T・緑 S・橙 D・灰 機能なし)。
   終止は和音の頭の左に赤い字(PAC / IAC / HC / DC)、句の頭は黒い太線と `{`
 - 楽譜の位置 -> 時刻: 楽譜の音の始まりごとに、照合で対応した演奏の音の最も早い発音を結ぶ(位置も時刻も増える点だけ)。
   対応がない所は、照合で求めた小節の時刻の中で比例させる。照合し直すたびに(音を直すたびに)動く
-- 推定(帯の「分析」で選ぶ。並びが使う順で、最初のものを開いたときに出す):
-  人の修正(このプロジェクトの harmony.tsv)> 専門家の注釈(T35 の load_or_analyze が source='expert' を返すとき)>
-  分析の TSV(note_table が読む `output/score_analysis/<楽譜の元のファイル名>.harmony.tsv`。中身で 自動の出力のまま / 人が直した を示す)>
-  自動(自作の規則。その場で求める)> ほかの手法(T34 の `output/score_analysis/methods/<手法>/<楽譜の元のファイル名>.harmony.tsv`、あるものだけ)。
-  句の列のない古い形の TSV は、句だけ自動分析のものを使う(「句は自動」と出す)
+- 推定(帯の「分析」で選ぶ。T40 から読むだけで、推定は走らせない): 楽曲分析アプリが書いた楽譜ごとの TSV
+  (note_table が読む `output/score_analysis/<楽譜の元のファイル名>.harmony.tsv`。中身で 自動の出力 / 専門家 / 人が直した を示す)>
+  ほかの手法(T34 の `output/score_analysis/methods/<手法>/<楽譜の元のファイル名>.harmony.tsv`、あるものだけ)。
+  句の列のない古い形の TSV は句が分からない(句の頭を出さない)。TSV がなければ帯に「楽曲分析アプリで分析してください」と案内を出す
 - 比べる: もう1つの推定を下の段に並べる。調かローマ数字(文字列)が違う区間を両方の段で赤い背景に、相手にない終止(位置か種類が違う)・
   句の頭を赤い印にする。上に、違う長さの割合(四分音符で数える)と、終止・句の頭の同じ数を出す
-- 直す: 帯の上の段(表示している推定)をクリックすると和音を選び、下の欄で 調・和音・機能(自動 = ローマ数字と調から決める)・終止・句の頭 を直す。
-  クリックした位置(最も近い楽譜の音の始まり)で「ここで区切る」「ここから句」(区切って、そこを句の頭にする)、「前とつなぐ」(和音の頭の区切りを消す)。
-  調か和音を変えると機能は自動に戻る。修正は1つずつすぐに harmony.tsv に書き、「修正を取り消す」で戻せる(画面を開いている間)。
-  ピアノロールの元に戻す(⌘Z)とは別
-- 修正を始めるときは、表示している推定を元にする。人の修正がすでにあって別の推定を表示しているときは、作り直すかを確かめる(前のものは .bak)
-- harmony.tsv は T31 の TSV の形で、`auto-sha1` の印を付けない(人が直したファイル。自動分析では上書きされない)。頭に、元にした推定・
-  楽譜の元のファイル名・楽譜の SHA-1(score-sha1)・修正の時刻を書く。楽譜を差し替えて SHA-1 が合わなくなったら一覧に出さない
-  (次に直すと .bak に退けて作り直す)。読み込んだ後に別の画面で書かれていれば 409
-- note_table で使うには「書き出す」→「楽譜分析の TSV…」: harmony.tsv を note_table が読む場所へ写す。すでにあれば確かめてから置き換え、
-  人が直したファイルなら前のものを .bak に残す。名前は楽譜の元のファイル名から決まる(note_table が楽譜のファイル名で探すため、別名にはしない)
-- score_analysis が使えない環境(リポジトリを分けた後など)では帯を出さない。採譜のパッケージから楽譜分析を使うのは
-  `piano_transcribe/annotator/analysis.py` だけ(tests/test_dependencies.py の例外)
+- 直すのは楽曲分析アプリ(score_analysis/app、`make analysis`、ポート 8767)。帯の案内に起動の方法を出し、起動していればそのアプリへのリンクを出す
+  (起動の確認はサーバーが 127.0.0.1:8767 へ接続を試す)。帯のクリックは和音の内容を状態欄に出すだけ
+- 引き継ぎ: T36 の頃にプロジェクトへ書いた harmony.tsv(今の楽譜のもの)が残っていれば、帯に案内を出す。「楽譜ごとの分析に移す」で
+  note_table が読む場所(楽譜の元のファイル名から決まる)へ写す。すでに別の内容があれば確かめてから置き換え、前のものは .bak に残す。
+  プロジェクトの harmony.tsv は消さない(同じ内容が移してあれば案内は出さない)。楽譜を差し替えて合わなくなったものは移せない
+- 採譜のパッケージは楽譜分析(score_analysis)を使わない(TSV は music_io/analysis_tsv.py で読む。tests/test_dependencies.py の例外はなし)
 
 ### 縦の倍率(波形と音域)
 
@@ -345,9 +338,8 @@ project.json の `judgments_history`(`{score_name, replaced_at, judgments}` の�
 | `POST /api/projects/<名前>/export_mix?path=<パス>[&overwrite=1 \| &rename=<別名>]` | 本文は WAV のバイト列 |
 | `POST /api/projects/<名前>/export_view` | `{path, notes, pedal, judgments, onset_checks, include_audio, dirty, overwrite \| rename}` |
 | `POST /api/projects/<名前>/retranscribe` | `{onset_threshold, cand_threshold, device, keep}` |
-| `GET /api/projects/<名前>/analysis?source=&compare=` | 楽譜分析: `{available, sources, source, data, compare?, compare_data?, measures, onsets, edited_mtime, shared_path}` |
-| `POST /api/projects/<名前>/analysis` | `{rows: [{q, key, roman, function, cadence, phrase}], base_label, base_mtime, compare, overwrite}` 人の修正を書く |
-| `POST /api/projects/<名前>/analysis_export` | `{overwrite}` 人の修正を note_table が読む場所へ書き出す |
+| `GET /api/projects/<名前>/analysis?source=&compare=` | 楽譜分析(読むだけ): `{available, sources, source, data(推定がなければ null), compare?, compare_data?, measures, onsets, shared_path, legacy, app}` |
+| `POST /api/projects/<名前>/analysis_migrate` | `{overwrite}` プロジェクトの harmony.tsv(T36)を楽譜ごとの分析の TSV へ移す |
 
 ## 発音時刻の候補の手法の評価
 

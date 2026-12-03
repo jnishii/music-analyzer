@@ -23,7 +23,6 @@
         <button id="btn-export" role="menuitem">MIDI…<small>今の音符とペダル</small></button>
         <button id="btn-export-mix" role="menuitem">合成音源(WAV)…<small>録音と MIDI の合成音を今の音量の比で重ねる</small></button>
         <button id="btn-export-view" role="menuitem">共有用 HTML…<small>ピアノロール・違いと判定・楽譜を見るだけの1枚に(サーバーなしで開ける)</small></button>
-        <button id="btn-export-harm" role="menuitem">楽譜分析の TSV…<small>和声・句の帯で直した分析を、note_table が読む場所へ</small></button>
         <hr>
         <a id="link-midi" href="#" class="disabled" role="menuitem">保存した MIDI をダウンロード</a>
       </div>
@@ -81,7 +80,7 @@
       <label title="音を直すたびに、1.5 秒待ってから自動で照合し直す"><input id="auto-compare" type="checkbox" checked>直すたびに照合</label>
       <label title="波形の上に、表示している時間に合わせた1段の楽譜を出す。楽譜の音符と演奏の音を線で結ぶ"><input id="show-strip" type="checkbox" checked>1段の楽譜</label>
       <label title="元の楽譜と、MIDI から書き起こした楽譜を、ページの形でピアノロールの下に出す(境目はドラッグで動かせる)"><input id="show-page" type="checkbox" checked>ページの楽譜</label>
-      <label title="1段の楽譜の下に、楽譜分析(局所の調・ローマ数字・機能・終止・句の頭)の帯を出す。帯をクリックすると直せる"><input id="show-harm" type="checkbox" checked>和声・句</label>
+      <label title="1段の楽譜の下に、楽譜分析(局所の調・ローマ数字・機能・終止・句の頭)の帯を出す(読むだけ。直すのは楽曲分析アプリ)"><input id="show-harm" type="checkbox" checked>和声・句</label>
     </span>
   </div>
 </div>
@@ -115,27 +114,13 @@
     </div>
     <div id="harm" hidden>
       <div class="harm-head">
-        <label title="表示する推定(使う順: 人の修正 > 専門家 > 分析の TSV > 自動)。直すと、表示している推定を元に「人の修正」を作る">分析 <select id="harm-source"></select></label>
+        <label title="表示する推定(楽曲分析アプリが書いた楽譜ごとの TSV、ほかの手法)">分析 <select id="harm-source"></select></label>
         <span id="harm-kind" class="hbadge"></span>
         <label title="もう1つの推定を下の段に並べ、違う所を赤で示す">比べる <select id="harm-compare"><option value="">なし</option></select></label>
         <span id="harm-diff" class="muted"></span>
-        <span class="spacer"></span>
-        <button id="harm-undo" title="帯での最後の修正を取り消す" disabled>修正を取り消す</button>
       </div>
       <canvas id="harm-band" title=""></canvas>
-      <div id="harm-edit" hidden>
-        <span id="harm-pos"></span>
-        <label>調 <input id="harm-key" type="text" size="3" spellcheck="false" title="大文字=長調(C F# Bb)、小文字=短調(a c# eb)"></label>
-        <label>和音 <input id="harm-roman" type="text" size="7" spellcheck="false" title="ローマ数字(V7, ii6, V65/V, viio7, bII6 など。N は和音なし)"></label>
-        <label>機能 <select id="harm-function"><option value="">自動</option><option>T</option><option>S</option><option>D</option></select></label>
-        <label>終止 <select id="harm-cadence"><option value="">なし</option><option value="PAC">PAC 完全</option><option value="IAC">IAC 不完全</option><option value="HC">HC 半</option><option value="DC">DC 偽</option></select></label>
-        <label title="この和音の頭から句(フレーズ)が始まる"><input id="harm-phrase" type="checkbox">句の頭</label>
-        <span class="sep"></span>
-        <button id="harm-split" title="帯をクリックした位置(楽譜の音の始まりに合わせる)で和音を2つに分ける">ここで区切る</button>
-        <button id="harm-split-phrase" title="クリックした位置で区切り、そこから句を始める">ここから句</button>
-        <button id="harm-merge" title="この和音の頭の区切りを消して、前の和音とつなぐ">前とつなぐ</button>
-        <button id="harm-close">閉じる</button>
-      </div>
+      <div id="harm-note"></div>
     </div>
     <div id="roll-wrap"><canvas id="roll"></canvas></div>
     <section id="onset-panel" hidden tabindex="-1" aria-label="発音時刻の確認">
@@ -228,12 +213,12 @@
         </ul>
       </section>
       <section class="keys-area" data-area="harm">
-        <h3>和声・句の帯(楽譜分析)</h3>
+        <h3>和声・句の帯(楽譜分析、読むだけ)</h3>
         <ul class="keys">
           <li>上の段 調(黄は長調・紫は短調) / 下の段 和音(青 T・緑 S・橙 D)、赤い字 終止、黒い太線と { 句の頭</li>
-          <li>クリック 和音を選んで下の欄で直す(調・和音・機能・終止・句の頭)。クリックした位置で「ここで区切る」「ここから句」</li>
+          <li>クリック 和音の内容を状態欄に出す。直すのは楽曲分析アプリ(ポート 8767)</li>
           <li>「比べる」 もう1つの推定を下に並べる。赤い背景は調・ローマ数字の違う所、赤い印は片方にだけある終止・句の頭</li>
-          <li>直すとプロジェクトの harmony.tsv(人の修正)に書く。note_table で使うには「書き出す」→「楽譜分析の TSV」</li>
+          <li>以前に帯で直した harmony.tsv が残っていれば、帯の下の「楽譜ごとの分析に移す」で output/score_analysis/ へ</li>
         </ul>
       </section>
       <section class="keys-area" data-area="wave">

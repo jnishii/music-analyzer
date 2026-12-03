@@ -909,7 +909,7 @@ def make_handler(store, extra_hosts=()):
                         p = store.path(name, safe_name(name) + '.mid')
                         return self._send(200, open(p, 'rb').read(), 'audio/midi',
                                           {'Content-Disposition': f'attachment; filename="{safe_name(name)}.mid"'})
-                    if sub == 'analysis':  # 楽譜分析(調・和声・終止・句)の推定の一覧と中身(T36)
+                    if sub == 'analysis':  # 楽譜分析(調・和声・終止・句)の推定の一覧と中身(T36。T40 で読むだけ)
                         arg = lambda k: (q.get(k, [''])[0] or None)
                         return self._send(200, analysis.get(store.path(name), arg('source'), arg('compare'),
                                                             store.analysis_dir))
@@ -991,12 +991,8 @@ def make_handler(store, extra_hosts=()):
 
                     if sub == 'retranscribe':
                         return self._send(200, store.retranscribe(name, body))
-                    if sub == 'analysis':  # 楽譜分析の修正をプロジェクトの harmony.tsv に書く(T36)
-                        res = analysis.save(store.path(name), body)
-                        res.update(analysis.get(store.path(name), 'edited', body.get('compare'), store.analysis_dir))
-                        return self._send(200, res)
-                    if sub == 'analysis_export':  # 人の修正を note_table が読む場所へ書き出す
-                        return self._send(200, analysis.export(store.path(name), body, store.analysis_dir))
+                    if sub == 'analysis_migrate':  # プロジェクトの harmony.tsv(T36)を楽譜ごとの分析の TSV へ移す(T40)
+                        return self._send(200, analysis.migrate(store.path(name), body, store.analysis_dir))
                 self._send(404, {'error': 'not found'})
             except files.FileExists as e:
                 self._send(409, e.to_json())

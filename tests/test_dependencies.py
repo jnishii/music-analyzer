@@ -7,11 +7,6 @@
   score_analysis       -> music_io
   performance_analysis -> music_io, score_analysis, alignment
 scripts/ の下のフォルダも、対応するパッケージと同じ規則に従う。
-
-例外(EXCEPTIONS): 採譜 GUI の楽譜分析の帯(T36、piano_transcribe/annotator/analysis.py)だけは score_analysis を使う。
-関数の中で読み込む任意の依存。使うのは「自動(auto)と専門家の注釈(expert)をその場で求める」ところだけで、
-TSV の読み書きは music_io/analysis_tsv.py(T38)。score_analysis がなければ、その 2 つの推定が選べなくなるだけ。
-この例外は T40(帯を読むだけにする)でなくす。
 """
 import ast
 import pathlib
@@ -26,7 +21,7 @@ ALLOWED = {
     'performance_analysis': {'music_io', 'score_analysis', 'alignment'},
 }
 SCRIPT_DIRS = {'transcribe': 'piano_transcribe', 'score': 'score_analysis', 'performance': 'performance_analysis'}
-EXCEPTIONS = {'src/piano_transcribe/annotator/analysis.py': {'score_analysis'}}
+EXCEPTIONS = {}   # 例外はなし(T40 で annotator の帯が score_analysis を使わなくなった)
 
 
 def imported_packages(path):
