@@ -1,0 +1,159 @@
+# 和声・調・句の推定の既存手法(T34 の調査)
+
+楽譜(MusicXML)から局所の調・和声(ローマ数字・機能)・終止・句の境界を推定する既存の手法を調べ、自作(T31・T32)と並べた。
+調べたのは 2026-12-03。**外部のコード・学習済みの重みは取得も実行もしていない**(ユーザーの決定。論文・リポジトリの説明・README・
+PyPI のページだけを読んだ)。数字はすべて出典の論文・ページのもので、このリポジトリで測ったものではない(自作の行を除く)。
+試す手法はユーザーが選ぶ(最後の節の選択肢)。
+
+## 数字を読むときの注意
+
+- **評価データが違うので、公開の数字どうし、また自作の数字とは直接比べられない。** 公開の数字の多くは
+  BPS(ベートーヴェンのピアノ・ソナタの第 1 楽章 32 曲。Chen & Su)か、AugmentedNet の「Full」テスト集合(約 56 曲。
+  ABC・BPS・HaydnSun・TAVERN・When in Rome・WTC から)。自作は DCML の注釈のある PEDB の 5 曲(TEST)
+- **基準も違う。** 公開の数字は 32 分音符ごとの時間の割合(CSR)で、「RN」は調・音度・和音の型・転回形がすべて合うこと
+  (例: [ChordGNN の論文](https://arxiv.org/abs/2307.03544) の Table 1)。自作の「ローマ数字」は調・根音・三和音の型が合うことで、
+  **転回形と七の音を問わない**ので、公開の RN より甘い。調(局所の調)と根音はほぼ同じ基準
+- **学習データとの重なり。** 深層学習の手法の学習データには DCML の注釈(モーツァルトのソナタ、ベートーヴェンのソナタ、
+  19 世紀のピアノ曲)や BPS が入っている。自作の TEST の曲(K.331 第 1 楽章、悲愴の第 1 楽章 = BPS の 1 曲、マズルカなど)が
+  その学習データに入っていれば、その手法をこの TEST で測った数字は高く出る。外部の手法を TEST で測るときは、
+  その手法の学習・テストの分け方を確かめ、学習に入っていた曲は別に数える
+- 同じ基準で比べるには、外部の手法の結果を `scripts/score/method_tsv.py` で共通の TSV にし、`scripts/score/compare_methods.py`
+  で測る(下の「比べる仕組み」)
+
+## 和声(ローマ数字・機能)と局所の調
+
+| 手法 | 入力 | 出力 | 公開の評価(調 / 根音 / RN、%) | 評価のデータ | ライセンス | 依存と重さ | Python の版 | 保守 | Mac |
+|---|---|---|---|---|---|---|---|---|---|
+| **自作**(T31、harmony.py) | MusicXML | 局所の調、ローマ数字、機能 T/S/D、終止 | 70.3 / 76.6 / 53.3(RN は転回形を問わない) | DCML の注釈の PEDB 5 曲(TEST)[^own] | リポジトリと同じ | numpy だけ。1 曲 0.1 秒程度 | 3.12(今の環境) | 自作 | 動く |
+| AugmentedNet(Nápoles López ら 2021) | MusicXML | 注釈つき MusicXML と、時間の格子ごとの予測の CSV(局所の調・音度・型・転回形・根音・RN) | Full: 82.9 / 83.0 / 46.4、BPS: 85.0 / 84.4 / 45.4 [^augnet][^chordgnn] | Full、BPS | MIT [^augnet] | TensorFlow 2.5.0、numpy 1.19.5、music21 6.7.1 などを版の固定で(requirements.txt)[^augreq] | TF 2.5 の固定から 3.9 以前の見込み(未確認) | 787 コミット。v1.9.1 を推奨と README。Sibelius などで使われている [^augnet] | TF 2.5 は Apple Silicon 用の配布がない見込み。Docker / Colab / x86 の環境が要りそう(未確認) |
+| ChordGNN(Karystinaios & Widmer 2023) | MusicXML など(partitura が読めるもの) | RN の注釈を足した MusicXML | Full: 81.3 / 84.9 / 51.8、BPS: 82.0 / 82.5 / 49.1(後処理あり)[^chordgnn] | Full、BPS | MIT [^chordgnnrepo] | PyTorch 1.12、torch_scatter、partitura、pytorch_lightning、wandb など [^chordgnnreq] | 3.8(README の例)[^chordgnnrepo] | **アーカイブ済み**(読むだけ。14 コミット)[^chordgnnrepo]。後継は AnalysisGNN | CPU 版の手順はある。古い torch なので未確認 |
+| RNBert(Sailor 2024) | 楽譜を OctupleMIDI に変換(音名の綴りなし) | 局所の調(綴りなし)・音度・型・転回形 | AugmentedNet と同じデータ: 82.5 / - / 57.4(RN に根音を含む)。全データで学習: 調 82.3、RN 62.4(根音を含まない)[^rnbert] | AugmentedNet v1 の分け方、全データ(1,404 曲) | ページに記載なし [^rnbertrepo] | fairseq、MusicBERT の重み(別に入手)、git の副モジュール 4 つ [^rnbertrepo] | 3.8(fairseq のため)と 3.11 以上(データ作り)の 2 つの環境 [^rnbertrepo] | 42 コミット。**新しい楽譜に使う手順・学習済みの重みの公開の記載がない** [^rnbertrepo] | 未確認 |
+| AnalysisGNN(Karystinaios ら 2025) | partitura が読めるもの(MusicXML など) | 音符ごとに 20 の項目: 局所の調・RN・終止・**句**・節の境界・非和声音など。CSV | RN: AugmentedNet のテスト集合で 53.0(同じ表で AugmentedNet 46.4、RNBert 57.4)。DLC で RN 51.6 [^agnn] | AugmentedNet、DLC(Distant Listening Corpus、1,266 曲) | MIT [^agnnrepo] | PyTorch(例は 2.5.0)、PyG(pyg-lib)、graphmuse、partitura。重みは W&B / Hugging Face から自動で取得 [^agnnrepo] | 記載なし | 120 コミット。README に「作成中」。2026 年の改良版(MusicBERT との組み合わせ、対話的な修正)がある [^agnnrepo][^interactive] | torch は MPS / CPU で動く。pyg-lib の macOS 用の配布は未確認 |
+| music21(Cuthbert ら) | MusicXML など | 調(全体、窓ごと、小節ごとの floatingKey)。和音とその調からローマ数字(romanNumeralFromChord)。**楽譜全体の自動のローマ数字分析はない** [^m21roman][^m21key] | 公開の数字なし(自分で組み立てて測る) | - | BSD-3-Clause [^m21pypi] | すでに `score` の任意の依存にある(uv.lock に 9.9.2 と 10.5.2) | 10.5.2 は 3.11 以上 [^m21pypi] | 活発(10.5.2 は 2026-10-28)[^m21pypi] | 動く(今の環境で使っている) |
+| partitura(CPJKU) | MusicXML、MEI、kern、MIDI | 調の推定(曲全体の 1 つ、Krumhansl のプロファイル)、音名の綴り(ps13)、声部分離(Chew & Wu)、調性の緊張 [^partdoc] | 調は公開の数字なし | - | Apache-2.0 [^partpypi] | numpy、scipy など(pip で自動) | 3.10 以上(1.9.0、2026-05-25)[^partpypi] | 2,614 コミット、活発 [^partrepo] | 動く見込み(純 Python) |
+| Melisma(Temperley & Sleator) | 音のリスト(音高・始まり・終わり)か MIDI | 拍節・句(Grouper)・声部・和声・調・音名の綴り [^melisma] | 調・和声は未確認 | - | ページに記載なし [^melisma] | C のプログラム(UNIX) | - | 2003 年の版が最後 [^melisma] | ビルドすれば動く見込み(未確認) |
+| Humdrum Toolkit | **kern(Humdrum の形) | `key`(Krumhansl の方法で 1 つの調)、`patt`(型の検索)など [^humkey][^humpatt] | - | - | GitHub のページに記載なし [^humrepo] | awk と C、make でビルド [^humrepo] | - | 195 コミット [^humrepo] | Xcode のコマンドラインツールで動く(README)[^humrepo] |
+
+- 機能(T / S / D)を直接出す手法は見つからなかった。どの手法でも、ローマ数字と調から自作の `harmony.function_of` で決める
+- 終止を出すのは自作と AnalysisGNN だけ(下の節)
+- 古い手法として Micchi ら(2020)と Chen & Su の Harmony Transformer(CSM-T、2021)の BPS での数字が ChordGNN の論文にある
+  (Micchi: 調 82.9・RN 42.8、CSM-T: 調 69.4・根音 75.4・RN 45.9)[^chordgnn]。どちらも上の手法より古く、ここでは候補にしない
+
+## 終止
+
+| 手法 | 出力 | 公開の評価 | 評価のデータ | 備考 |
+|---|---|---|---|---|
+| **自作**(T31) | PAC / IAC / HC / DC の位置 | 適合率 42%・再現率 55%(1.5 拍以内)。種類の一致 20/26、HC の再現率 4/13 [^own] | DCML の注釈の PEDB 5 曲(TEST) | 句を使う選び方(T32)は 38% / 40% で既定にしていない |
+| AnalysisGNN | 音符ごとの終止の有無と種類 | DLC で macro F1 0.558。複数のコーパスで 0.497(GraphMuse 0.516)[^agnn] | DLC ほか | 和声・句と同時に出る |
+| Karystinaios & Widmer 2022(GNN) | 音符ごとの終止(PAC / rIAC / HC) | 拍の単位の F1: バッハのフーガの PAC 0.80(事前学習あり)、ハイドンの弦楽四重奏の HC 0.41 [^cadet] | WTC 第 1 巻のフーガ 24 曲、ハイドン・モーツァルトの弦楽四重奏 | AnalysisGNN の前身。コード: manoskary/cadet [^cadet] |
+
+## 句(フレーズ)の境界
+
+| 手法 | 入力 | 公開の評価 | 評価のデータ | ライセンス・依存 | 備考 |
+|---|---|---|---|---|---|
+| **自作**(T32、phrase.py) | MusicXML(多声。上段の上の輪郭を旋律とする) | 句の頭の適合率 41%・再現率 50%(1 拍以内)、1 小節以内なら 47% / 58% [^own] | DCML の { の印、PEDB 5 曲(TEST) | numpy だけ | 終止の候補・拍節・旋律の戻りも手がかり |
+| Grouper(Temperley、Melisma の一部) | 単旋律 | F1 0.66(適合率 0.71・再現率 0.62)[^pearce] | Essen 民謡 1,705 曲(単旋律、注釈の境界) | C(Melisma) | 手がかりは休み・拍節の並行・句の長さ [^pearce] |
+| LBDM(Cambouropoulos 2001) | 単旋律 | F1 0.63(0.70・0.60)[^pearce] | 同上 | 論文の式だけ(数十行で書ける) | 音高・打鍵の間隔・休みの変化と近さ |
+| IDyOM(Pearce) | 単旋律(多声は skyline で旋律を取り出す) | F1 0.58(0.76・0.50)[^pearce] | 同上 | GPL-3.0、Common Lisp(SBCL)と SQLite。v1.8(2026-09-21)[^idyom] | 予測の情報量の山を境界とする。学習は教師なし |
+| 上の組み合わせ(Pearce ら 2008) | 単旋律 | F1 0.66(0.87・0.56)[^pearce] | 同上 | - | ロジスティック回帰で 4 つの手法を組み合わせ |
+| deepGTTM-I(浜中 2016) | 単旋律 | F 値 0.799(ATTA 0.690、σGTTMII 0.783)[^deepgttm] | GTTM データベースの 300 曲のうち 100 曲(8 小節程度の旋律) | 公開の記載なし | GTTM の局所的グルーピング境界。表の列名の「再現率 P・適合率 R」は入れ違いと思われる |
+| AnalysisGNN | 多声(MusicXML など) | 句の macro F1 0.742 [^agnn] | DLC | MIT、PyTorch + PyG | 多声のピアノ曲で句を出す手法はこれだけ |
+
+- 単旋律の手法(Grouper・LBDM・IDyOM・GTTM 系)の数字は民謡や短い旋律のもので、ピアノ曲の句(DCML の注釈)とは条件がかなり違う。
+  ピアノ曲に使うには旋律の取り出し(声部分離。partitura の estimate_voices など)が先に要る
+- 自作の phrase.py はすでに Grouper・LBDM と同じ種類の手がかり(休み・打鍵の間隔・句の長さ)を使っている
+
+## 関連する手法(今後の候補。反復する型・主題・構造)
+
+和声・調・句とは別の主題だが、句の境界の手がかり(繰り返す音型)や、インヴェンション・フーガの構造の分析に使えるもの。
+
+| 名前 | 内容 | ライセンス・依存 | 保守 | 使い道の見込み |
+|---|---|---|---|---|
+| OMNISIA(Meredith) | 点集合の型の発見: SIA、SIATEC、COSIATEC(既定)、SIATECCompress、Forth、RecurSIA。多声の楽譜から、平行移動で繰り返す型(主題・動機)と出現の位置を出す [^omnisiamml] | GPL-3.0、Java(Eclipse、Processing)。入力は OPND の点集合と MIDI など [^omnisiamml] | chromamorph/omnisia(277 コミット、版 20261001)[^omnisia]。ユーザーの挙げた dave-meredith/omnisia の URL は 404 で、同じ作者のこのリポジトリと思われる | 繰り返す型の頭を句の頭の候補に加える。インヴェンションの主題の出現 |
+| Humdrum の `patt` など | 自分で書いた型(正規表現の並び)を kern の楽譜から探す [^humpatt] | 上の表 | 上の表 | 型が分かっているときの検索。自動の発見ではない |
+| Algomus の注釈のデータ | バッハの平均律第 1 巻のフーガ 24 曲とショスタコーヴィチのフーガ 12 曲の主題(S)・対主題(CS、CS2)・終止・保続音(1000 以上のラベル)。モーツァルトの弦楽四重奏 32 楽章のソナタ形式と終止など。形式は .dez(JSON)と古い .ref [^algomus] | ODbL(内容は DbCL)[^algomus] | GitLab の algomus-data | フーガの主題・終止の正解として。**インヴェンションの注釈はない**(README に記載なし)。ストレッタのラベルも記載なし |
+
+## 比べる仕組み(作ったもの)
+
+- `scripts/score/method_tsv.py`: 手法ごとの結果を共通の TSV(T31 の形。`harmony.read` で読める)にして
+  `output/score_analysis/methods/<手法>/<楽譜名>.harmony.tsv` に書く(T36 の画面で切り替えて見る場所)。頭に「# 手法: …」の行。
+  人が直したファイルは上書きしない(T31 と同じ auto-sha1 の約束)
+  - 自作: `auto`(T31 の終止)と `auto-phrase-cadence`(T32 の試み)
+  - **外部の手法の入口**: 別の環境で動かした結果を「ラベルの表」(TSV / CSV。位置は bar と beat か offset、key、roman、
+    任意で cadence・phrase)にして `method_tsv.py <手法名> --result <ファイルかフォルダ> 楽譜.xml` で読む。
+    手法ごとの出力(AugmentedNet の CSV、AnalysisGNN の CSV、ChordGNN の MusicXML など)からラベルの表への変換は、
+    手法を選んだときに `CONVERTERS` に関数を 1 つ足す(列の決まり・ローマ数字の書き方はスクリプトの頭の説明)。
+    ローマ数字の書き方の違い(短調の vii の扱い、増六の和音、Cad64 など)は変換の関数でそろえる
+- `scripts/score/compare_methods.py`: `methods/` の下のすべての手法を、DCML の注釈で同じ基準(調・根音・ローマ数字・終止・句の頭。
+  eval_harmony.py と同じ)で、手法ごと・曲ごと・DEV / TEST の合計で並べる(`--tsv` で表も書く)。根音と和音の型は TSV のローマ数字と
+  調から求める(外部の手法と同じ条件にするため)。注釈の読み込みは今は eval_harmony.py から写したもので、T35 の
+  `score_analysis/expert.py` に置き換える。専門家の注釈を `methods/expert/` に置けば、変換の確かめ(100% 近くになるはず)にも使える
+
+自作の 2 つで動かした結果(eval_harmony.py の数字と一致することを確かめた。新しく調整はしていない):
+
+| 手法 | TEST 調 | 根音 | ローマ数字 | 終止 適合率 / 再現率 | 句の頭 適合率 / 再現率 |
+|---|---|---|---|---|---|
+| auto | 70.3% | 76.6% | 53.3% | 41.9% / 55.3% | 40.7% / 50.0% |
+| auto-phrase-cadence | 70.3% | 76.6% | 53.3% | 38.0% / 40.4% | 40.7% / 50.0% |
+
+## 推奨(選択肢。決めるのはユーザー)
+
+前提: どの深層学習の手法も、このリポジトリの環境(Python 3.12、uv.lock)に入れると依存が大きく変わる(PyG、古い TensorFlow・PyTorch)。
+**別の環境(別の venv / conda / Docker / Colab)で全楽譜を 1 度ずつ推定し、結果の TSV だけをこのリポジトリに持ち込む**形を勧める。
+この形なら pyproject.toml・uv.lock は変わらず、note_table と画面(T36)は今の TSV の仕組みで使える。外部の手法を
+既定の自動分析にするのは、比べた後に決める。
+
+試す順の案:
+
+1. **AnalysisGNN**(最優先の案): 調・ローマ数字・終止・句を 1 度に出し、多声のピアノ曲の句を出す唯一の手法。MIT、今の PyTorch で動く、
+   保守されている。公開の RN は 53.0(AugmentedNet のテスト集合)。注意: 「作成中」、学習データ(DLC)に DCML の注釈が入っている
+   見込みが高く、TEST の曲が学習に入っていれば数字は甘くなる。
+   作業の見積もり: 別の環境づくり(torch + pyg-lib + graphmuse + partitura、mac で pyg-lib が入るか)0.5〜1 日、
+   61 曲の推定と CSV からラベルの表への変換 1 日、学習データとの重なりの確認と比較 0.5 日
+2. **AugmentedNet**(和声・調の成熟した基準): MIT、Sibelius などで使われている。Full で調 82.9・RN 46.4。終止・句は出さない。
+   TensorFlow 2.5 と Python 3.9 以前の固定なので、Mac では Docker か Colab になる見込み。
+   見積もり: 環境 0.5〜1 日(Docker / Colab)、変換と比較 1 日
+3. **自前で書ける基準**(依存の追加なし): LBDM(句。論文の式から numpy で数十行)と、music21 の floatingKey + 和音の
+   romanNumeralFromChord を組み合わせた単純な和声(music21 はすでに任意の依存にある)。どちらも公開の数字は自作より低いか
+   ないが、自作の改良の効果を測る物差しになる。見積もり: それぞれ 0.5 日
+4. 今は勧めないもの: ChordGNN(アーカイブ済み、Python 3.8 / torch 1.12。後継の AnalysisGNN を試す)、
+   RNBert(数字は最も良いが、新しい楽譜に使う手順と重みの公開の記載がなく、ライセンスの記載もない)、
+   IDyOM・Melisma・GTTM 系(単旋律向け。数字は民謡・短い旋律のもの。自作の手がかりと重なる)
+
+自作(T31・T32)との使い分けの案: 外部の手法を採るとしても、自作は「依存なしで、どの楽譜でもすぐ動く」既定として残す。
+外部の手法の結果(TSV)があればそれを使い、人が直した TSV > 専門家の注釈(T35)> 外部の手法 > 自作、の順にする。
+外部の手法の結果は「自動」の一種として扱い、どの手法かを TSV の頭の行で残す。
+
+評価の約束: 外部の手法も、TEST を見て設定を選ばない。外部の手法の学習データに入っていた曲は TEST から外して別に数える。
+DCML の TEST はすでに 2 度使った(T31・T32)ので、新しい比較では PEDB にない DCML の曲(MuseScore から MusicXML への変換が要る)も使うのがよい。
+
+## 出典
+
+[^own]: このリポジトリの docs/score_analysis_evaluation.md(T31・T32、2026-12-03)
+[^augnet]: AugmentedNet の README の表(Table 1・2): https://github.com/napulen/AugmentedNet
+[^augreq]: https://raw.githubusercontent.com/napulen/AugmentedNet/main/requirements.txt
+[^chordgnn]: Karystinaios & Widmer, "Roman Numeral Analysis with Graph Neural Networks", ISMIR 2023, Table 1: https://arxiv.org/abs/2307.03544
+[^chordgnnrepo]: https://github.com/manoskary/chordgnn
+[^chordgnnreq]: https://raw.githubusercontent.com/manoskary/chordgnn/main/requirements.txt
+[^rnbert]: Sailor, "RNBert: Fine-Tuning a Masked Language Model for Roman Numeral Analysis", ISMIR 2024, Table 4: https://zenodo.org/record/14877455/files/000089.pdf
+[^rnbertrepo]: https://github.com/malcolmsailor/rnbert
+[^agnn]: Karystinaios ら, "AnalysisGNN: Unified Music Analysis with Graph Neural Networks", Table 2・4: https://arxiv.org/html/2509.06654v1
+[^agnnrepo]: https://github.com/manoskary/analysisgnn
+[^interactive]: "From Prediction to Collaboration: Interactive Symbolic Music Analysis", ISMIR 2026(要旨に数字なし): https://arxiv.org/abs/2607.13587
+[^m21roman]: https://music21.org/music21docs/moduleReference/moduleRoman.html
+[^m21key]: https://music21.org/music21docs/moduleReference/moduleAnalysisFloatingKey.html 、https://music21.org/music21docs/moduleReference/moduleAnalysisWindowed.html
+[^m21pypi]: https://pypi.org/project/music21/
+[^partdoc]: https://partitura.readthedocs.io/en/latest/modules/partitura.musicanalysis.html
+[^partpypi]: https://pypi.org/project/partitura/
+[^partrepo]: https://github.com/CPJKU/partitura
+[^melisma]: https://www.link.cs.cmu.edu/melisma/
+[^humkey]: https://www.humdrum.org/Humdrum/commands/key.html
+[^humpatt]: https://www.humdrum.org/Humdrum/commands/patt.html
+[^humrepo]: https://github.com/humdrum-tools/humdrum-tools
+[^cadet]: Karystinaios & Widmer, "Cadence Detection in Symbolic Classical Music using Graph Neural Networks", ISMIR 2022, Table 2: https://arxiv.org/abs/2208.14819
+[^pearce]: Pearce, Müllensiefen & Wiggins, "A Comparison of Statistical and Rule-Based Models of Melodic Segmentation", ISMIR 2008, Table 1: https://zenodo.org/records/1417115/files/PearceMW08.pdf
+[^idyom]: https://github.com/mtpearce/idyom
+[^deepgttm]: 浜中, 「deepGTTM-I: ディープラーニングに基づく局所的グルーピング境界分析器」, JSAI 2016, 表 1: https://www.ai-gakkai.or.jp/jsai2016/webprogram/2016/pdf/131.pdf
+[^omnisiamml]: https://github.com/chromamorph/omnisia-recursia-rrt-mml-2019(Meredith, RecurSIA-RRT, https://arxiv.org/abs/1906.12286 で使われた版)
+[^omnisia]: https://github.com/chromamorph/omnisia
+[^algomus]: https://gitlab.com/algomus.fr/algomus-data(README)
