@@ -31,6 +31,7 @@ src/
     harmony.py           局所の調・和声(ローマ数字・機能)・終止の自動分析と、人が直せる TSV の読み書き
     phrase.py            句(フレーズ)の境界(休み・打鍵の間隔・終止の候補・拍節・句の長さの規則)
     expert.py            専門家の和声の注釈(DCML)を楽譜の位置に対応させて分析にする(繰り返しの展開・括弧も)
+    app/                 楽曲分析アプリ(ページの楽譜に分析を重ねて見る・推定を比べる・楽譜の音を鳴らす。ブラウザで開く)
   performance_analysis/  楽譜と演奏MIDIの対比                  依存: music_io, score_analysis, alignment
     viewer/              元の楽譜と演奏から書き起こした楽譜を並べて表示する GUI
     note_table.py        音符1つを1行とする表(局所テンポ、タイミングのずれ、ベロシティ など)
@@ -44,11 +45,11 @@ docs/
   alignment_evaluation.md  演奏MIDIと楽譜の対応付けの評価、全自動の表と人手の表の比較
   local_tempo_evaluation.md  局所テンポの推定法の比較(タイミングのずれとテンポの分け方の基準)
   score_analysis_evaluation.md  調・和声・終止の自動分析の方法と評価(DCML の注釈との比較)、誤りの傾向
-  score_analysis_methods.md     和声・調・終止・句の推定の既存手法の調査(比較表・推奨)と、手法を比べる仕組み
+  score_analysis_methods.md     和声・調・終止・句の推定の既存手法の調査(比較表・推奨)と、手法を比べる仕組み・楽曲分析アプリ
   deviation_analysis.md  目的 3 の最初の分析: 楽譜のどこ(終止・和声・和音の中の位置)でタイミングとベロシティのずれが起きるか
   performance/           score_viewer.py, make_note_tables.py, align_midi.py, eval_alignment.py, compare_note_tables.py,
                          check_musicxml.py, plot_tempo.py, eval_local_tempo.py, analyze_deviation.py
-  score/                 analyze_harmony.py, eval_harmony.py, list_expert.py, method_tsv.py, compare_methods.py,
+  score/                 analysis_app.py, analyze_harmony.py, eval_harmony.py, list_expert.py, method_tsv.py, compare_methods.py,
                          baseline_methods.py(物差しの手法: LBDM と music21)
 tests/
   test_dependencies.py   上の依存の向きが守られているかの検査
@@ -240,6 +241,26 @@ python3 scripts/transcribe/annotator.py --dir ./data   # 「選ぶ…」の一�
 開く(対応する形式・同じ録音の判定・出発点の MIDI とずれの推定)、採譜、修正(再調整・発音時刻の確認と記録の形)、
 楽譜との照合と判定、保存、書き出し(既定の書き出し先・同名のとき)、採譜し直す(修正の引き継ぎの規則)、meta.json、API、
 発音時刻の候補の手法の評価。
+
+## 楽曲分析(GUI)
+
+楽譜ごとの調・和声(ローマ数字・機能)・終止・句の頭を、ページの楽譜に重ねて見る画面。細かい決まりと API は
+[docs/score_analysis_methods.md](docs/score_analysis_methods.md) の「楽曲分析アプリで見る」。修正はまだできない(T41)。
+
+```sh
+make analysis                                  # または python3 scripts/score/analysis_app.py(ブラウザで http://127.0.0.1:8767/ が開く)
+python3 scripts/score/analysis_app.py --dir ./data --methods output/score_analysis/methods
+# --port 8767  --host  --no-open  --browser は採譜の GUI と同じ。--analysis 分析の TSV の置き場所  --expert 専門家の注釈の置き場所
+```
+
+- 楽譜: 上の一覧(PEDB の楽譜。★ は専門家の注釈のある曲)か、「選ぶ…」で --dir のフォルダから MusicXML(.xml / .musicxml / .mxl)
+- 楽譜の各段の下に帯が出る: 上の行が局所の調(長調は黄、短調は紫。変わる所に名前)、下の行が和音(ローマ数字。機能 T 青・S 緑・D 橙)。
+  終止は到着の位置の左に赤い札(PAC など)、句の頭は太い線と {
+- 「表示」で推定を選ぶ(人の修正 > 専門家の注釈 > 分析の TSV > 自動 > 手法ごとの結果。最初は先頭のもの)。
+  「比べる」で 2 つ目を下の行に並べると、調・ローマ数字が違う所が赤く、片方だけの終止・句の頭が赤い印になる。違う所は右の一覧からも移れる
+- 帯をクリックすると和音を、楽譜をクリックするとその位置を選ぶ。スペースで選んだ所から、Enter で選んだ和音だけを合成音で鳴らす
+  (テンポは楽譜の最初のテンポか 80。Esc で止める。← → で前後の和音)
+- 専門家の注釈のある曲では、推定ごとの注釈との一致(scripts/score/compare_methods.py と同じ数え方)を右下の表で見られる
 
 ## 楽譜と演奏の比較(GUI)
 

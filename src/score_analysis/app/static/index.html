@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>楽曲分析</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>楽曲分析</h1>
+  <label>楽譜
+    <select id="score-sel"></select>
+  </label>
+  <button id="btn-browse" title="--dir のフォルダから MusicXML を選ぶ">選ぶ…</button>
+  <span class="sep"></span>
+  <label>表示 <select id="source-sel"></select></label>
+  <span id="source-kind" class="badge"></span>
+  <label>比べる <select id="compare-sel"></select></label>
+  <span class="sep"></span>
+  <button id="btn-play" title="選んだ和音・小節から鳴らす(スペース)">▶ 鳴らす</button>
+  <button id="btn-chord" title="選んだ和音だけ鳴らす(Enter)">♪ 和音だけ</button>
+  <button id="btn-stop" title="止める(Esc)">■</button>
+  <label title="四分音符/分">テンポ <input id="tempo" type="number" min="20" max="300" step="2" value="80"></label>
+  <label>音量 <input id="vol" type="range" min="0" max="1" step="0.05" value="0.7"></label>
+</header>
+<main>
+  <section class="pane">
+    <div id="diff-summary"></div>
+    <div class="sheet" id="sheet"><div id="svg"></div><div id="overlay"></div></div>
+  </section>
+  <aside>
+    <h2>選んだ和音</h2>
+    <div id="sel-info" class="box">和音の帯か楽譜をクリックすると選べます。</div>
+    <h2>凡例</h2>
+    <div class="box legend">
+      <div><span class="sw fn-T"></span>T(主)<span class="sw fn-S"></span>S(下属)<span class="sw fn-D"></span>D(属)<span class="sw fn-"></span>なし</div>
+      <div><span class="sw key-major"></span>長調 <span class="sw key-minor"></span>短調 <span class="cad-mark">PAC</span> 終止(到着の位置)</div>
+      <div><span class="ph-mark">{</span> 句の頭 <span class="sw diff"></span> 比べる推定と違う所(赤い印は片方だけ)</div>
+      <div class="muted">帯は上が「表示」、下(点線の上)が「比べる」の推定。</div>
+    </div>
+    <h2>終止 <span id="cad-count" class="muted"></span></h2>
+    <ol id="cad-list" class="list"></ol>
+    <h2 id="diff-head" hidden>違う所</h2>
+    <ol id="diff-list" class="list" hidden></ol>
+    <h2>専門家の注釈との一致</h2>
+    <div id="accuracy" class="box muted">-</div>
+  </aside>
+</main>
+<footer id="status">楽譜を選んでください。</footer>
+
+<dialog id="browse">
+  <div class="dlg-head"><b>楽譜を選ぶ</b> <span id="browse-dir" class="muted"></span></div>
+  <div class="dlg-path"><input id="browse-path" type="text" placeholder="MusicXML のパス(.xml / .musicxml / .mxl)" size="60">
+    <button id="browse-open">開く</button></div>
+  <ul id="browse-list"></ul>
+  <div class="dlg-foot"><button id="browse-close">閉じる</button></div>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>

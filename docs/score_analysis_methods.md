@@ -234,6 +234,40 @@ music21:
 評価の約束: 外部の手法も、TEST を見て設定を選ばない。外部の手法の学習データに入っていた曲は TEST から外して別に数える。
 DCML の TEST はすでに 2 度使った(T31・T32)ので、新しい比較では PEDB にない DCML の曲(MuseScore から MusicXML への変換が要る)も使うのがよい。
 
+## 楽曲分析アプリで見る(T39)
+
+手法ごとの結果は、楽曲分析アプリ(`scripts/score/analysis_app.py`、`make analysis`、`src/score_analysis/app/`)で楽譜ごとに
+ページの楽譜に重ねて見られる。依存は music_io と score_analysis と verovio だけ。T39 は表示まで(修正は T41)。
+
+起動のオプション: `--port 8767 --host --no-open --browser`(annotator と同じ)、`--data`(PEDB)、`--dir`(「選ぶ…」の起点)、
+`--analysis`(分析の TSV。既定 output/score_analysis)、`--methods`(手法ごとの結果。既定 `<analysis>/methods`)、`--expert`(専門家の注釈)。
+Host ヘッダが localhost・IP 以外の要求は 403。T39 ではファイルを書かない。
+
+推定の並び(「表示」と「比べる」で選ぶ。最初は先頭):
+
+| ID | 中身 | 並び |
+|---|---|---|
+| file | 分析の TSV(`<analysis>/<楽譜名>.harmony.tsv`。人が直したもの / 専門家の注釈から作ったもの / 自動の出力を中身で見分ける) | 人が直したものは先頭、ほかは専門家の次 |
+| expert | 専門家の注釈(expert.py)。分析の TSV が注釈から作ったものなら同じなので出さない | 2 番目 |
+| auto | 自作の自動分析(その場で求める) | file の後 |
+| method:<名前> | `<methods>/<名前>/<楽譜名>.harmony.tsv` | 最後 |
+
+- 楽譜: PEDB の演奏フォルダの `*.xml`(同じファイル名は演奏名の順で最初のものだけ。分析の TSV の名前が楽譜のファイル名で決まるため)か、
+  `--dir` から選ぶ MusicXML(.xml / .musicxml / .mxl)
+- 手法の TSV の「# 推定しないもの:」は表示しない(調・和声は灰色の帯、句は補わない)。句の列のない古い TSV は句だけ自動分析で補う
+- 比べる: 調・ローマ数字(文字列)の違う所を赤い背景、片方だけの終止(種類も見る)・句の頭を赤い印(annotator の T36 と同じ)。
+  片方が推定しないものは比べない。右の一覧から違う所へ移れる
+- 精度の表: 専門家の注釈のある曲で、推定ごとに `compare_methods.py` の evaluate と同じ数え方。DEV の曲には注記。
+  計算は起動スクリプトが compare_methods を読み込んでサーバーに渡す(src のパッケージから scripts は読まない)
+- 楽譜の上の位置: Verovio の SVG(音符に `id="n-<音符ID>"`、段の間 spacingSystem 26)。楽譜の音の始まりは符頭の左端、
+  音のない位置は小節の中で比例させる。段をまたぐ和音は段ごとに分け、段の最初の小節の頭で終わる和音は前の段の右端まで。
+  小節は MusicXML と描画の `g.measure` を順番で対応させる(PEDB の 61 楽譜で数が一致)。描画はプロセスで 1 本のスレッド
+- 鳴らす: 楽譜の音をブラウザの合成音で(装飾音は 1/16 拍)。テンポは楽譜の最初の `<sound tempo>` か 80。スペースで選んだ位置から、
+  Enter で選んだ和音だけ、Esc で止める、← → で前後の和音
+- API: `GET /api/scores`、`/api/browse?dir=`、`/api/render?score=`(SVG)、`/api/analysis?score=&source=&compare=`
+  (sources・data・compare_data・measures・onsets・notes・tempo)、`/api/accuracy?score=`。楽譜の指定は `pedb:<演奏名>` か `file:<パス>`。
+  `data.segs` の行(q・key・roman・function・cadence・phrase)は harmony.from_rows の行にできる(T41 の修正はこの形で TSV に書く)
+
 ## 出典
 
 [^own]: このリポジトリの docs/score_analysis_evaluation.md(T31・T32、2026-12-03)
