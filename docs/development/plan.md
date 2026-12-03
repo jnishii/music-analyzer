@@ -264,13 +264,22 @@ talk-analyzer の `run_local_webapp` と同じく、サーバーがブラウザ�
 
 完了条件
 - [x] `tests/test_musicxml.py`: 小さな MusicXML を検査の中で zip にして読み、元と同じ音符が得られる
-- [ ] 手での確認: MuseScore などから書き出した .mxl を指定して照合できる
+- [x] 手での確認: MuseScore などから書き出した .mxl を指定して照合できる
 
 作業記録
 - 2026-11-30 完了(Sonnet)。music_io.musicxml.extract_mxl を足し、read() と colored() が .mxl のパスをそのまま読める(先頭の PK で見分ける)。
   Store.set_score は .mxl から取り出した MusicXML を score.xml に保存する。画面のファイル選択に .mxl、README を更新、tests/test_musicxml.py を新設
 - 確かめたこと: PEDB の bac-inv001.xml を .mxl にして read() すると 457 音すべてが元と一致。小さな .mxl で set_score と score.analyze が動く。
   HTTP 経由の画面と、viewer で .mxl を指定したとき(music21 にパスを渡す所)は未確認
+- 2026-12-04 手での確認(開発管理アプリの食い違いの検査で、完了条件の印がないと出たため)。PEDB の bac-inv001.xml を
+  MuseScore 4 のコマンド(`mscore -o bac-inv001.mxl`)で .mxl に書き出し(PEDB のデータなので作業用の一時フォルダに置いた):
+  - annotator を HTTP で動かし(プロジェクトの写しで)、`POST /api/projects/<名前>/score` に .mxl のパスを渡すと 457 音・22 小節で登録され、
+    `compare` の照合は違い 5・対応の線 469 と、元の .xml を指定したとき(違い 5・線 469)と同じ。元の楽譜・書き起こしの SVG も描けた
+  - music_io.musicxml.read: 音符 ID・音高・時刻・音価が 457 音すべて元と一致(MuseScore が書き直しても note 要素の並びは変わらない)
+  - music21 の converter.parse(score_viewer の書き起こしが使う)も .mxl を直接読み、音の数が元と同じ(464)
+  - 楽曲分析アプリ(analysis.get)・演奏の分析アプリ(data.resolve('file') と build)も .mxl のまま動き、分析の TSV の名前は .xml と同じ
+    `bac-inv001.harmony.tsv` になる
+  - ブラウザでのファイル選択の操作そのものは見ていない(画面の入口は検査の tests/test_annotator_server.py で .mxl を楽譜に分類することまで)
 
 ## T06 ファイルの選択画面
 
