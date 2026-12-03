@@ -1,0 +1,77 @@
+:root { --surface: #fcfcfb; --border: #dddcd6; --text: #0b0b0b; --text-2: #52514e; --hl: rgba(237, 161, 0, .28);
+         --diff: rgba(227, 73, 72, .25); --red: #e34948; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { display: flex; flex-direction: column; background: var(--surface); color: var(--text);
+       font: 13px/1.45 "Hiragino Sans", "Noto Sans CJK JP", system-ui, sans-serif; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+header h1 { font-size: 15px; margin: 0 6px 0 0; font-weight: 600; }
+header label { color: var(--text-2); display: flex; align-items: center; gap: 5px; }
+header .sep { width: 1px; height: 20px; background: var(--border); }
+header select { max-width: 340px; }
+button, select, input[type=text], input[type=number] { font: inherit; color: var(--text); background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; }
+input[type=number] { width: 4.5em; }
+button { cursor: pointer; }
+button:hover { background: #f3f2ee; }
+.badge { font-size: 11px; padding: 1px 6px; border-radius: 8px; background: #eeede9; color: var(--text-2); }
+.badge.edited { background: #fde7c4; color: #7a4a00; }
+.badge.expert { background: #e3dcf7; color: #4a3d99; }
+main { flex: 1; display: flex; min-height: 0; }
+.pane { flex: 1; display: flex; flex-direction: column; min-width: 0; border-right: 1px solid var(--border); }
+#diff-summary { padding: 4px 12px; color: var(--text-2); border-bottom: 1px solid var(--border); background: #fff; min-height: 26px; }
+#diff-summary:empty { display: none; }
+.sheet { flex: 1; overflow-y: auto; position: relative; background: #fff; padding-left: 40px; }   /* 左は帯の段の名前の場所 */
+#svg > svg { width: 100%; height: auto; display: block; }
+#svg g.measure { cursor: pointer; }
+#overlay { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+#overlay > div { position: absolute; }
+.k { height: 12px; font: 600 10px/12px "Hiragino Sans", sans-serif; color: #4a3d99; overflow: hidden; white-space: nowrap; }
+.k.major { background: #f8f2dc; } .k.minor { background: #ece6f8; } .k.none { background: #f3f2ee; }
+.k.change { border-left: 1px solid #b9b2dc; padding-left: 2px; }
+.c { height: 17px; font: 12px/17px "Hiragino Sans", sans-serif; overflow: hidden; white-space: nowrap; padding-left: 3px; cursor: pointer; }
+.c.fn-T, .sw.fn-T { background: #dbe8f8; } .c.fn-T { border-left: 1px solid #2a78d6; }
+.c.fn-S, .sw.fn-S { background: #dcf2e6; } .c.fn-S { border-left: 1px solid #1baf7a; }
+.c.fn-D, .sw.fn-D { background: #fbe2d4; } .c.fn-D { border-left: 1px solid #eb6834; }
+.c.fn-, .sw.fn- { background: #eeede9; } .c.fn- { border-left: 1px solid #8a8983; }
+.c.sel { outline: 2px solid var(--text); outline-offset: -2px; z-index: 2; }
+.lane2 { border-top: 1px dashed #8a8983; }
+.dif { background: var(--diff); pointer-events: none; z-index: 1; }
+.cad { font: 600 10px/12px "Hiragino Sans", sans-serif; color: #fff; background: #b23a39; padding: 0 3px; border-radius: 2px; z-index: 3; pointer-events: none; }
+.cad.only { background: var(--red); box-shadow: 0 0 0 2px #fff, 0 0 0 3px var(--red); }
+.ph { width: 3px; background: var(--text); z-index: 3; pointer-events: none; opacity: .8; }
+.ph.only { background: var(--red); opacity: 1; }
+.phl { font: 700 15px/15px "Hiragino Sans", sans-serif; z-index: 3; pointer-events: none; }
+.phl.only { color: var(--red); }
+.cursor { width: 2px; background: #2a78d6; z-index: 4; pointer-events: none; }
+.hl { background: var(--hl); border-radius: 4px; pointer-events: none; transition: opacity 1.2s; z-index: 0; }
+.lanelbl { font-size: 10px; color: var(--text-2); text-align: right; pointer-events: none; }
+aside { width: 380px; overflow-y: auto; padding-bottom: 12px; }
+aside h2 { font-size: 12px; color: var(--text-2); font-weight: 600; margin: 0; padding: 6px 12px; border-bottom: 1px solid var(--border); border-top: 1px solid var(--border); background: #fff; position: sticky; top: 0; }
+aside h2:first-child { border-top: 0; }
+.box { padding: 8px 12px; }
+.box table { border-collapse: collapse; width: 100%; }
+.box td, .box th { padding: 1px 4px; text-align: left; vertical-align: top; }
+.box th { color: var(--text-2); font-weight: normal; white-space: nowrap; }
+.legend div { margin: 2px 0; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.sw { width: 14px; height: 12px; border-radius: 3px; display: inline-block; border: 1px solid rgba(0,0,0,.08); }
+.sw.key-major { background: #f8f2dc; } .sw.key-minor { background: #ece6f8; } .sw.diff { background: var(--diff); }
+.cad-mark { font: 600 10px/12px sans-serif; color: #fff; background: #b23a39; padding: 0 3px; border-radius: 2px; }
+.ph-mark { font-weight: 700; }
+.muted { color: var(--text-2); }
+.list { margin: 4px 0; padding: 0 12px 0 34px; max-height: 260px; overflow-y: auto; }
+.list li { padding: 1px 4px; border-radius: 4px; cursor: pointer; font-variant-numeric: tabular-nums; }
+.list li:hover, .list li.active { background: #f3f2ee; }
+.list .red { color: var(--red); }
+#accuracy { overflow-x: auto; }
+#accuracy table { font-size: 12px; font-variant-numeric: tabular-nums; }
+#accuracy tr.cur td { background: #fdf3de; }
+#accuracy td:first-child { white-space: nowrap; max-width: 9em; overflow: hidden; text-overflow: ellipsis; }
+footer { padding: 5px 12px; border-top: 1px solid var(--border); color: var(--text-2); min-height: 28px; }
+dialog { border: 1px solid var(--border); border-radius: 8px; padding: 0; width: 640px; max-height: 80vh; }
+dialog .dlg-head, dialog .dlg-path, dialog .dlg-foot { padding: 8px 12px; }
+dialog .dlg-path { display: flex; gap: 6px; } dialog .dlg-path input { flex: 1; }
+dialog .dlg-foot { text-align: right; border-top: 1px solid var(--border); }
+#browse-list { list-style: none; margin: 0; padding: 4px 0; max-height: 52vh; overflow-y: auto; border-top: 1px solid var(--border); }
+#browse-list li { padding: 3px 14px; cursor: pointer; }
+#browse-list li:hover { background: #f3f2ee; }
+#browse-list li.dir::after { content: "/"; } #browse-list li.dir { color: #2a78d6; }
