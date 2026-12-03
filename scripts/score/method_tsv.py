@@ -4,6 +4,9 @@
 使い方:
   python3 scripts/score/method_tsv.py auto [楽譜.xml ...]                 # 自作の自動分析(T31 の終止の選び方。既定)
   python3 scripts/score/method_tsv.py auto-phrase-cadence [楽譜.xml ...]  # 自作で、終止を句の境界で選ぶもの(T32 の試み)
+  python3 scripts/score/method_tsv.py lbdm [楽譜.xml ...]                 # 物差し: 句の境界だけ(LBDM。T37、baseline_methods.py)
+  python3 scripts/score/method_tsv.py music21 [楽譜.xml ...]              # 物差し: 調・和声だけ(music21。T37)
+  python3 scripts/score/method_tsv.py music21-simple [楽譜.xml ...]       # 同上で、拍の頭と長い音だけで和音を決めるもの
   python3 scripts/score/method_tsv.py <手法名> --result <結果のファイルかフォルダ> [楽譜.xml ...]   # 外部の手法の結果
   楽譜を指定しなければ PEDB のすべての楽譜(演奏フォルダの *.xml)。--data で PEDB の場所を変えられる
 出力: <out>/<手法名>/<楽譜のファイル名(拡張子なし)>.harmony.tsv(既定の out は output/score_analysis/methods)
@@ -36,12 +39,28 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'src'))
 from music_io import files, musicxml, pedb  # noqa: E402
 from score_analysis import harmony  # noqa: E402
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import baseline_methods  # noqa: E402
+
 DEFAULT_OUT = os.path.join(harmony.DEFAULT_DIR, 'methods')
 
 # 自作の手法: 名前 -> (説明, harmony.P に上書きする値)
 BUILTIN = {
     'auto': ('自作の自動分析(score_analysis/harmony.py、phrase.py。終止は T31 の選び方)', {}),
     'auto-phrase-cadence': ('自作の自動分析で、終止を句の境界で選ぶもの(T32 の試み、cad_phrase=True)', {'cad_phrase': True}),
+}
+
+
+# 依存を増やさない物差しの手法(T37、baseline_methods.py): 名前 -> (説明, 楽譜のパス -> ラベルの表の行)。
+# 句だけ・調と和声だけの手法なので、TSV には推定したものだけが入る(compare_methods.py では推定しないものは「-」か 0)
+BASELINE = {
+    'lbdm': ('LBDM(Cambouropoulos 2001)の句の頭だけ。旋律は phrase.melody。'
+             f'k={baseline_methods.LBDM_P["k"]}、最小の間隔 {baseline_methods.LBDM_P["min_gap"]} 小節', baseline_methods.lbdm_rows),
+    'music21': (f'music21 の floatingKey(windowSize={baseline_methods.M21_P["window"]})と、拍ごとの chordify + '
+                'romanNumeralFromChord(拍の中のすべての音)。終止・句はなし', baseline_methods.music21_rows),
+    'music21-simple': (f'music21 の floatingKey(windowSize={baseline_methods.M21_P["window"]})と、拍ごとの chordify + '
+                       'romanNumeralFromChord(拍の頭で鳴る音と拍の半分以上鳴る音だけ)。終止・句はなし',
+                       lambda x: baseline_methods.music21_rows(x, simple=True)),
 }
 
 
@@ -124,7 +143,11 @@ def rows_to_harmony(rows, xml_path):
                          function=harmony.function_of(roman, *key) if key else '', cadence=cad, chord=None, bass=None))
     for a, b in zip(segs, segs[1:]):
         a['end'] = b['start']
-    return harmony.Harmony(tpqn, segs, source='file', phrases=sorted(phrases) if has_phrase else None)
+    h = harmony.Harmony(tpqn, segs, source='file', phrases=sorted(phrases) if has_phrase else None)
+    # 手法が推定しないもの(TSV の頭に書き、compare_methods.py で「-」にする)
+    h.missing = [name for name, gone in (('調・和声', not any(r.get('key') for r in rows)),
+                                         ('終止', not any('cadence' in r for r in rows)), ('句', not has_phrase)) if gone]
+    return h
 
 
 def find_result(result, xml_path):
@@ -139,10 +162,14 @@ def find_result(result, xml_path):
     return None
 
 
+MISSING = '# 推定しないもの: '
+
+
 def to_text(h, method, note):
     text = harmony.to_text(h)
     head, rest = text.split('\n', 1)
-    return f'{head}\n# 手法: {method}({note})。手法の比較用(scripts/score/method_tsv.py、compare_methods.py)\n{rest}'
+    miss = f"{MISSING}{', '.join(h.missing)}\n" if getattr(h, 'missing', None) else ''
+    return f'{head}\n# 手法: {method}({note})。手法の比較用(scripts/score/method_tsv.py、compare_methods.py)\n{miss}{rest}'
 
 
 def write(h, path, method, note, overwrite=False):
@@ -159,7 +186,7 @@ def write(h, path, method, note, overwrite=False):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description='手法ごとの和声・調・終止・句の推定を、共通の TSV に書き出す')
-    ap.add_argument('method', help='手法の名前(auto、auto-phrase-cadence、または外部の手法の名前)')
+    ap.add_argument('method', help='手法の名前(auto、auto-phrase-cadence、lbdm、music21、music21-simple、または外部の手法の名前)')
     ap.add_argument('xml', nargs='*', help='楽譜(MusicXML / .mxl)。省略すると PEDB のすべての楽譜')
     ap.add_argument('--result', help='外部の手法の結果(1 曲ならファイル、複数ならフォルダの中の <楽譜名>.tsv / .csv)')
     ap.add_argument('--format', default='labels', choices=sorted(CONVERTERS), help='外部の手法の結果の形(既定: labels)')
@@ -168,10 +195,11 @@ def main(argv=None):
     ap.add_argument('--out', default=DEFAULT_OUT, help='出力フォルダ(既定: output/score_analysis/methods)')
     ap.add_argument('--overwrite', action='store_true', help='人が直したファイルも書き直す(元は .bak に残す)')
     a = ap.parse_args(argv)
-    if a.method not in BUILTIN and not a.result:
+    if a.method not in BUILTIN and a.method not in BASELINE and not a.result:
         ap.error(f'{a.method} は自作の手法ではありません。外部の手法なら --result で結果を渡してください')
     paths = a.xml or sorted(glob.glob(os.path.join(pedb.data_dir(a.data), '*-p[0-9]', '*.xml')))
-    note = a.note or (BUILTIN[a.method][0] if a.method in BUILTIN else f'外部の手法の結果({a.format})')
+    note = a.note or (BUILTIN[a.method][0] if a.method in BUILTIN else BASELINE[a.method][0] if a.method in BASELINE
+                      else f'外部の手法の結果({a.format})')
     done, counts = set(), dict(written=0, edited=0, missing=0)
     for x in paths:
         out = method_path(a.method, x, a.out)
@@ -180,6 +208,8 @@ def main(argv=None):
         done.add(out)
         if a.method in BUILTIN:
             h = run_builtin(a.method, x)
+        elif a.method in BASELINE and not a.result:
+            h = rows_to_harmony(BASELINE[a.method][1](x), x)
         else:
             res = find_result(a.result, x)
             if res is None:

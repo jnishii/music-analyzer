@@ -21,87 +21,35 @@ DEV / TEST の分け方は eval_harmony.py と同じ。手法の調整には DEV
   TEST の曲がその学習データに入っていれば、その手法の数字は高く出る(docs/score_analysis_methods.md)
 """
 import argparse
-import csv
 import glob
 import os
 import sys
-from fractions import Fraction
 
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'src'))
 from music_io import files, musicxml, pedb  # noqa: E402
-from score_analysis import harmony  # noqa: E402
+from score_analysis import expert, harmony  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
 DEFAULT_DIR = os.path.join(harmony.DEFAULT_DIR, 'methods')
 DEFAULT_DCML = os.path.join(ROOT, 'expert', 'dcml')
 
 
-# ---------------------------------------------------------------- DCML の注釈の読み込み
-# eval_harmony.py から写したもの。T35 で score_analysis/expert.py に移るので、そのときは expert.py の関数に置き換える
-
-def k331_unfold(bar):
-    """K.331 第1楽章の主題(PEDB は繰り返しを展開して 36 小節): PEDB の小節 -> DCML の小節"""
-    return bar if bar <= 8 else bar - 8 if bar <= 26 else bar - 18
-
+# ---------------------------------------------------------------- DCML の注釈の読み込み(score_analysis/expert.py)
 
 # PEDB の曲: (演奏フォルダ/楽譜, DCML のリポジトリ, DCML のファイル名, 小節の対応)
 PIECES = {
     'bet-snt008-2': ('bet-snt008-2-h-p2/bet-snt008-2-h-p2.xml', 'beethoven_piano_sonatas', '08-2', None),
-    'moz-snt331-1': ('moz-snt331-1-p-p1/moz-snt331-1-p_rep.xml', 'mozart_piano_sonatas', 'K331-1', k331_unfold),
+    'moz-snt331-1': ('moz-snt331-1-p-p1/moz-snt331-1-p_rep.xml', 'mozart_piano_sonatas', 'K331-1', expert.k331_unfold),
     'bet-snt008-1': ('bet-snt008-1-s-p1/bet-snt008-1-henle.xml', 'beethoven_piano_sonatas', '08-1', None),
     'bet-snt008-3': ('bet-snt008-3-s-p2/bet-snt008-3-p2.xml', 'beethoven_piano_sonatas', '08-3', None),
     'chp-mzr013': ('chp-mzr013-s-p1/chp-mzr013_p1.xml', 'chopin_mazurkas', 'BI77-4op17-4', None),
     'chp-mzr019': ('chp-mzr019-s-p1/chp-mzr019.xml', 'chopin_mazurkas', 'BI105-2op30-2', None),
 }
 DEV = ['bet-snt008-2']
-
-DEG_MAJOR = {'I': 0, 'II': 2, 'III': 4, 'IV': 5, 'V': 7, 'VI': 9, 'VII': 11}
-DEG_MINOR = {'I': 0, 'II': 2, 'III': 3, 'IV': 5, 'V': 7, 'VI': 8, 'VII': 10}
-QUAL = {'M': 'M', 'm': 'm', 'o': 'o', '+': '+', 'Mm7': 'M', 'MM7': 'M', 'mm7': 'm', 'mM7': 'm', '%7': 'o', 'o7': 'o',
-        '+7': '+', '+M7': '+', 'ø7': 'o'}
-
-
-def rel_key(numeral, tonic, minor):
-    """DCML の localkey(I, vi, bIII, V/V など)を (主音, 短調か) にする"""
-    for part in reversed(numeral.split('/')):
-        acc = 0
-        while part and part[0] in 'b#':
-            acc += -1 if part[0] == 'b' else 1
-            part = part[1:]
-        d = (DEG_MINOR if minor else DEG_MAJOR)[part.upper()]
-        tonic, minor = (tonic + d + acc) % 12, part.islower()
-    return tonic, minor
-
-
-def load_dcml(path, measures, tpqn, barmap):
-    """DCML の和音のラベルを PEDB の楽譜の位置(tick)に置いたリストと、句の頭の位置"""
-    by_num = {str(m['number']): m for m in measures}
-    full = {str(m['number']): m['beats'] * tpqn * 4 // m['beat_type'] for m in measures}
-    out, phrases = [], set()
-    for r in csv.DictReader(open(path, encoding='utf-8'), delimiter='\t'):
-        mn = int(r['mn'])
-        bars = [b for b in by_num if (barmap(int(b)) if barmap and b.isdigit() else int(b) if b.lstrip('-').isdigit() else None) == mn]
-        offs = [(by_num[b], Fraction(r['mn_onset']) * 4 * tpqn - max(0, full[b] - by_num[b]['length'])) for b in bars]
-        if '{' in (r.get('phraseend') or ''):
-            phrases |= {m['start'] + int(off) for m, off in offs if off >= 0}
-        if not r.get('chord') or r['chord'] == '@none' or not r.get('root'):
-            continue
-        g = r['globalkey']
-        gk = (harmony.KEY_NAMES[g[0].upper() + g[1:]], g[0].islower())
-        lk = rel_key(r['localkey'], *gk)
-        for m, off in offs:
-            if off < 0:
-                continue
-            root = (lk[0] + 7 * int(r['root'])) % 12
-            ct = r['chord_type']
-            if r['numeral'] == 'V' and r.get('changes') == '64' and not r.get('relativeroot'):
-                root, ct = lk[0], ('m' if lk[1] else 'M')   # 終止の 6-4 は I64 として
-            out.append(dict(start=m['start'] + int(off), key=lk, root=root, qual=QUAL.get(ct, ct),
-                            cadence=r.get('cadence') or '', label=r['chord'], bar=str(m['number'])))
-    out.sort(key=lambda x: x['start'])
-    return out, sorted(phrases)
+QUAL = expert.QUAL
+load_dcml = expert.load_dcml
 
 
 # ---------------------------------------------------------------- TSV のローマ数字 -> 根音と三和音の型
@@ -176,14 +124,15 @@ def evaluate(h, tpqn, notes, measures, ref, gold_ph):
     """Harmony(手法の結果)を DCML の注釈と比べた数。ref, gold_ph: load_dcml の戻り値"""
     starts = np.array([r['start'] for r in ref])
     end = measures[-1]['start'] + measures[-1]['length']
-    cnt = dict(n=0, key=0, root=0, roman=0)
+    cnt = dict(n=0, key=0, root=0, roman=0, labeled=0)   # labeled: 手法に調のラベルがある点(句だけの手法では 0)
     parsed = {}
     for t in range(ref[0]['start'], end, tpqn // 2):
         r = ref[int(np.searchsorted(starts, t, 'right')) - 1]
         s = h.at(t / tpqn)
         cnt['n'] += 1
-        if s is None:
+        if s is None or s['key'] is None:
             continue
+        cnt['labeled'] += 1
         kk = s['key'] == r['key']
         cnt['key'] += kk
         if (s['roman'], s['key']) not in parsed:
@@ -223,12 +172,29 @@ def evaluate(h, tpqn, notes, measures, ref, gold_ph):
     return dict(cnt=cnt, cad=cad, ph=ph)
 
 
+def missing_of(path):
+    """TSV の頭の「# 推定しないもの: 調・和声, 終止, 句」(method_tsv.py が書く)。推定しないものの集まり"""
+    with open(path, encoding='utf-8') as fp:
+        for line in fp:
+            if not line.startswith('#'):
+                break
+            if line.startswith('# 推定しないもの:'):
+                return {x.strip() for x in line.split(':', 1)[1].split(',') if x.strip()}
+    return set()
+
+
 def evaluate_file(path, xml, dcml_path, barmap):
-    """手法の TSV と DCML の注釈を比べる"""
+    """手法の TSV と DCML の注釈を比べる。手法が推定しないもの(TSV の頭の行)は数えない(表では「-」)"""
     tpqn, notes, _, measures = musicxml.read(xml)
     h = harmony.read(path, tpqn, measures)
+    miss = missing_of(path)
+    if '句' in miss:
+        h.phrases = None
     ref, gold_ph = load_dcml(dcml_path, measures, tpqn, barmap)
-    return evaluate(h, tpqn, list(notes.values()), measures, ref, gold_ph)
+    r = evaluate(h, tpqn, list(notes.values()), measures, ref, gold_ph)
+    if '終止' in miss:
+        r['cad'] = None
+    return r
 
 
 def total(results):
@@ -236,7 +202,7 @@ def total(results):
     if not results:
         return None
     cnt = {k: sum(r['cnt'][k] for r in results) for k in results[0]['cnt']}
-    cad = {k: sum(r['cad'][k] for r in results) for k in results[0]['cad']}
+    cad = {k: sum(r['cad'][k] for r in results) for k in results[0]['cad']} if all(r['cad'] for r in results) else None
     phs = [r['ph'] for r in results if r['ph'] is not None]
     ph = {k: sum(p[k] for p in phs) for k in ('gold', 'pred', 'hits')} if len(phs) == len(results) else None
     return dict(cnt=cnt, cad=cad, ph=ph)
@@ -251,9 +217,10 @@ def row(method, piece, r):
     if r is None:
         return [method, piece] + ['-'] * 7
     c, k, p = r['cnt'], r['cad'], r['ph']
-    return [method, piece, _pct(c['key'], c['n']), _pct(c['root'], c['n']), _pct(c['roman'], c['n']),
-            f"{k['gold']}/{k['pred']}/{k['hits']}", f"{_pct(k['hits'], k['pred'])} / {_pct(k['hits'], k['gold'])}",
-            f"{k['same']}/{k['hits']}",
+    n = c['n'] if c['labeled'] else 0   # 調・和声を推定しない手法(句だけ)は「-」
+    cad = ['-'] * 3 if k is None else [f"{k['gold']}/{k['pred']}/{k['hits']}",
+                                       f"{_pct(k['hits'], k['pred'])} / {_pct(k['hits'], k['gold'])}", f"{k['same']}/{k['hits']}"]
+    return [method, piece, _pct(c['key'], n), _pct(c['root'], n), _pct(c['roman'], n)] + cad + [
             '-' if p is None else f"{p['gold']}/{p['pred']}/{p['hits']}  {_pct(p['hits'], p['pred'])} / {_pct(p['hits'], p['gold'])}"]
 
 

@@ -48,7 +48,8 @@ docs/
   deviation_analysis.md  目的 3 の最初の分析: 楽譜のどこ(終止・和声・和音の中の位置)でタイミングとベロシティのずれが起きるか
   performance/           score_viewer.py, make_note_tables.py, align_midi.py, eval_alignment.py, compare_note_tables.py,
                          check_musicxml.py, plot_tempo.py, eval_local_tempo.py, analyze_deviation.py
-  score/                 analyze_harmony.py, eval_harmony.py, list_expert.py, method_tsv.py, compare_methods.py
+  score/                 analyze_harmony.py, eval_harmony.py, list_expert.py, method_tsv.py, compare_methods.py,
+                         baseline_methods.py(物差しの手法: LBDM と music21)
 tests/
   test_dependencies.py   上の依存の向きが守られているかの検査
 ```
@@ -146,8 +147,10 @@ python3 scripts/score/eval_harmony.py                       # DCML の注釈と�
 #   --source expert で注釈から作った分析を同じ注釈と比べる(変換の確かめ)、--source load で load_or_analyze の結果を比べる
 # 推定の手法の比較(既存の手法の調査と比べ方は docs/score_analysis_methods.md)
 python3 scripts/score/method_tsv.py auto                    # 手法ごとの結果 -> output/score_analysis/methods/<手法>/<楽譜名>.harmony.tsv
+python3 scripts/score/method_tsv.py lbdm                    # 物差しの手法(依存なし): 句は lbdm、調・和声は music21 と music21-simple
 python3 scripts/score/method_tsv.py <手法> --result <結果> 楽譜.xml  # 外部の手法の結果(ラベルの表)を同じ形に
 python3 scripts/score/compare_methods.py                   # methods/ の手法を DCML の注釈で並べて評価(手法ごと・曲ごと)
+#   手法が推定しないもの(句だけの手法の調・和声など)は「-」(TSV の頭の「# 推定しないもの:」の行)
 
 python3 -m pytest tests
 ```
