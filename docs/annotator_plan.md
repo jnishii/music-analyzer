@@ -54,7 +54,7 @@
 | T34 | 和声・調・句の推定の既存手法の調査と試用(採用する手法の推奨) | T32 | Opus | 完了(調査のみ) |
 | T35 | 専門家の和声の注釈(DCML)があればそれを使う(人の修正 > 専門家 > 自動 の順) | T31 | Opus | 完了 |
 | T36 | 和声・終止・句の表示と修正(annotator の画面。修正は分析の TSV に残す)と、句の推定方法の文書 | T32 | Opus | 完了 |
-| T37 | 依存を増やさない物差しの手法を試す: 句は LBDM、調・和声は music21(floatingKey・romanNumeralFromChord など)。compare_methods で比べる | T34 | Opus | 作業中 |
+| T37 | 依存を増やさない物差しの手法を試す: 句は LBDM、調・和声は music21(floatingKey・romanNumeralFromChord など)。compare_methods で比べる | T34 | Opus | 完了 |
 | T33 | 目的 3 の最初の分析: 楽譜のどこで(終止・和声・役割)タイミングとベロシティのずれが起きるか | T29, T31 | Opus | 完了 |
 
 上から順に進める。依存がすべて `完了` のタスクから選ぶ。
@@ -1147,6 +1147,16 @@ T34 の推奨の 3(docs/score_analysis_methods.md)。ユーザーの決定で、
 - 結果を docs/score_analysis_methods.md に追記する(手法の説明・数字・自作との違い・誤りの傾向)
 
 完了条件
-- [ ] LBDM と music21 の手法が methods/ に書け、compare_methods で自作と並ぶ
-- [ ] 文書(数字と、採用するかの判断の材料)
-- [ ] 検査(LBDM の式の小さな例、music21 の変換)
+- [x] LBDM と music21 の手法が methods/ に書け、compare_methods で自作と並ぶ
+- [x] 文書(数字と、採用するかの判断の材料)
+- [x] 検査(LBDM の式の小さな例、music21 の変換)
+
+作業記録
+- 2026-12-03 完了(Opus、a21f2fa)。scripts/score/baseline_methods.py に LBDM(Pearce ら 2008 の式と Simple Picker、旋律は phrase.melody、
+  DEV で k=0.5・最小の間隔 4 小節)と music21(floatingKey + 拍ごとの chordify + romanNumeralFromChord、既定と簡単な工夫)。
+  method_tsv の lbdm / music21 / music21-simple。compare_methods の DCML の読み込みは expert.load_dcml に置き換えた
+- TEST(参考、3 度目、1 度だけ): 句の頭は LBDM 33.9% / 43.8%、自作 40.7% / 50.0%(悲愴第1楽章は LBDM が上)。
+  調・ローマ数字は music21 37% / 20%、自作 70% / 53%
+- music21 10.5.2 の floatingKey は内部の表を写さずに書き換えるため、窓 3 以上で曲全体が 1 つの調になる(写してから足すと DEV で調 83〜89%、
+  ローマ数字 61〜65%。TEST では測っていない。手法の中では直していない)
+- 残した問題: 次の比較には PEDB にない DCML の曲の評価データが要る(TEST はもう使えない)
