@@ -7,7 +7,7 @@
 | アプリ | 起動 | 状態 | 主な数字(評価用データ TEST) | 次の作業 | 概要 |
 |---|---|---|---|---|---|
 | annotator(採譜: 録音 -> 演奏 MIDI) | `make annotator`(8090。直接起動の既定は 8765) | 使える。T01〜T28・T36・T40 | 音の F1 0.959、打鍵の誤差の中央値 1.8ms、ベロシティの演奏内の相関 0.89、余分な音の削除(peak < 0.7)の正しさ 98.3% | ペダル中の離鍵、追加学習、ピアノの音源での再生 | [transcription/overview.md](transcription/overview.md) |
-| 楽曲分析アプリ(楽譜 -> 和声・調・終止・句) | `make analysis`(8767) | 使える。自動分析は誤りが多く、人が確かめる前提 | 調 70.3%、ローマ数字 53.3%、終止の適合率 42%・再現率 55%、句の頭 41% / 50% | 使う曲の確認、T44(手法の管理・リズム)、外部の手法を試すか | [score_analysis/overview.md](score_analysis/overview.md) |
+| 楽曲分析アプリ(楽譜 -> 和声・調・終止・句) | `make analysis`(8767) | 使える。自動分析は誤りが多く、人が確かめる前提 | 調 70.3%、ローマ数字 53.3%、終止の適合率 42%・再現率 55%、句の頭 41% / 50% | IDyOM の導入(T47〜)、使う曲の確認、T44(手法の管理・リズム)、外部の手法を試すか | [score_analysis/overview.md](score_analysis/overview.md) |
 | 演奏の分析アプリ(楽譜の情報と演奏表現の関係) | `make performance`(8768) | 骨組み(T42)。グラフ・重ね描きは T43(内容は検討中) | 対応付けの正解率 99.2%、局所テンポの曲末の \|ずれ\| 85 -> 43ms | T43、目的 3 の分析のやり直し | [performance/overview.md](performance/overview.md) |
 | 開発管理アプリ(文書を読んで並べる。研究の3つのアプリの開発の管理) | `make dev`(8769) | 使える(T45・T46)。文書は読むだけ、書くのは候補への印と質問(triage.json) | 次の作業の候補 164、食い違いの検査で要確認 0(2026-12-04) | 印と質問(docs/development/triage.json)で次の作業を決める | [development/overview.md](development/overview.md) |
 

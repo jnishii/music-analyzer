@@ -24,3 +24,6 @@ models/
 
 # 開発管理アプリの印と質問の 1 世代前(triage.json は管理する)
 docs/development/triage.json.bak
+
+# IDyOM の学習データ(バッハのコラール集、リポジトリの外へのリンク)
+BCMCL
