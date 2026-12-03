@@ -289,8 +289,8 @@ python3 scripts/performance/score_viewer.py   # 起動するとブラウザで h
 楽譜上の情報(和声・句など)が演奏表現にどう反映されているかを見る。演奏のデータは直さない(読むだけで、何も書かない)。
 
 ```sh
-python3 scripts/performance/performance_app.py   # 起動するとブラウザで http://127.0.0.1:8767/ が開く(make performance でも同じ)
-# --port 8767  --host  --no-open  --browser は採譜の GUI と同じ
+python3 scripts/performance/performance_app.py   # 起動するとブラウザで http://127.0.0.1:8768/ が開く(make performance でも同じ)
+# --port 8768  --host  --no-open  --browser は採譜の GUI と同じ
 # --data PEDB のフォルダ、--projects 採譜の GUI のプロジェクトの場所(既定 output/annotator)、
 # --analysis 楽曲分析の TSV の置き場所(既定 output/score_analysis)
 ```

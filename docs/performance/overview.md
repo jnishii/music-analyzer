@@ -9,7 +9,7 @@
 - 入力: 演奏(PEDB の人手の対応付け match / 同時記録 MIDI、annotator のプロジェクトで保存した MIDI、MIDI と楽譜のパス)、その楽譜(MusicXML)、
   楽曲分析の TSV(`output/score_analysis/<楽譜名>.harmony.tsv`。なければ帯を出さない。自動推定は走らせない)
 - 出力: 画面(横のタイムライン)と、音符ごとの表(note_table。スクリプトで作る)・分析の図と表(output/。git の管理外)
-- 起動: `make performance` か `python3 scripts/performance/performance_app.py`(ポート 8767。楽曲分析アプリの既定と同じなので、同時に使うときは `--port` を変える)。
+- 起動: `make performance` か `python3 scripts/performance/performance_app.py`(ポート 8768。ほかのアプリと同時に起動できる)。
   楽譜と書き起こしの比較は別アプリ score_viewer(`make viewer`、ポート 8766)
 - ほかのアプリとの関係: アプリどうしはファイルだけでつなぐ(plan.md「3つのアプリへの分離」)。楽曲分析の TSV と
   annotator が保存した MIDI・score.xml を読む。performance_analysis は採譜のコードに依存しない

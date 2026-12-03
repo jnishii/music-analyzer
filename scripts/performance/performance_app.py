@@ -4,9 +4,9 @@
   横に伸びるタイムラインに、1段の楽譜・和声と句の帯・MIDI ロール(楽譜に従って予測した発音と実際の発音のずれ)・
   局所テンポのグラフを並べる。演奏の合成音と録音を再生できる
 
-使い方: python3 scripts/performance/performance_app.py [--port 8767] [--data PEDBのフォルダ] [--projects output/annotator]
+使い方: python3 scripts/performance/performance_app.py [--port 8768] [--data PEDBのフォルダ] [--projects output/annotator]
                 [--analysis output/score_analysis] [--host 127.0.0.1] [--no-open] [--browser 名前]
-        起動するとブラウザで http://127.0.0.1:8767/ を開く(--no-open で開かない)
+        起動するとブラウザで http://127.0.0.1:8768/ を開く(--no-open で開かない)
 演奏: PEDB の演奏(人手の対応付け match か、同時記録 MIDI)、採譜 GUI のプロジェクトで保存した MIDI、MIDI と楽譜のパス
 楽曲分析: --analysis の <楽譜のファイル名>.harmony.tsv(scripts/score/analyze_harmony.py などで作る)。なければ帯を出さない
 依存: verovio(1段の楽譜)
@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'src'))
 from performance_analysis.app import server  # noqa: E402
 
 ap = argparse.ArgumentParser()
-ap.add_argument('--port', type=int, default=8767)
+ap.add_argument('--port', type=int, default=8768)
 ap.add_argument('--host', default='127.0.0.1')
 ap.add_argument('--data', help='PEDB のフォルダ(既定: 環境変数 PEDB_DIR か リポジトリ直下の data)')
 ap.add_argument('--projects', default='output/annotator', help='採譜 GUI のプロジェクトの場所')

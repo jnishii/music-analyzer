@@ -8,12 +8,12 @@ make performance)。**演奏のデータは直さない(読むだけで、何も
 ## 起動とオプション
 
 ```sh
-python3 scripts/performance/performance_app.py   # 起動するとブラウザで http://127.0.0.1:8767/ が開く(make performance でも同じ)
+python3 scripts/performance/performance_app.py   # 起動するとブラウザで http://127.0.0.1:8768/ が開く(make performance でも同じ)
 ```
 
 | オプション | 既定 | 内容 |
 |---|---|---|
-| `--port` | 8767 | ポート |
+| `--port` | 8768 | ポート |
 | `--host` | 127.0.0.1 | 待ち受けるホスト |
 | `--no-open` | | ブラウザを自動で開かない |
 | `--browser` | | 開くブラウザの名前(webbrowser が知っているもの。例: safari, chrome) |
@@ -24,7 +24,7 @@ python3 scripts/performance/performance_app.py   # 起動するとブラウザ�
 - 依存は music_io・alignment・performance_analysis と verovio(1段の楽譜)。採譜のコード(piano_transcribe)には依存しない
 - 局所テンポの窓(half_beats)と方式(tempo_method)はサーバーの内部の既定(4 拍・adaptive)で、起動のオプションにはない
 - Host ヘッダが localhost・IP・`--host` の名前以外の要求は 403(DNS リバインディング対策、music_io/webutil.py)。外部に公開しない前提
-- ポート 8767 は楽曲分析アプリ(make analysis)の既定と同じ。同時に使うときは `--port` を変える(未確認: 同時起動の試験はしていない)
+- ポート 8768。楽曲分析アプリ(8767)・annotator(8765)・score_viewer(8766)と別なので同時に起動できる
 - 画面のデータは最近の 4 件までキャッシュする。鍵は演奏の指定・元のファイルの更新時刻・分析の TSV の更新時刻
 
 ## 入力: 演奏の選び方

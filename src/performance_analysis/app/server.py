@@ -4,7 +4,7 @@
 画面は採譜 GUI(annotator)に近い横のタイムライン: 上から 1段の楽譜、和声・句の帯、MIDI ロール
 (楽譜に従って予測した発音と実際の発音のずれ)、グラフ(今は局所テンポ)。データの作り方は data.py。
 
-起動: python3 scripts/performance/performance_app.py [--port 8767]
+起動: python3 scripts/performance/performance_app.py [--port 8768]
 API
   GET /api/options                      選べる演奏(PEDB・採譜 GUI のプロジェクト)
   GET /api/performance?perf=...         画面のデータ(file のときは midi=・score=・audio= のパス)
@@ -124,7 +124,7 @@ def make_handler(app, extra_hosts=()):
     return Handler
 
 
-def serve(port=8767, data_dir=None, projects='output/annotator', analysis_dir=None, host='127.0.0.1',
+def serve(port=8768, data_dir=None, projects='output/annotator', analysis_dir=None, host='127.0.0.1',
           open_browser=True, browser=None):
     app = App(data_dir, projects, analysis_dir)
     httpd = webutil.bind_server(ThreadingHTTPServer, host, port, make_handler(app, extra_hosts=(host,)))
