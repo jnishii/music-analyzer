@@ -75,3 +75,11 @@ dialog .dlg-foot { text-align: right; border-top: 1px solid var(--border); }
 #browse-list li { padding: 3px 14px; cursor: pointer; }
 #browse-list li:hover { background: #f3f2ee; }
 #browse-list li.dir::after { content: "/"; } #browse-list li.dir { color: #2a78d6; }
+.edit .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 3px 0; }
+.edit label { color: var(--text-2); display: flex; align-items: center; gap: 4px; }
+.edit input.bad { border-color: var(--red); background: #fdecec; }
+.edit .msg { color: var(--red); margin: 3px 0; }
+.edit .msg:empty { display: none; }
+.small { font-size: 11px; word-break: break-all; }
+button:disabled, select:disabled, input:disabled { opacity: .5; cursor: default; }
+#confirm .dlg-path { word-break: break-all; }

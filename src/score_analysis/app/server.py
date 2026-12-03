@@ -1,12 +1,13 @@
-"""楽曲分析アプリのサーバー(ブラウザで開く。T39)
+"""楽曲分析アプリのサーバー(ブラウザで開く。T39・T41)
 
 起動: python3 scripts/score/analysis_app.py [--port 8767]
       ブラウザで http://127.0.0.1:8767/ を開く
 
 楽譜: PEDB の楽譜(演奏フォルダの *.xml。同じファイル名は 1 つにまとめる)か、--dir から選ぶ MusicXML(.xml / .musicxml / .mxl)
-画面: ページの楽譜(Verovio)に、調・ローマ数字・機能の色・終止・句の頭を重ねる。推定を切り替え、2 つを比べる。楽譜の音を合成音で鳴らす
+画面: ページの楽譜(Verovio)に、調・ローマ数字・機能の色・終止・句の頭を重ねる。推定を切り替え、2 つを比べる。楽譜の音を合成音で鳴らす。
+      帯の上で直すと、楽譜ごとの分析の TSV(<analysis>/<楽譜名>.harmony.tsv)に人が直したファイルとして書く(POST /api/analysis。T41)
 安全の約束は annotator・viewer と同じ: Host ヘッダが localhost・IP 以外の要求は 403(music_io/webutil.py)。
-このアプリはまだファイルを書かない(修正は T41。書くときは music_io/files.py の上書きしない書き込みを使う)
+書くのは分析の TSV だけ。music_io/files.py の上書きしない書き込みを使う(確かめが要るときは 409、前のものは .bak)
 依存: music_io と score_analysis だけ(採譜・演奏の分析のコードは使わない)。描画に verovio
 """
 import concurrent.futures
@@ -19,7 +20,7 @@ import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from music_io import musicxml, pedb, webutil
+from music_io import files, musicxml, pedb, webutil
 from score_analysis import expert, harmony
 from score_analysis.app import analysis
 
@@ -131,6 +132,11 @@ class App:
         xml = self.xml_path(score)
         return dict(analysis.get(xml, source, compare, *self.dirs()), path=xml)
 
+    def save(self, score, body):
+        """画面の修正を楽譜ごとの分析の TSV に書く(analysis.save)。返すのは書いた後の画面の中身"""
+        xml = self.xml_path(score)
+        return dict(analysis.save(xml, body, *self.dirs()), path=xml)
+
     def accuracy(self, score):
         """専門家の注釈のある楽譜で、推定ごとの注釈との一致(scripts/score/compare_methods.py と同じ数え方)"""
         xml = self.xml_path(score)
@@ -204,10 +210,25 @@ def make_handler(app, extra_hosts=()):
                 traceback.print_exc()
                 self._send(500, {'error': f'{type(e).__name__}: {e}'})
 
-        def do_POST(self):   # 修正(T41)まではファイルを書く要求はない
+        def do_POST(self):
             if not self._host_ok():
                 return
-            self._send(404, {'error': 'not found'})
+            try:
+                u = urllib.parse.urlparse(self.path)
+                if u.path != '/api/analysis':
+                    return self._send(404, {'error': 'not found'})
+                n = int(self.headers.get('Content-Length') or 0)
+                body = json.loads(self.rfile.read(n) if n else b'{}')
+                if not isinstance(body, dict):
+                    raise ValueError('要求の形が違います')
+                self._send(200, app.save(body.get('score', ''), body))
+            except files.FileExists as e:
+                self._send(409, e.to_json())
+            except (ValueError, KeyError, TypeError, FileNotFoundError) as e:
+                self._send(400, {'error': str(e)})
+            except Exception as e:
+                traceback.print_exc()
+                self._send(500, {'error': f'{type(e).__name__}: {e}'})
     return Handler
 
 

@@ -9,12 +9,14 @@
   from_rows         行(列名 -> 文字列)から Harmony を作る(画面での修正に使う)
   to_text           TSV の文字列
   is_edited         自動の出力から変わっているか(auto-sha1 の印)
+  roman_ok          ローマ数字の文字列が読める書き方か(画面での修正の検査)
   load_existing     自動推定を走らせずに、楽譜ごとの TSV があれば読む(人が直した > 専門家から作った > 自動の出力)
 
 依存は music_io の中だけ(推定の規則・専門家の注釈の変換は score_analysis に残す)。
 """
 import hashlib
 import os
+import re
 
 import numpy as np
 
@@ -95,6 +97,19 @@ def function_of(roman, tonic, minor):
             return (FUNCTION_MINOR if minor else FUNCTION_MAJOR).get(d, '')
     return ''
 
+
+
+# ローマ数字の書き方(roman の列。人が入れた値の検査用): 変化記号 b # + 度数(大文字=長三和音系、小文字=短三和音系)+
+# 和音の型(o 減 / ø 半減 / + 増 / M 長七)+ 転回(7 6 64 65 43 42 2)+ /調(V/V、V65/ii、viio7/V など。重ねてもよい)。
+# 増六の和音(It Fr Ger + 転回)と N(和音なし)も読む。自動分析と専門家の注釈から作った分析の書き方はすべて読める
+_DEGREE = r'(?:VII|VI|V|IV|III|II|I|vii|vi|v|iv|iii|ii|i)'
+_SECONDARY = rf'(?:/[b#]*{_DEGREE})*'
+ROMAN_RE = re.compile(rf'[b#]*{_DEGREE}[o+øM]?(?:7|65|64|6|43|42|2)?{_SECONDARY}|(?:It|Fr|Ger)(?:7|65|6|43|42)?{_SECONDARY}|N')
+
+
+def roman_ok(roman):
+    """ローマ数字の文字列が上の書き方で読めるか(N は和音なし)"""
+    return bool(ROMAN_RE.fullmatch((roman or '').strip()))
 
 
 class Harmony:
