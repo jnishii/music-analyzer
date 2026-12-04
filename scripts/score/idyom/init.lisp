@@ -4,7 +4,7 @@
 ;;;;   sbcl --non-interactive --no-userinit --load scripts/score/idyom/init.lisp --load <処理のスクリプト>
 ;;;;
 ;;;; 環境変数
-;;;;   IDYOM_ENV   Quicklisp と IDyOM を入れたフォルダ(既定 /Users/jun/git/A-Download/idyom-env)。
+;;;;   IDYOM_ENV   Quicklisp と IDyOM を入れたフォルダ(既定 /Users/jun/git/8-Claude/idyom-env)。
 ;;;;               <IDYOM_ENV>/quicklisp/setup.lisp と <IDYOM_ENV>/quicklisp/local-projects/idyom-1.8/ を使う
 ;;;;   IDYOM_ROOT  IDyOM の作業のフォルダ(*idyom-root*。学習したモデルなどのキャッシュ、data/cache/ の下)。
 ;;;;               既定は IDYOM_DB と同じフォルダ
@@ -31,7 +31,7 @@
   (finish-output *error-output*))
 
 (defparameter cl-user::*idyom-env*
-  (let ((d (getenv-or "IDYOM_ENV" "/Users/jun/git/A-Download/idyom-env")))
+  (let ((d (getenv-or "IDYOM_ENV" "/Users/jun/git/8-Claude/idyom-env")))
     (if (char= (char d (1- (length d))) #\/) d (concatenate 'string d "/"))))
 
 (defparameter cl-user::*idyom-db-file*

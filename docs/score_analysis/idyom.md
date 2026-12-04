@@ -9,20 +9,20 @@ IDyOM(Information Dynamics of Music。Pearce の予期の統計モデル)をリ�
 | もの | 版 | 場所 | 入れ方 |
 |---|---|---|---|
 | SBCL | 2.6.11(arm64) | /opt/homebrew/bin/sbcl | `brew install sbcl` |
-| Quicklisp | quicklisp.lisp(SHA-256 4a7a5c2a…c2b17)、dist `quicklisp 2026-11-29` | `/Users/jun/git/A-Download/idyom-env/quicklisp/` | 下のコマンド(~/quicklisp は使わない) |
-| IDyOM | 1.8(2026-09-28 のリリース、GPL-3) | `/Users/jun/git/A-Download/idyom-env/quicklisp/local-projects/idyom-1.8/` | リリースの `idyom-1.8.zip`(SHA-256 48c50991…5cee)を展開して置く |
+| Quicklisp | quicklisp.lisp(SHA-256 4a7a5c2a…c2b17)、dist `quicklisp 2026-11-29` | `/Users/jun/git/8-Claude/idyom-env/quicklisp/` | 下のコマンド(~/quicklisp は使わない) |
+| IDyOM | 1.8(2026-09-28 のリリース、GPL-3) | `/Users/jun/git/8-Claude/idyom-env/quicklisp/local-projects/idyom-1.8/` | リリースの `idyom-1.8.zip`(SHA-256 48c50991…5cee)を展開して置く |
 | 依存(Quicklisp が取る) | clsql 20221106、cl-ppcre、midi 20070618、closer-mop、psgraph、cl-csv、fiveam など | 同じ `quicklisp/dists/` | `ql:quickload "idyom"` の初回に自動で |
 | SQLite | macOS に入っているもの | (システム) | **何もしなくてよかった**(CLSQL が libsqlite3 をそのまま見つけた) |
-| コンパイル済みのファイル | — | `/Users/jun/git/A-Download/idyom-env/fasl-cache/` | init.lisp が ASDF の出力先をここに向ける(~/.cache/common-lisp を使わない) |
+| コンパイル済みのファイル | — | `/Users/jun/git/8-Claude/idyom-env/fasl-cache/` | init.lisp が ASDF の出力先をここに向ける(~/.cache/common-lisp を使わない) |
 
 合わせて 56MB。リポジトリには IDyOM 本体も Quicklisp も入れない(GPL のコードを混ぜない。工程表の方針)。
 
 ```sh
 brew install sbcl
-mkdir -p /Users/jun/git/A-Download/idyom-env/dl && cd /Users/jun/git/A-Download/idyom-env/dl
+mkdir -p /Users/jun/git/8-Claude/idyom-env/dl && cd /Users/jun/git/8-Claude/idyom-env/dl
 curl -sSLO https://beta.quicklisp.org/quicklisp.lisp
 sbcl --non-interactive --no-userinit --load quicklisp.lisp \
-  --eval '(quicklisp-quickstart:install :path "/Users/jun/git/A-Download/idyom-env/quicklisp/")'
+  --eval '(quicklisp-quickstart:install :path "/Users/jun/git/8-Claude/idyom-env/quicklisp/")'
 curl -sSLO https://github.com/mtpearce/idyom/releases/download/v1.8/idyom-1.8.zip
 unzip -q idyom-1.8.zip && mv idyom-1.8 ../quicklisp/local-projects/
 ```
@@ -55,7 +55,7 @@ Lisp のスクリプトは `scripts/score/idyom/`。どれも `run.sh` から動
 
 | 名前 | 意味 | 既定 |
 |---|---|---|
-| `IDYOM_ENV` | Quicklisp と IDyOM を入れたフォルダ | `/Users/jun/git/A-Download/idyom-env` |
+| `IDYOM_ENV` | Quicklisp と IDyOM を入れたフォルダ | `/Users/jun/git/8-Claude/idyom-env` |
 | `IDYOM_DB` | データベース(SQLite)のファイル | `output/idyom/idyom.sqlite`(今いるフォルダから) |
 | `IDYOM_ROOT` | IDyOM の作業のフォルダ(`data/cache`・`data/models`・`data/resampling`) | `IDYOM_DB` と同じフォルダ |
 | `IDYOM_HEAP_MB` | SBCL のヒープ(MB) | 8192 |

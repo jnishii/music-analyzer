@@ -1483,7 +1483,7 @@ SCRIPT_DIRS に dev_dashboard / scripts/dev を足す)。起動 scripts/dev/dev_
 - [x] T48 で使う入力の形(kern か MIDI か、和声の入力)と、T51 の判断に要る時間を記録する
 
 作業記録
-- 2026-12-04 完了(Opus、31b9bba)。SBCL 2.6.11(brew)・Quicklisp(dist 2026-11-29)・IDyOM 1.8 を /Users/jun/git/A-Download/idyom-env に入れた(56MB。SQLite は macOS のもの)。
+- 2026-12-04 完了(Opus、31b9bba)。SBCL 2.6.11(brew)・Quicklisp(dist 2026-11-29)・IDyOM 1.8 を /Users/jun/git/8-Claude/idyom-env に入れた(56MB。SQLite は macOS のもの)。
   ~/.sbclrc を使わず scripts/score/idyom/run.sh(init.lisp。IDYOM_ENV・IDYOM_DB・IDYOM_HEAP_MB)で動かす。取り込み・解析・出来事の表示のスクリプト
 - 確かめたこと: BCMCL 全 123 曲のソプラノ・バスを kern・MIDI・:lisp で取り込み、cpitch の IC は 3 つの形で一致。1 音 1 行。平均 IC(10 分割)はソプラノ STM 3.21・LTM 2.42・BOTH+ 2.27 bit、
   バス 4.11・2.84・2.82 bit。観点を手で足すとソプラノ 1.92 bit(Pearce 2005 の 185 曲で cpitch 2.34・観点を選んで 1.95 bit に近い)。2 度動かして .dat がバイト単位で同じ。
