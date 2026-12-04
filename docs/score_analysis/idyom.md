@@ -1,0 +1,246 @@
+# IDyOM の導入と動作の確認(T47)
+
+IDyOM(Information Dynamics of Music。Pearce の予期の統計モデル)をリポジトリの外に入れ、バッハのコラール集 BCMCL で
+単旋律・和声・和音名の取り込みと解析が通ることを確かめた記録(2026-12-04)。方針は工程表(docs/development/plan.md)の
+「IDyOM の導入」。設定の選択(観点・学習の方式)は T49、本番の入出力は T48 で作る。
+
+## 1. 入れたもの
+
+| もの | 版 | 場所 | 入れ方 |
+|---|---|---|---|
+| SBCL | 2.6.11(arm64) | /opt/homebrew/bin/sbcl | `brew install sbcl` |
+| Quicklisp | quicklisp.lisp(SHA-256 4a7a5c2a…c2b17)、dist `quicklisp 2026-11-29` | `/Users/jun/git/A-Download/idyom-env/quicklisp/` | 下のコマンド(~/quicklisp は使わない) |
+| IDyOM | 1.8(2026-09-28 のリリース、GPL-3) | `/Users/jun/git/A-Download/idyom-env/quicklisp/local-projects/idyom-1.8/` | リリースの `idyom-1.8.zip`(SHA-256 48c50991…5cee)を展開して置く |
+| 依存(Quicklisp が取る) | clsql 20221106、cl-ppcre、midi 20070618、closer-mop、psgraph、cl-csv、fiveam など | 同じ `quicklisp/dists/` | `ql:quickload "idyom"` の初回に自動で |
+| SQLite | macOS に入っているもの | (システム) | **何もしなくてよかった**(CLSQL が libsqlite3 をそのまま見つけた) |
+| コンパイル済みのファイル | — | `/Users/jun/git/A-Download/idyom-env/fasl-cache/` | init.lisp が ASDF の出力先をここに向ける(~/.cache/common-lisp を使わない) |
+
+合わせて 56MB。リポジトリには IDyOM 本体も Quicklisp も入れない(GPL のコードを混ぜない。工程表の方針)。
+
+```sh
+brew install sbcl
+mkdir -p /Users/jun/git/A-Download/idyom-env/dl && cd /Users/jun/git/A-Download/idyom-env/dl
+curl -sSLO https://beta.quicklisp.org/quicklisp.lisp
+sbcl --non-interactive --no-userinit --load quicklisp.lisp \
+  --eval '(quicklisp-quickstart:install :path "/Users/jun/git/A-Download/idyom-env/quicklisp/")'
+curl -sSLO https://github.com/mtpearce/idyom/releases/download/v1.8/idyom-1.8.zip
+unzip -q idyom-1.8.zip && mv idyom-1.8 ../quicklisp/local-projects/
+```
+
+初回の読み込み(依存の取得とコンパイル)は 20 秒ほど。2 回目からの起動(SBCL + IDyOM の読み込み + データベースへの接続)は約 0.6 秒。
+
+- **~/.sbclrc などホームの設定は書き換えていない。** IDyOM の wiki の手順は ~/.sbclrc に読み込みを書くが、代わりに
+  `scripts/score/idyom/init.lisp` を `--no-userinit` で読む
+- libsqlite3 が見つからない環境では `brew install sqlite` し、環境変数 `IDYOM_SQLITE_LIB=/opt/homebrew/opt/sqlite/lib/libsqlite3.dylib`
+  を付けて動かす(init.lisp が `clsql:push-library-path` でそのフォルダを足す。このマシンでは不要だったので未確認)
+- SBCL の既定のヒープ(1GB)では和声(h-cpitch)の解析が `Heap exhausted` で止まる。`run.sh` は `--dynamic-space-size 8192`(8GB。
+  `IDYOM_HEAP_MB` で変える)で起動する
+
+## 2. 動かし方
+
+Lisp のスクリプトは `scripts/score/idyom/`。どれも `run.sh` から動かす
+(中身は `sbcl --dynamic-space-size 8192 --noinform --non-interactive --no-userinit --load init.lisp --load <スクリプト> --end-toplevel-options <引数>`)。
+引数は `key=value`(値は Lisp の読み方。記号はキーワードになる。例 `source=(cpitch (cpint cpintfref))`)。
+
+| スクリプト | すること |
+|---|---|
+| `init.lisp` | Quicklisp・IDyOM を読み込み、*idyom-root*(作業のフォルダ)とデータベースの場所を環境変数から決める。引数の読み取りの関数 |
+| `init-db.lisp` | データベースの表を作り直す(中身はすべて消える)。作業のフォルダの学習済みモデル・分割のキャッシュも消す |
+| `import.lisp` | 曲を取り込む。`type=krn\|mid\|lisp path=<フォルダ/ か ファイル> id=<番号> description=<説明> [spines=all]` |
+| `analyse.lisp` | 解析して出来事ごとの表(.dat)を書く。`id= target=(cpitch) source=(cpitch) models=stm\|ltm\|ltm+\|both\|both+ k=10 texture=melody\|harmony out=<フォルダ> [voices= pretraining= fold-cache= ltm-cache=]` |
+| `events.lisp` | 取り込んだ曲の出来事の数、または 1 曲の出来事ごとの観点の値を出す(取り込みの確かめ用) |
+| `run.sh` | 上を ~/.sbclrc なしで動かす |
+
+環境変数:
+
+| 名前 | 意味 | 既定 |
+|---|---|---|
+| `IDYOM_ENV` | Quicklisp と IDyOM を入れたフォルダ | `/Users/jun/git/A-Download/idyom-env` |
+| `IDYOM_DB` | データベース(SQLite)のファイル | `output/idyom/idyom.sqlite`(今いるフォルダから) |
+| `IDYOM_ROOT` | IDyOM の作業のフォルダ(`data/cache`・`data/models`・`data/resampling`) | `IDYOM_DB` と同じフォルダ |
+| `IDYOM_HEAP_MB` | SBCL のヒープ(MB) | 8192 |
+| `IDYOM_SQLITE_LIB` | libsqlite3 の場所(要るときだけ) | なし |
+
+例(リポジトリの直下で。データベースと作業のフォルダは output/idyom/。T47 の検証は scratchpad の T47/ に置いた):
+
+```sh
+scripts/score/idyom/run.sh init-db
+scripts/score/idyom/run.sh import type=krn path=/path/to/krn/sop/ id=1 "description=BCMCL soprano"
+scripts/score/idyom/run.sh analyse id=1 "target=(cpitch)" "source=(cpitch)" models=both+ k=10 out=output/idyom/out/
+scripts/score/idyom/run.sh import type=krn path=/path/to/krn/satb/ id=3 "description=BCMCL SATB" spines=all
+scripts/score/idyom/run.sh analyse id=3 "target=(h-cpitch)" "source=(h-cpitch)" models=stm texture=harmony out=output/idyom/out/
+```
+
+注意:
+- **学習済みモデルのキャッシュはデータセットの番号で引かれる**(`data/models/cpitch_NIL_1-3:10_melody.ppm` など。中身は見ない)。
+  同じ番号で別の曲を取り込み直すと古いモデルを使ってしまうので、analyse.lisp は既定でキャッシュを使わない(`ltm-cache=nil`)。
+  init-db.lisp はキャッシュも消す
+- **交差検証の分け方**は `data/resampling/<番号>-<k>.resample.gz`(gzip した S 式 `(((TEST (0 7 …)) (TRAIN (1 2 …))) …)`、曲の番号は 0 から)。
+  初回に作って残し、以後は使い回す。分け方は乱数だが、SBCL の乱数の種は起動ごとに同じなので、キャッシュを消しても同じ分け方になった。
+  **このファイルを自分で書けば、決めた組分け(a/b の版や同じ旋律の曲を同じ組にする。T49)で交差検証できる**。T47 では、比べるために
+  データセット 1 の分け方を他のデータセットの番号にも写した
+- idyom:idyom は最後に予測を表(dataframe)に直して平均を出す。和声では予測の分布が数千の列になり、そこが計算の本体より長い
+  (h-cpitch の STM で予測 16 秒・.dat を書く 5 分・表への変換 5 分。全体 629 秒)。analyse.lisp は中の 2 段(`resampling:idyom-resample` と
+  `resampling:format-information-content`)を呼び、平均は書いた .dat から求める。観点の自動選択(`source=select`)はまだ通していない(T49)
+
+## 3. 確かめたこと
+
+### 3.1 データ
+
+BCMCL v1.0 の `Algorithm_D/` の 123 ファイル(120 曲。10.07a/b など 3 曲は 2 版)。MusicXML を使い捨ての変換
+(scratchpad の `T47/convert.py`。`music_io.musicxml.read` で読む)で kern・MIDI・IDyOM の :lisp の形にした。
+
+- パート P1(ソプラノ)・P4(バス)を単旋律に、P1〜P4 を 4 声に。重音はなかった(あれば最高音)。タイは `music_io.musicxml.read` がつなぐ
+- 拍子 4/4 109 曲・3/4 13 曲・2/2 1 曲。弱起 81 曲。ソプラノ 6,289 音・バス 7,201 音・4 声 27,263 音、ソプラノのフェルマータ 717、ソプラノの休符 30
+- 調号はあるが、MusicXML に `<mode>` がない。変換では「終わりの(なければ初めの)バスの音が長調の主音か短調の主音か」で長調 0・短調 9 を仮に決めた
+  (長調 81・短調 42)。cpintfref(調の主音からの音程)などは調号と mode から求まるので、T48 で調の決め方を決める
+- **BWV 185.06 の P1 は弱起が他のパートより長い**(付点 4 分 + 8 分、音域が A5〜D6)。ソプラノではなく器楽の上声部の可能性がある。
+  パートの並びの検査(T48)で確かめる
+
+### 3.2 単旋律(cpitch)
+
+123 曲すべてを取り込み、cpitch を cpitch だけで予測した(10 分割の交差検証。分け方は 3 つの形で同じもの)。
+平均は「曲ごとの平均 IC の平均」(IDyOM の要約と同じ)。かっこ内は出来事の平均。
+
+| 流れ | 入力 | 出来事(行) | STM | LTM | BOTH+ |
+|---|---|---|---|---|---|
+| ソプラノ | kern | 6,289 | 3.208(3.176) | 2.419(2.466) | **2.275**(2.299) |
+| ソプラノ | MIDI | 6,289 | 3.208 | 2.419 | 2.275 |
+| ソプラノ | :lisp | 6,289 | 3.208 | 2.419 | 2.275 |
+| バス | kern | 7,201 | 4.112 | 2.844 | 2.822 |
+| バス | :lisp | 7,201 | 4.112 | 2.844 | 2.822 |
+
+- **1 音 1 行**: 出力の行の数は取り込んだ音の数と同じ(ソプラノ 6,289 行・123 曲。タイでつないだ音は 1 行)。3 つの入力の形で cpitch の IC は一致した
+- 既知の値との比較: Pearce(2005)の Dataset 2(バッハのコラールの旋律 185 曲、10 分割)は cpitch だけで STM 3.139・LTM 2.444・
+  LTM+ と STM の組み合わせ 2.342 bit(表 6.6)、観点を選んだ系で 1.953 bit(7.5.2 節)。ここでは STM 3.208・LTM 2.419・BOTH+ 2.275、
+  観点を手で足した `source=(cpitch cpint cpintfref (cpint cpintfref))` で **1.923 bit**、`(cpint cpintfref (cpint cpintfref))` で 1.917 bit。
+  **文献の目安(2 bit 前後)に近い**。曲集が違い(BCMCL には同じ旋律の別の和声づけや a/b の版があり、LTM が有利になりうる)、
+  観点も選んでいないので目安としての比較(設定の選択は T49。同じ旋律の曲は同じ組に入れる)
+- 同じ入力で 2 度動かすと、.dat はバイト単位で同じだった(STM・BOTH+)。分け方のキャッシュを使わない設定でも、新しい SBCL の起動ごとに同じ分け方になり、同じ結果
+- 繰り返しの多い短い列(8 音の型を 8 回、64 音)の STM: 繰り返しごとの平均 IC は 2.66・1.57・0.83・0.60・0.48・0.41・0.35・0.31 bit、
+  エントロピーは 2.25 から 1.08 へ。**繰り返すほど下がる**
+
+### 3.3 出力の列
+
+`.dat` は空白区切り、1 行目が列名、1 行 1 出来事。ファイル名は IDyOM が設定から付ける
+(例 `1-cpitch-cpitch-nil-nil-melody-nil-10-both+-nil-t-nil-c-nil-t-t-x-3.dat`)。単旋律(cpitch)の 65 列:
+
+- 出来事の情報: `dataset.id` `melody.id`(曲の番号、1 から、取り込んだ順)`note.id`(曲の中の出来事の番号、1 から、発音の順)`melody.name`(曲の説明。
+  kern・MIDI はファイル名、:lisp は書いた名前。引用符つき)と、取り込んだ属性 `vertint12 articulation comma voice ornament dyn phrase bioi deltast
+  accidental mpitch cpitch barlength pulses tempo mode keysig dur onset`(なければ `NA`)
+- 予測する観点ごとに: `cpitch.order.ltm.cpitch` `cpitch.order.stm.cpitch`(使った文脈の長さ)、`cpitch.weight.ltm` `cpitch.weight.stm`
+  `cpitch.weight.ltm.cpitch` `cpitch.weight.stm.cpitch`(組み合わせの重み)、`cpitch.probability` `cpitch.ic` `cpitch.entropy`、
+  予測の分布 `cpitch.60` 〜 `cpitch.88`(アルファベットの要素ごとの確率。ソプラノは 29 列)
+- 全体: `probability` `ic` `entropy` `information.gain`(予測の前後の分布の KL。曲の最初の出来事は NA)
+- **IC の列名は `ic`(全体)と `<観点>.ic`**(`information.content` ではない)。予測する観点が 1 つなら両者は同じ値
+- 和声(h-cpitch)では観点の列が `h-cpitch.order.stm.h-cpitch` など、分布の列が `h-cpitch.28_56_59_64`(音高を `_` でつないだもの)の形で、
+  BCMCL の 4 声では 3,441 列(列の合計 3,458)、h-cpitch の STM の .dat は 411MB
+
+### 3.4 入力の形(kern・MIDI・:lisp)と、タイ・休符・弱起・フェルマータ
+
+IDyOM が取り込めるのは kern(`:krn`)・MIDI(`:mid`)・テキスト(`:text`。1 行 1 曲の音高の列。長さは一定)と、
+**`:lisp`(IDyOM のデータベースの形そのものの S 式)**。:lisp は `("説明" 時間の単位 中央の C ("曲の名前" 出来事 …) …)` で、
+出来事は `((:onset 0) (:dur 24) (:deltast 0) (:bioi 0) (:cpitch 74) (:keysig -2) (:mode 9) (:barlength 96) (:pulses 4) (:phrase 1) (:voice 1) …)`
+(全音符 = 96)。データベースの表の列は決まっている(onset・deltast・bioi・cpitch・mpitch・accidental・dur・keysig・mode・barlength・pulses・
+phrase・dyn・tempo・ornament・comma・articulation・vertint12・voice)。
+
+| | kern | MIDI | :lisp(自分で書く) |
+|---|---|---|---|
+| タイ | `[` `_` `]` を 1 音につなぐ(長さを足す)。確かめた | 1 つの音として書けばよい | 1 つの出来事として書く |
+| 休符 | 出来事にならない。次の音の `deltast`(前の音の終わりからの間)と `bioi` に入る。確かめた | 同じ(音のない時間) | 同じ(自分で deltast を入れる) |
+| 弱起 | 最初の `=1` の小節線で、弱起の音の onset を「1 小節目の頭 = 小節の長さ」になるようずらす。最初の音の `bioi` と `deltast` がずらした量になる(MIDI・:lisp は 0) | 時刻のまま。小節の位置(posinbar)を合わせるには、こちらで弱起の前に空白を置く | onset を自分で決める(T47 では弱起の前に空白) |
+| フェルマータ | `;` の音を句の終わり(phrase −1)、次の音を句の頭(+1)。最初の音も +1 | 読まない(phrase はすべて 0) | 自分で書く(T47 の変換は −1 だけ) |
+| 調・拍子 | `*k[…]` と `*g:` などの調、`*M4/4`。mode は調のトークンの大文字・小文字 | 調号・拍子のメタイベント(mode は長短の印から 0/9) | 自分で書く |
+| 声部 | スパイン。**既定では 1 本目のスパインしか取り込まない**(`kern2db::*spines*` が `(1)`)。和声には `spines=all` | トラックごとに声部 1, 2, …(音のないトラックは数えない) | `:voice` |
+| 書く手間 | 音価を kern の記号に分ける(付点・連符)、スパインの時刻をそろえる | 簡単(形式 1、トラックごと) | 最も簡単。属性をすべて自分で決められる |
+
+- cpitch の IC は 3 つの形で一致した。違うのは phrase(kern だけ)・最初の音の bioi・deltast(kern の弱起の扱い)
+- 4 声の切り口の数は MIDI・:lisp が 9,355、kern が 9,360。違いは BWV 185.06 だけで、P1 の弱起が他より長いため、kern の弱起の補正が
+  スパインごとに違う量になった(3.1 の注)
+
+### 3.5 和声(4 声の切り口、`:texture :harmony`)
+
+- 取り込み: 4 声を 1 曲にまとめて取り込む(kern は 4 スパインで `spines=all`、MIDI は 4 トラック、:lisp は `:voice` 1〜4)。どれも通った
+- 切り口の作り方(IDyOM の `composition->harmony`。Conklin 2002 の full expansion): **新しい音が鳴る時刻ごとに、そのとき鳴っている音
+  (前から伸びている音・タイでつないだ音を含む)をすべて集めて 1 つの出来事**にする。切り口の長さは次の切り口までに切り詰める。
+  どの声部も鳴っていない時刻(全休符)は切り口にならない。`voices=(1 4)` などで声部を選べる。同じ音高の重複は残る(例 `(55 55 62 71)`)
+- BCMCL の 4 声: 9,355 の切り口(4 音 9,241・3 音 70・2 音 39・1 音 5)、h-cpitch の種類 3,441(音高クラスの集合では 383)
+- 和声の観点: 基本の観点は `h-cpitch`(切り口の音高の並び)。導出の観点は `h-cpitch-class` `pc-set` `pc-set-type` `pc-chord` `bass-pc` `bass-int`
+  `root-pc` `root-int` `sd-chord` `gct` `gct-root` `parn88-root` など。`events.lisp` で、`(50 57 62 66)` -> pc-set `(2 6 9)`・root-pc 2 のように求まることを確かめた
+- 解析(`target=(h-cpitch)`):
+
+| データ | 入力 | 学習 | source | 切り口(行) | 平均の IC(bit) | エントロピー | 予測の時間 | 全体の時間 |
+|---|---|---|---|---|---|---|---|---|
+| 全 123 曲 | kern | STM | (h-cpitch) | 9,360 | 11.575 | 8.643 | 16 秒 | 323 秒 |
+| 全 123 曲 | MIDI | STM | (h-cpitch) | 9,355 | 11.574 | 8.642 | 15 秒 | 311 秒 |
+| 全 123 曲 | kern | BOTH+(10 分割) | (h-cpitch) | 9,360 | 10.580 | 9.831 | 458 秒 | 753 秒 |
+| 全 123 曲 | kern | BOTH+ | (root-pc pc-set)(wiki の例) | — | — | — | 30 分で終わらず止めた | — |
+| 最初の 10 曲 | :lisp | BOTH+(10 分割) | (h-cpitch) | 753 | 8.782 | 7.831 | 1.8 秒 | 2.7 秒 |
+| 最初の 10 曲 | :lisp | BOTH+ | (root-pc pc-set) | 753 | 8.099 | 8.256 | 112 秒 | 113 秒 |
+| 最初の 10 曲 | :lisp | BOTH+ | (pc-chord) | 753 | 8.692 | 7.821 | 111 秒 | 112 秒 |
+
+- **h-cpitch そのものの予測は IC が大きい**(4 声の音高の組をそのまま当てるので、アルファベットは 3,441。log2 3441 = 11.7 bit)。
+  STM はほぼ一様に近い。BOTH+ でも 10.6 bit。和声の「驚き」を見るには、和音の種類(pc-set・root-pc・gct など)を当てる形にする必要がある(T49)
+- **導出の観点を source にすると遅い**: 10 曲で h-cpitch だけの 60 倍(導出の観点の予測を h-cpitch のアルファベット全体に写すため)。
+  全曲(切り口 12 倍・アルファベット約 6 倍)では数時間かかる見込みで、30 分で止めた。T49 では、導出の観点を予測の対象にする道
+  (IDyOM が導出の観点を target にできるか)と、和音を音高クラスの集合などに縮めてから :lisp で渡す道を確かめる
+- **出力を書く時間が長い**: h-cpitch の STM では予測が 16 秒で、.dat(予測の分布 3,441 列 × 9,360 行、411MB)を書くのに約 5 分。
+  T48 では、要る列だけを書く(予測の集合から IC・エントロピー・確率を取り出す)出力を Lisp の側に作るのがよい
+- メモリ: 最大 3.3GB(SBCL のヒープ 8GB)
+
+### 3.6 和音名(BCMCL の Algorithm D)を出来事の列として渡す
+
+- データベースの出来事の列は決まっていて、文字の和音名を入れる列はない。IDyOM の観点も音高と時間から計算するものだけ
+- **代案(確かめた)**: 和音名を整数に置き換えて `cpitch` の列に入れ、:lisp で取り込み、cpitch を cpitch だけで予測する。
+  BCMCL の和音名は 6,591 個・108 種類(最後のパートの歌詞の 5 行目にある切り口だけ。和音名のない切り口は飛ばした。
+  `Algorithm_D_all_chords.txt` は和音名のない切り口に前の和音名を入れ、候補を 2 つ持つ切り口もある。T48 でどちらを使うか決める)。結果(10 分割): STM 5.091・LTM 4.023・
+  BOTH+ 4.186 bit。分布の列は `cpitch.1` 〜 `cpitch.108`(整数と和音名の対応は変換の側で持つ)。cpint・cpintfref などの導出の観点は
+  意味を持たないので使えない(cpitch だけ)
+- そのほかの道(未確認): (a) 和音名を音高の集合(根音位置の三和音など)にして :harmony の切り口として渡し、`root-pc`・`pc-set` などで予測する。
+  (b) IDyOM に新しい観点を足す(Lisp の改変になり GPL の扱いが要るので避ける)。T49 では (a) と整数の符号化を比べる
+
+## 4. かかる時間(Apple Silicon の Mac、1 回の起動ごと)
+
+| 処理 | 時間 |
+|---|---|
+| SBCL の起動 + IDyOM の読み込み + 接続 | 約 0.6 秒(初回のコンパイルは約 20 秒) |
+| 取り込み(BCMCL 全曲) | ソプラノ・バス 0.3 秒、4 声 1.0 秒、和音名 0.3 秒 |
+| 単旋律 cpitch、全 123 曲の 10 分割の交差検証(学習 + 予測) | STM 0.4 秒・LTM 1.3 秒・BOTH+ 1.5 秒(起動を含めて 2 秒) |
+| 単旋律、観点 4 つ(cpitch cpint cpintfref と連結)の BOTH+ 10 分割 | 約 7 秒 |
+| 1 曲の解析(BCMCL のソプラノ全体で LTM を学習して BOTH+) | 起動を含めて 1.4 秒(cpitch)・1.7 秒(観点 4 つ) |
+| 和音名(cpitch に符号化)の 10 分割 | 3〜5 秒 |
+| 和声 h-cpitch、全 123 曲(9,360 切り口) | STM 予測 16 秒(.dat を書くのに +5 分)、BOTH+ 10 分割 予測 7.6 分(+5 分) |
+| 和声、source に導出の観点(root-pc pc-set) | 10 曲で 112 秒。全曲は 30 分で終わらず |
+
+T51(Python への書き換えの判断)への材料: 単旋律は 1 回の起動ごとに数秒で、交差検証や演奏(T52)で何度も動かすにも遅くない。
+入れる手間も小さかった(Homebrew の SBCL と Quicklisp だけ。ホームの設定に触らずに動く)。遅いのは和声の h-cpitch(アルファベットが数千)で、
+観点・学習の方式・アルファベットの縮め方(pc-set など)を T49 で選ぶときに時間を見て決める。足りない観点(連続値のベロシティなど)は T52 で確かめる。
+
+## 5. T48 への申し送り
+
+- **入力の形は :lisp を勧める**。Python から S 式を書くだけで、kern の音価の記号(付点・連符)やスパインの時刻合わせ、MIDI のメタイベントが要らない。
+  onset・dur・cpitch・keysig・mode・barlength・pulses・phrase・voice を自分で決められ、弱起・フェルマータ・調も渡せる。
+  依存も増えない。kern・MIDI でも cpitch の結果は同じ。MIDI は phrase を渡せない
+- 時間の単位は全音符 = 96(:lisp の頭で変えられる。3 連符には 96 で足りる。32 分音符の 3 連符が要れば 192 など)
+- **対応表**: IDyOM の出力の `melody.id` は取り込んだ曲の順(1 から)、`note.id` は曲の中の発音の順(1 から)。単旋律ではこちらで書いた出来事の順
+  (onset の順。同じ onset の音は書かない)と一致するので、「(曲, 出来事の番号) -> 音符 ID」の表を変換の側で持てばよい。
+  和声では切り口の番号 -> その時刻に鳴っている音符 ID の集合(新しく鳴った音と伸びている音を分けて持つ)
+- 和声の入力: 4 声を `:voice` 1〜4 で 1 曲に。切り口は IDyOM が作る(伸びている音を含む)。新しい音の時刻ごとなので、経過音でも切り口が増える。
+  和音名の列は整数を cpitch に入れて別のデータセットにする(3.6)
+- 調(mode): BCMCL の MusicXML に mode がないので決め方が要る(BCMCL の和音名の最後の和音、自作の調の推定など)
+- パートの並びの検査: BWV 185.06 の P1(3.1)
+- 交差検証の組分けは `data/resampling/<番号>-10.resample.gz` を書いて与えられる(2 節)。学習済みモデルのキャッシュは番号で引かれるので使わないか、取り込み直したら消す
+- 出力の .dat は和声で大きい(数百 MB)。読むときは要る列(`melody.id` `note.id` `ic` `entropy` `probability` と観点ごとの ic・entropy)だけを取る。
+  `format-information-content` の詳細度 2(曲ごとの平均だけ)も使える
+
+## 6. 出典
+
+- BCMCL: Ju, Y. ほか (2020). Automatic Chord Labelling: A Figured Bass Approach. *Proceedings of the 7th International Conference on
+  Digital Libraries for Musicology (DLfM 2020)*(題と会議は BCMCL の README による。著者の全員は論文で確かめる)。
+  データ: https://github.com/juyaolongpaul/BCMCL (v1.0、CC BY 4.0)。リポジトリには入れず、直下のリンク `BCMCL/` で読む
+- IDyOM: https://github.com/mtpearce/idyom(v1.8、GPL-3)。Pearce, M. T. (2005). *The Construction and Evaluation of Statistical Models of Melodic Structure
+  in Music Perception and Composition*. Doctoral dissertation, City University London. Pearce, M. T. (2018). Statistical learning and probabilistic prediction
+  in music cognition: mechanisms of stylistic enculturation. *Annals of the New York Academy of Sciences*, 1423, 378–395.
+  Pearce, M. T. (2025). *Learning to listen, listening to learn*. Oxford University Press
+- 多重の観点のモデル: Conklin, D., & Witten, I. H. (1995). Multiple viewpoint systems for music prediction. *Journal of New Music Research*, 24(1), 51–73。
+  和声の切り口(full expansion): Conklin, D. (2002). Representation and discovery of vertical patterns in music. *ICMAI 2002*

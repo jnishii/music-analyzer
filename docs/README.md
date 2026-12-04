@@ -42,6 +42,7 @@
 | [evaluation.md](score_analysis/evaluation.md) | 自作の和声・調・終止(T31)と句(T32)の方法の要約と評価(DCML の注釈との比較)、専門家の注釈を使う(T35) |
 | [phrase_estimation.md](score_analysis/phrase_estimation.md) | 自作の句の境界の推定方法の説明(手がかり・重み・動的計画法・既知の誤り) |
 | [methods.md](score_analysis/methods.md) | 既存手法の調査(比較表・推奨、T34)、手法を比べる仕組み、物差しの手法 LBDM と music21(T37) |
+| [idyom.md](score_analysis/idyom.md) | IDyOM(予期の統計モデル)の入れ方・動かし方と動作の確認(T47): 単旋律・和声・和音名の取り込みと解析、入力の形の結論、かかる時間 |
 
 ## performance/ 演奏の分析(楽譜と演奏の対比)
 
