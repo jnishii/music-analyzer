@@ -1677,7 +1677,7 @@ SCRIPT_DIRS に dev_dashboard / scripts/dev を足す)。起動 scripts/dev/dev_
 - [x] docs/development/overview.md の機能一覧と 4.x に分野の節
 
 作業記録
-- 2026-12-04 完了(Sonnet、コミットは取り込みの記録)。docs/development/categories.md(アプリごとの表: 分野・タスク・文書・言葉。今は楽曲分析)を sources.categories() で読み、
+- 2026-12-04 完了(Sonnet、922b7ba)。docs/development/categories.md(アプリごとの表: 分野・タスク・文書・言葉。今は楽曲分析)を sources.categories() で読み、
   dashboard.classify でタスク(ID)・候補(参照するタスクの ID・出どころの文書・言葉)・手法と評価(見出しの言葉、決まらなければ節の中のリンク先の文書)に当てはめ、API の cats・categories に出す。
   画面はアプリに楽曲分析を選んだときだけ分野のタブ(選びは URL の ?cat=)。全体の画面の楽曲分析の欄に分野ごとの数(未着手・作業中のタスクと候補)、押すとその分野で「次の作業を選ぶ」。
   食い違いの検査に「分野分け」(info)
