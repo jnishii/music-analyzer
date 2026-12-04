@@ -29,3 +29,6 @@ docs/development/triage.json.bak
 BCMCL
 # 和音名のプログラム harmonic_analysis(GPL-3、リポジトリの外へのリンク)
 harmonic_analysis
+
+# 論文の PDF(著作権があるので入れない)
+papers/
