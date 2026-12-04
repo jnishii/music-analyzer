@@ -9,6 +9,7 @@ tests/test_dev_dashboard.py の読み取りの検査が落ちるので、ここ�
 - docs/development/evaluation_policy.md: 評価データ(TEST)を使った記録の表
 - CLAUDE.md: 「次の作業の候補」の番号付きの項目
 - docs/README.md: アプリの状況の表
+- docs/development/categories.md: アプリごとの分野の表(分野・タスク・文書・言葉。T57)
 - git log(使えなければ空)
 """
 import glob
@@ -24,6 +25,7 @@ POLICY = 'docs/development/evaluation_policy.md'
 DOCS_README = 'docs/README.md'
 CLAUDE = 'CLAUDE.md'
 README = 'README.md'
+CATEGORIES = 'docs/development/categories.md'
 # 概要の文書(docs/<分類>/overview.md)の分類 -> アプリの名前(工程表の「アプリ」の列と同じ書き方)
 OVERVIEW_APPS = {'transcription': '採譜', 'score_analysis': '楽曲分析', 'performance': '演奏の分析', 'development': '開発管理'}
 APPS = ['採譜', '楽曲分析', '演奏の分析', '開発管理', '共通']
@@ -275,6 +277,33 @@ def claude_next(root=ROOT):
             if out and not line.startswith((' ', '\t')):
                 break
     return out
+
+
+# ---- docs/development/categories.md の分野の表(T57) ---------------------------------
+
+CATEGORY_HEAD = ['分野', 'タスク', '文書', '言葉']
+OTHER = 'その他'
+
+
+def categories(root=ROOT, order=None):
+    """分野の定義: {path, apps: {アプリ名: [{name, tasks, docs, words, line}]}}。アプリは `## アプリ名` の節ごとの表。
+    タスクは範囲(T47〜T52)を order(工程表の ID の並び)で広げる。文書は docs/ からの相対パス。ファイルがなければ apps は空"""
+    if not os.path.isfile(os.path.join(root, CATEGORIES)):
+        return dict(path=CATEGORIES, apps={})
+    lines = read(root, CATEGORIES).split('\n')
+    out = {}
+    for h in headings(lines, 2):
+        for t in tables(lines, h['start'], h['end']):
+            if t['header'][:4] != CATEGORY_HEAD:
+                continue
+            rows = []
+            for k, r in enumerate(t['rows']):
+                rows.append(dict(name=r[0], tasks=task_refs(r[1], order), docs=re.findall(r'[\w./-]+\.md', r[2]),
+                                 words=[w.strip() for w in re.split(r'[・、,]', r[3]) if w.strip()],
+                                 line=t['line'] + 2 + k))
+            out[h['title'].strip()] = rows
+            break
+    return dict(path=CATEGORIES, apps=out)
 
 
 # ---- docs/README.md のアプリの状況の表 --------------------------------------------

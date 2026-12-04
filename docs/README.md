@@ -19,6 +19,7 @@
 | 文書 | 内容 |
 |---|---|
 | [overview.md](development/overview.md) | 開発管理アプリの概要: 機能一覧・読み取りの方法・食い違いの検査・候補への印と質問(triage.json の形と Claude が書くキー)・問題点・今後 |
+| [categories.md](development/categories.md) | 分野の定義(開発管理アプリの分野のタブ): アプリごとの表(分野・タスク・文書・言葉)。今は楽曲分析(和声・終止・句・IDyOM・その他) |
 | [evaluation_policy.md](development/evaluation_policy.md) | 評価の基準(全アプリ共通): データの分け方・正解・指標の定義・TEST を使った記録 |
 | [plan.md](development/plan.md) | 工程表(T01〜)。タスクの仕様・完了条件・作業記録、ユーザーの決定(和声・句の方針、3つのアプリへの分離)。進み具合の正本 |
 

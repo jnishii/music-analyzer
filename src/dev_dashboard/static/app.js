@@ -1,5 +1,6 @@
 // 開発管理アプリの画面(T45・T46)。文書を読んで並べる。書くのは次の作業の候補への印と質問(docs/development/triage.json)だけ
 // 画面は URL の # で切り替える: #overview / #candidates / #tasks/T41 / #methods / #checks / #doc/docs/x.md#見出し
+// 楽曲分析の分野(T57)は ?cat=和声 を後ろに付ける: #candidates?cat=和声 / #tasks/T41?cat=句 / #methods?cat=IDyOM
 'use strict';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -16,6 +17,24 @@ const MARK_FILTERS = [['', 'すべて'], ['none', '印なし'], ['採用', '採�
 const openTriage = new Set();   // 印と質問の欄を開いている候補
 const taskFilt = { app: '', state: '', group: 'app' };
 let methodsApp = '';
+// 分野のタブ(T57)。アプリに楽曲分析を選んだときだけ使う。選びは URL の ?cat= に入れる
+const CAT_APP = '楽曲分析';
+let catSel = '';
+const activeCat = app => (app === CAT_APP ? catSel : '');
+// タブの行を描く(アプリが分野を持たなければ隠す)。選びに合わせて URL の ?cat= も直す(画面は切り替えない)
+function drawCatTabs(cats, app, redraw) {
+  const el = $('#cat-row');
+  if (!el) return;
+  const names = cats && cats[app];
+  const base = location.hash.split('?')[0] || '#overview';
+  history.replaceState(null, '', base + (names && catSel ? '?cat=' + encodeURIComponent(catSel) : ''));
+  el.hidden = !names;
+  if (!names) return;
+  el.innerHTML = ['', ...names].map(n => `<button data-cat="${esc(n)}" class="${n === catSel ? 'on' : ''}">${esc(n || 'すべて')}</button>`).join('');
+  for (const b of el.querySelectorAll('button')) {
+    b.addEventListener('click', () => { catSel = b.dataset.cat; redraw(); });
+  }
+}
 
 function status(msg, err) {
   const f = $('#status');
@@ -63,6 +82,9 @@ async function showOverview() {
       <div class="counts">${FEATURE_STATES.map(k => `<span class="feat-count" data-state="${k}"><b>${a.counts[k]}</b>${k}</span>`).join('')}</div>
       <div class="bar">${bar}</div>
       <div class="muted small">工程表のタスク ${a.tasks.done} / ${a.tasks.total} 完了。${esc(a.updated)}</div>
+      ${a.categories ? `<div class="cat-counts" data-app="${esc(a.app)}"><span class="muted small">分野(未着手・作業中のタスク / 候補)</span>${a.categories.map(c =>
+        `<a href="#candidates?cat=${encodeURIComponent(c.name)}" data-cat="${esc(c.name)}">${esc(c.name)}<b>${c.tasks}</b>タスク<b>${c.candidates}</b>候補</a>`).join('')}
+        <span class="muted small" id="cat-other-only">分野が「その他」だけのタスク ${a.other_only} 件</span></div>` : ''}
       ${kv ? `<dl class="kv">${kv}</dl>` : '<div class="muted small">docs/README.md の状況の表に行がありません</div>'}
     </div>`;
   }).join('');
@@ -111,6 +133,7 @@ async function showCandidates() {
       <label>印・質問 <select id="f-mark">${MARK_FILTERS.map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join('')}</select></label>
       <span id="cand-count" class="muted"></span>
     </div>
+    <div id="cat-row" class="cattabs" hidden></div>
     <div id="tri-error" class="box err" hidden></div>
     <table class="grid" id="cand-table"><thead><tr><th>種類</th><th>アプリ</th><th>内容</th><th>出どころ</th><th>関連</th><th>印・質問</th><th>ID</th></tr></thead><tbody></tbody></table>`;
   $('#f-app').value = filt.app; $('#f-kind').value = filt.kind; $('#f-q').value = filt.q; $('#f-judge').checked = filt.judge;
@@ -138,7 +161,10 @@ function markOk(c) {
 
 function drawCandidates() {
   const q = filt.q.trim().toLowerCase();
+  drawCatTabs(candCache.categories, filt.app, drawCandidates);
+  const cat = activeCat(filt.app);
   const items = candCache.items.filter(c => (!filt.app || c.apps.includes(filt.app)) && (!filt.kind || c.kind === filt.kind)
+    && (!cat || c.cats.includes(cat))
     && (!filt.judge || c.judge) && markOk(c)
     && (!q || (c.text + ' ' + c.source.label + ' ' + (c.source.note || '') + ' ' + c.tasks.join(' ') + ' ' + c.id + ' '
       + triageText(c.triage)).toLowerCase().includes(q)));
@@ -280,6 +306,7 @@ async function showTasks(sel) {
         <label>分ける <select id="t-group"><option value="app">アプリ別</option><option value="state">状態別</option><option value="">分けない</option></select></label>
         <span id="task-count" class="muted"></span>
       </div>
+      <div id="cat-row" class="cattabs" hidden></div>
       <table class="grid" id="task-table"><thead><tr><th>ID</th><th>状態</th><th>アプリ</th><th>内容</th><th>依存</th><th>担当</th></tr></thead><tbody></tbody></table>
     </div>
     <div class="pane detail" id="task-detail"><div class="empty">行を選ぶと、工程表のその節(仕様・完了条件・作業記録)を出します。</div></div>`;
@@ -292,7 +319,10 @@ async function showTasks(sel) {
 }
 
 function drawTasks(sel) {
-  const rows = tasksCache.tasks.filter(t => (!taskFilt.app || t.apps.includes(taskFilt.app)) && (!taskFilt.state || t.state === taskFilt.state));
+  drawCatTabs(tasksCache.categories, taskFilt.app, () => drawTasks(sel));
+  const cat = activeCat(taskFilt.app);
+  const rows = tasksCache.tasks.filter(t => (!taskFilt.app || t.apps.includes(taskFilt.app)) && (!taskFilt.state || t.state === taskFilt.state)
+    && (!cat || t.cats.includes(cat)));
   $('#task-count').textContent = `${rows.length} / ${tasksCache.tasks.length} 件`;
   const groups = new Map();
   for (const t of rows) {
@@ -311,7 +341,10 @@ function drawTasks(sel) {
   $('#task-table tbody').innerHTML = order.map(k => (k ? `<tr><td colspan="6" class="groupname">${esc(k)}(${groups.get(k).length})</td></tr>` : '')
     + groups.get(k).map(row).join('')).join('');
   for (const tr of view.querySelectorAll('#task-table tr[data-id]')) {
-    tr.addEventListener('click', () => { history.replaceState(null, '', '#tasks/' + tr.dataset.id); showTask(tr.dataset.id); });
+    tr.addEventListener('click', () => {
+      history.replaceState(null, '', '#tasks/' + tr.dataset.id + (cat ? '?cat=' + encodeURIComponent(cat) : ''));
+      showTask(tr.dataset.id);
+    });
   }
 }
 
@@ -333,11 +366,12 @@ async function showMethods() {
   view.className = 'split';
   const apps = d.apps.map(a => a.app);
   if (!apps.includes(methodsApp)) methodsApp = '';
-  const blocks = d.apps.filter(a => !methodsApp || a.app === methodsApp).map(a => `
+  const cat = activeCat(methodsApp);
+  const blocks = d.apps.filter(a => !methodsApp || a.app === methodsApp).map(a => ({ a, ms: a.methods.filter(m => !cat || m.cats.includes(cat)) })).map(({ a, ms }) => `
     <h2>${esc(a.app)} <a class="small" href="${esc(docHref(a.path, a.anchor))}">${esc(a.path.replace('docs/', ''))} の 4</a>
-      <span class="muted small">手法 ${a.methods.length}</span></h2>
+      <span class="muted small">手法 ${ms.length}${ms.length !== a.methods.length ? ` / ${a.methods.length}` : ''}</span></h2>
     <div class="box md-body">${a.intro}
-      ${a.methods.map(m => `<section class="method"><h3 id="${esc(a.app + '-' + m.anchor)}">${m.title_html}</h3>${m.html}</section>`).join('') || '<p class="muted">評価の節はありません</p>'}
+      ${ms.map(m => `<section class="method"><h3 id="${esc(a.app + '-' + m.anchor)}">${m.title_html}</h3>${m.html}</section>`).join('') || '<p class="muted">評価の節はありません</p>'}
     </div>`).join('');
   const recs = d.test_records.map(r => `<tr class="${methodsApp && r.apps.includes(methodsApp) ? 'cur' : ''}">
     <td class="mono">${esc(r.date)}</td><td>${esc(r.target)}</td><td>${esc(r.what)}</td><td>${esc(r.fixed)}</td></tr>`).join('');
@@ -345,6 +379,7 @@ async function showMethods() {
     <div class="pane list" style="flex:1.6">
       <div class="filters"><label>アプリ <select id="m-app"><option value="">すべて</option>${apps.map(a => `<option>${esc(a)}</option>`).join('')}</select></label>
         <span class="muted small">概要(docs/*/overview.md)の「4. 主な手法と評価」を手法ごとに並べる</span></div>
+      <div id="cat-row" class="cattabs" hidden></div>
       ${blocks}
     </div>
     <div class="pane detail">
@@ -352,6 +387,7 @@ async function showMethods() {
       <table class="grid recs" id="test-records"><thead><tr><th>日付</th><th>対象</th><th>何をしたか</th><th>見た後に直したか</th></tr></thead><tbody>${recs}</tbody></table>
     </div>`;
   $('#m-app').value = methodsApp;
+  drawCatTabs(d.categories, methodsApp, showMethods);
   $('#m-app').addEventListener('change', e => { methodsApp = e.target.value; showMethods(); });
 }
 
@@ -369,6 +405,7 @@ async function showChecks() {
     '節のないタスク': '工程表の表にあるのに節がない(未着手・保留は印だけ)',
     '表にないタスク': '工程表に節があるのに表にない',
     '完了条件': '完了のタスクの完了条件に印のない項目がある',
+    '分野分け': 'categories.md の工程表にないタスク・ない文書、どの分野にもない楽曲分析のタスク',
   };
   const all = Object.keys(desc);
   view.innerHTML = `
@@ -426,7 +463,14 @@ async function showDoc(path, anchor) {
 
 // ---- 切り替え ----
 async function route() {
-  const h = decodeURIComponent(location.hash.slice(1)) || 'overview';
+  let h = decodeURIComponent(location.hash.slice(1)) || 'overview';
+  let cat = '';
+  if (!h.startsWith('doc/') && h.includes('?')) {   // 後ろの ?cat=分野(文書の見出しには付けない)
+    cat = new URLSearchParams(h.slice(h.indexOf('?') + 1)).get('cat') || '';
+    h = h.slice(0, h.indexOf('?'));
+  }
+  catSel = cat;
+  if (cat) filt.app = taskFilt.app = methodsApp = CAT_APP;   // 分野のタブは楽曲分析のときだけ
   const [name, ...rest] = h.split('/');
   for (const a of document.querySelectorAll('#nav a')) a.classList.toggle('active', a.dataset.view === name);
   if (name !== 'doc') docsBodyReset();

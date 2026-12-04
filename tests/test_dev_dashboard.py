@@ -380,3 +380,63 @@ def _copy_docs(tmp_path):
     for f in ('CLAUDE.md', 'README.md'):
         shutil.copy(os.path.join(ROOT, f), root / f)
     return str(root)
+
+
+# ---- 分野分け(T57。docs/development/categories.md) ----
+
+def test_分野の定義の読み取り():
+    plan = sources.plan(ROOT)
+    order = [t['id'] for t in plan['tasks']]
+    c = sources.categories(ROOT, order)['apps']
+    rows = {r['name']: r for r in c['楽曲分析']}
+    assert list(rows) == ['和声', '終止', '句', 'IDyOM', 'その他']
+    assert {'T31', 'T53', 'T55'} <= set(rows['和声']['tasks'])
+    assert {'T47', 'T49', 'T50', 'T52', 'T54'} <= set(rows['IDyOM']['tasks'])   # T47〜T52 は工程表の並びで広がる
+    assert 'score_analysis/chord_methods.md' in rows['和声']['docs'] and 'score_analysis/idyom.md' in rows['IDyOM']['docs']
+    assert {'ローマ数字', 'harmonic_analysis'} <= set(rows['和声']['words']) and 'PAC' in rows['終止']['words']
+    assert rows['その他']['docs'] == [] and rows['その他']['words'] == []
+
+
+def test_分野の当てはめ():
+    app = dashboard.Dashboard(ROOT)
+    defs = app.cat_defs()
+    cl = app.classify
+    assert cl(defs, ['楽曲分析'], ['T31']) == ['和声', '終止']                      # 複数の分野に入る
+    assert cl(defs, ['楽曲分析'], ['T44']) == ['その他'] and cl(defs, ['楽曲分析'], ['T999']) == ['その他']
+    assert cl(defs, ['楽曲分析'], [], [], 'IDyOM のサプライズ') == ['IDyOM']        # 言葉
+    assert cl(defs, ['楽曲分析'], [], ['score_analysis/phrase_estimation.md']) == ['句']   # 文書
+    assert cl(defs, ['採譜'], ['T31']) == [] and cl(defs, ['演奏の分析'], ['T31'], [], '和声') == []   # 楽曲分析以外は空
+    # API: 候補・タスク・手法に cats、アプリごとの分野の一覧
+    cands = app.candidates()
+    assert cands['categories'] == {'楽曲分析': ['和声', '終止', '句', 'IDyOM', 'その他']}
+    assert all(isinstance(c['cats'], list) for c in cands['items'])
+    assert all(c['cats'] for c in cands['items'] if '楽曲分析' in c['apps'])
+    assert all(c['cats'] == [] for c in cands['items'] if '楽曲分析' not in c['apps'])
+    tasks = {t['id']: t for t in app.tasks()['tasks']}
+    assert tasks['T31']['cats'] == ['和声', '終止'] and tasks['T41']['cats'] == ['その他'] and tasks['T45']['cats'] == []
+    assert tasks['T30']['cats'] == ['その他']   # 楽曲分析・演奏の分析
+    ms = {m['title'][:3]: m for a in app.methods()['apps'] for m in a['methods'] if a['app'] == '楽曲分析'}
+    assert ms['4.3']['cats'] == ['終止'] and ms['4.4']['cats'] == ['句']
+    assert all(m['cats'] == [] for a in app.methods()['apps'] if a['app'] != '楽曲分析' for m in a['methods'])
+    # 全体の画面: 楽曲分析の欄に分野ごとの数
+    ov = {a['app']: a for a in app.overview()['apps']}
+    cats = {c['name']: c for c in ov['楽曲分析']['categories']}
+    assert list(cats) == ['和声', '終止', '句', 'IDyOM', 'その他'] and cats['和声']['candidates'] > 0
+    assert ov['採譜']['categories'] is None and 'other_only' in ov['楽曲分析']
+
+
+def test_分野分けの食い違いの検査(tmp_path):
+    msgs = [c['message'] for c in dashboard.Dashboard(ROOT).checks()['items'] if c['kind'] == '分野分け']
+    assert any('chord_methods.md' in m for m in msgs) or os.path.exists(os.path.join(ROOT, 'docs/score_analysis/chord_methods.md'))
+    root = _copy_docs(tmp_path)
+    p = os.path.join(root, 'docs', 'development', 'categories.md')
+    text = open(p, encoding='utf-8').read().replace('T30・T38・T39・', 'T30・T98・T38・')   # T98 は工程表にない、T39 はどの分野にもない
+    open(p, 'w', encoding='utf-8').write(text)
+    items = [c for c in dashboard.Dashboard(root).checks()['items'] if c['kind'] == '分野分け']
+    assert any('T98' in c['message'] and '工程表にない' in c['message'] for c in items)
+    assert any('T39' in c['message'] and 'どの分野にもない' in c['message'] for c in items)
+    assert all(c['level'] == 'info' for c in items)
+    # 定義のファイルがなくても動く(分野は空)
+    os.remove(p)
+    app = dashboard.Dashboard(root)
+    assert app.candidates()['categories'] == {} and all(c['cats'] == [] for c in app.candidates()['items'])

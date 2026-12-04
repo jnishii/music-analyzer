@@ -59,6 +59,45 @@ class Dashboard:
     def overviews(self):
         return sources.overviews(self.root)
 
+    # ---- 分野(docs/development/categories.md。T57) ----
+    def cat_defs(self, order=None):
+        if order is None:
+            order = [t['id'] for t in self.plan()['tasks']]
+        return sources.categories(self.root, order)['apps']
+
+    @staticmethod
+    def cat_names(defs):
+        """画面の分野のタブ(アプリ名 -> 分野の名前)。「その他」は表になくても最後に足す"""
+        out = {}
+        for app, rows in defs.items():
+            names = [r['name'] for r in rows if r['name'] != sources.OTHER]
+            out[app] = names + [sources.OTHER]
+        return out
+
+    @staticmethod
+    def classify(defs, apps, tasks=(), docs=(), text=''):
+        """タスクの ID・出どころの文書(docs/ からの相対)・言葉で分野を決める。複数に入ってよい。
+        分野の定義のあるアプリでなければ []、どれにも当たらなければ ['その他']"""
+        out = []
+        for app in apps:
+            rows = defs.get(app)
+            if rows is None:
+                continue
+            hit = [r['name'] for r in rows if r['name'] != sources.OTHER
+                   and (set(tasks) & set(r['tasks']) or set(docs) & set(r['docs']) or any(w in text for w in r['words']))]
+            for n in hit or [sources.OTHER]:
+                if n not in out:
+                    out.append(n)
+        return out
+
+    def classify_candidate(self, defs, c):
+        """候補の分野。タスクの候補は ID だけ、ほかは タスク・出どころの文書・本文と出どころの言葉"""
+        if c['kind'] == 'タスク':
+            return self.classify(defs, c['apps'], tasks=[c['source'].get('task')])
+        path = c['source'].get('path') or ''
+        docs = [path[len('docs/'):]] if path.startswith('docs/') else []
+        return self.classify(defs, c['apps'], c['tasks'], docs, c['text'] + ' ' + c['source'].get('label', ''))
+
     # ---- 1. 全体 ----
     def overview(self):
         p, ovs = self.plan(), self.overviews()
@@ -76,6 +115,20 @@ class Dashboard:
                              status={k: markdown.inline(v) for k, v in row['cells'].items()} if row else None,
                              tasks=dict(done=sum(t['state'].startswith('完了') for t in tasks), total=len(tasks))))
         done = [t for t in p['tasks'] if t['state'].startswith('完了')]
+        defs = self.cat_defs([t['id'] for t in p['tasks']])
+        names = self.cat_names(defs)
+        cands = [c for c in self.candidate_items() if c['kind'] != 'タスク']   # タスクの候補はタスクの数に入れる
+        task_cats = {t['id']: self.classify(defs, t['apps'], [t['id']]) for t in p['tasks']}
+        for a in apps:
+            if a['app'] not in names:
+                a['categories'] = None
+                continue
+            a['categories'] = [dict(name=n,
+                                    tasks=sum(1 for t in p['tasks'] if a['app'] in t['apps'] and t['state'] in ('未着手', '作業中')
+                                              and n in task_cats[t['id']]),
+                                    candidates=sum(1 for c in cands if a['app'] in c['apps'] and n in c['cats']))
+                               for n in names[a['app']]]
+            a['other_only'] = sum(1 for t in p['tasks'] if a['app'] in t['apps'] and task_cats[t['id']] == [sources.OTHER])
         try:
             data, _ = triage_file.load(self.triage_path)
             tri = triage_file.summary(data, {c['id'] for c in self.candidate_items()})
@@ -117,7 +170,12 @@ class Dashboard:
                             source=dict(path=path, anchor=None, label=snap.get('source') or '(出どころ不明)'),
                             tasks=sources.task_refs(text), judge=False, orphan=True,
                             html=markdown.inline(text, link), note_html='', triage=_triage_view(e, None, alink)))
+        defs = self.cat_defs()
+        for c in out:
+            if 'cats' not in c:   # 元の候補が見つからない印は、印を付けたときの写しの本文で
+                c['cats'] = self.classify_candidate(defs, c)
         return dict(items=out, apps=sources.APPS, kinds=KINDS, judge_words=JUDGE_WORDS, marks=triage_file.MARKS,
+                    categories=self.cat_names(defs),
                     triage=dict(path=triage_file.PATH, mtime=mtime, error=error,
                                 summary=triage_file.summary(data, ids)))
 
@@ -179,6 +237,9 @@ class Dashboard:
                                             label=f'plan.md 進み具合の表 {t["id"]}({t["state"]})', line=t['line'], task=t['id']),
                                 tasks=[t['id']] + [x for x in sources.task_refs(t['deps'], order) if x != t['id']],
                                 judge=needs_judgement(text)))
+        defs = self.cat_defs(order)
+        for c in out:
+            c['cats'] = self.classify_candidate(defs, c)
         seen = {}
         for c in out:   # 同じ ID(同じ出どころの同じ書き出し)は -2, -3 を付けて分ける
             k = c['id']
@@ -190,15 +251,17 @@ class Dashboard:
     # ---- 3. タスク ----
     def tasks(self):
         p = self.plan()
+        defs = self.cat_defs([t['id'] for t in p['tasks']])
         rows = []
         for t in p['tasks']:
             s = p['sections'].get(t['id'])
-            rows.append(dict(t, section=bool(s), checks=s['checks'] if s else None, leftovers=len(s['leftovers']) if s else 0))
+            rows.append(dict(t, section=bool(s), checks=s['checks'] if s else None, leftovers=len(s['leftovers']) if s else 0,
+                             cats=self.classify(defs, t['apps'], [t['id']])))
         states = []
         for t in rows:
             if t['state'] not in states:
                 states.append(t['state'])
-        return dict(tasks=rows, apps=sources.APPS, states=states, path=p['path'])
+        return dict(tasks=rows, apps=sources.APPS, states=states, path=p['path'], categories=self.cat_names(defs))
 
     def task(self, tid):
         p = self.plan()
@@ -213,19 +276,26 @@ class Dashboard:
     # ---- 4. 手法と評価 ----
     def methods(self):
         out = []
+        defs = self.cat_defs()
         for o in self.overviews():
             sec = o['sections'].get(4)
             items = []
             for e in o['evals']:
+                # 分野は見出しの言葉、決まらなければ節の中のリンク先の文書(docs/ からの相対)で決める
+                docs = [r[len('docs/'):] for k, r, _ in (sources.resolve(o['path'], t) for _, t in sources.links(e['text']))
+                        if k == 'file' and r.startswith('docs/')]
+                cats = self.classify(defs, [o['app']], sources.task_refs(e['title']), (), e['title'])
+                if cats == [sources.OTHER]:   # 見出しだけで決まらなければ、リンク先の文書で
+                    cats = self.classify(defs, [o['app']], (), docs, '')
                 items.append(dict(title=e['title'], title_html=markdown.inline(e['title']), anchor=e['anchor'],
                                   html=self.render(e['text'], o['path']),
-                                  tables=len(e['tables'])))
+                                  tables=len(e['tables']), cats=cats))
             out.append(dict(app=o['app'], path=o['path'], title=o['title'], anchor=sec['anchor'] if sec else None,
                             intro=self.render(_intro(sec['text']) if sec else '', o['path']), methods=items))
         recs = sources.test_records(self.root)
         for r in recs:
             r['apps'] = _record_apps(r['target'])
-        return dict(apps=out, test_records=recs, policy=sources.POLICY)
+        return dict(apps=out, test_records=recs, policy=sources.POLICY, categories=self.cat_names(defs))
 
     # ---- 5. 食い違いの検査 ----
     def checks(self):
@@ -295,6 +365,21 @@ class Dashboard:
             elif state[tid].startswith('完了') and s['checks']['todo']:
                 add('完了条件', 'warn', f'{tid} は完了だが、完了条件に印のない項目が {s["checks"]["todo"]} つある',
                     p['path'], s['line'], s['anchor'])
+        # 分野の定義(categories.md): 工程表にないタスク・ない文書、どの分野の表にもないタスク(その他になる)
+        for app, rows in self.cat_defs(order).items():
+            listed = set()
+            for r in rows:
+                listed.update(r['tasks'])
+                for t in r['tasks']:
+                    if t not in state:
+                        add('分野分け', 'info', f'{sources.CATEGORIES} の {app}「{r["name"]}」のタスク {t} が工程表にない', sources.CATEGORIES, r['line'])
+                for d in r['docs']:
+                    if not os.path.isfile(os.path.join(self.root, 'docs', d)):
+                        add('分野分け', 'info', f'{sources.CATEGORIES} の {app}「{r["name"]}」の文書 docs/{d} がまだない', sources.CATEGORIES, r['line'])
+            for t in p['tasks']:
+                if app in t['apps'] and t['id'] not in listed:
+                    add('分野分け', 'info', f'{app}のタスク {t["id"]} は {sources.CATEGORIES} のどの分野にもない(「その他」として扱う)',
+                        sources.CATEGORIES, None)
         return dict(items=out, counts={k: sum(1 for c in out if c['level'] == k) for k in ('warn', 'info')})
 
     # ---- 6. 文書を読む ----
