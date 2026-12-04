@@ -1570,9 +1570,25 @@ SCRIPT_DIRS に dev_dashboard / scripts/dev を足す)。起動 scripts/dev/dev_
 - 手順と環境は docs/score_analysis/harmonic_analysis.md に書く
 
 完了条件
-- [ ] BCMCL の再現の結果
+- [x] BCMCL の再現の結果
 - [ ] 数字付き低音なしの道の比較と、どれを使うかの判断(ユーザーに確かめる)
 - [ ] PEDB のバッハの 5 曲の和音名が楽曲分析アプリで見られる
+
+作業記録
+- 2026-12-04 手順 1・2(Opus、コミットは下の取り込み)。専用の環境 /Users/jun/git/8-Claude/harmonic_analysis-env(Python 3.8 + music21 5.1.0。numpy 1.21・matplotlib 3.5・scipy 1.7.3・pandas 1.4 は
+  Apple Silicon で入る最も古い版にずらした)と、学習用の /Users/jun/git/8-Claude/harmonic_analysis-env-ml(Python 3.12 + numpy・scikit-learn)。scripts/score/harmonic_analysis/ の 6 本
+  (作業用のコピー・規則を動かす・切り口・学習・数字の書き戻し・比べる)。harmonic_analysis のコードは作業用のコピーから読み、リポジトリに写さない
+- 再現: Algorithm A〜D の出力が BCMCL v1.0 と完全に一致(123 曲、切り口 A 9,331・B〜D 9,617、MusicXML の歌詞も一致。D で和音名が 2 つ以上の切り口 471 は論文の Table 1 と同じ)。1 つの算法に約 9 分
+- 数字付き低音なしの道(正解は BCMCL の D、9,617 切り口。根音 / 三和音 / 完全一致): (a) Algorithm E 85.8 / 83.4 / 74.8%、(b') 直接の DNN の作り直し 88.9 / 87.0 / 83.8%、
+  (c') 数字の推定 DNN の作り直し -> D 89.3 / 87.7 / 84.8%(参考: バッハの数字を同じ書き戻しに通すと 97.4%)。(b')(c') は scikit-learn の多層パーセプトロンで、
+  旋律の類似度と a/b の版でまとめた 72 組の 10 分割の交差検証。(c') の数字の推定は省ける数字を除いた一致 85.9%(論文 85.9±0.6%)。E は数字付き低音を使わないことを確かめた
+- 同梱の TF1 のモデル(b)は未実行: uv で x86_64 の Python 3.7 が作れない。動かしても BCMCL の約 93 曲が学習に入っていて比べる意味が小さい。(c) を元のコードで学習し直すのはしない
+- 判断: .gitignore の harmonic_analysis を /harmonic_analysis に(scripts/score/harmonic_analysis/ まで無視していた)。元のコードの align の最後の統計の 0 での割り算は無視した(必要なファイルは書き終えている)。
+  (b') の入力は論文の PC12MOW1 に低音の音高クラスを足し、12 の調に移して増やした
+- 勧め(ユーザーの判断待ち): (b') を主に、(a) を物差しに。掛留の扱いや数字での説明が欲しいときは (c') を足す。手順 3 の下調べ(PEDB の声部の番号が曲ごとに違う・2 声の切り口は 1〜2 音・
+  前奏曲は半小節でまとめる必要)は docs/score_analysis/harmonic_analysis.md
+- 残した問題: (c') の書き戻しで約 2.6% を失う。組分けは自動の判定で人は確かめていない。手順 4 で (b') を score_analysis に入れる方法(scikit-learn を依存に足すか、重みを numpy で読むか)を決める
+
 
 ## T54 PEDB のバッハの曲の IDyOM の解析
 
