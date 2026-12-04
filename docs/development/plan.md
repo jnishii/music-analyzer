@@ -1575,7 +1575,7 @@ SCRIPT_DIRS に dev_dashboard / scripts/dev を足す)。起動 scripts/dev/dev_
 - [ ] PEDB のバッハの 5 曲の和音名が楽曲分析アプリで見られる
 
 作業記録
-- 2026-12-04 手順 1・2(Opus、コミットは下の取り込み)。専用の環境 /Users/jun/git/8-Claude/harmonic_analysis-env(Python 3.8 + music21 5.1.0。numpy 1.21・matplotlib 3.5・scipy 1.7.3・pandas 1.4 は
+- 2026-12-04 手順 1・2(Opus、9fa8139)。専用の環境 /Users/jun/git/8-Claude/harmonic_analysis-env(Python 3.8 + music21 5.1.0。numpy 1.21・matplotlib 3.5・scipy 1.7.3・pandas 1.4 は
   Apple Silicon で入る最も古い版にずらした)と、学習用の /Users/jun/git/8-Claude/harmonic_analysis-env-ml(Python 3.12 + numpy・scikit-learn)。scripts/score/harmonic_analysis/ の 6 本
   (作業用のコピー・規則を動かす・切り口・学習・数字の書き戻し・比べる)。harmonic_analysis のコードは作業用のコピーから読み、リポジトリに写さない
 - 再現: Algorithm A〜D の出力が BCMCL v1.0 と完全に一致(123 曲、切り口 A 9,331・B〜D 9,617、MusicXML の歌詞も一致。D で和音名が 2 つ以上の切り口 471 は論文の Table 1 と同じ)。1 つの算法に約 9 分
