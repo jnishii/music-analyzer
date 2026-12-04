@@ -1,0 +1,67 @@
+"""harmonic_analysis(T53)を動かすための作業用のコピーを作る
+
+harmonic_analysis(https://github.com/juyaolongpaul/harmonic_analysis、GPL-3)のスクリプトは作業のフォルダからの相対パスに
+書き(suspension.txt、Bach_chorale_FB/FB_source/translated_midi/、musicXML_master/BCMCL/ など)、入力のフォルダにも
+中間のファイル(*_lyric.xml など)を書く。元の clone を書き換えないように、必要な物だけを作業のフォルダに写す。
+GPL のコードはこのリポジトリには入れない(写す先はリポジトリの外。既定は使う人が --work で指す)。
+
+標準ライブラリだけで動く(リポジトリの .venv でも、専用の環境でもよい)。
+
+使い方:
+    python scripts/score/harmonic_analysis/prepare_work.py --work <作業のフォルダ> [--src <clone>] [--force]
+"""
+
+import argparse
+import os
+import shutil
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[3]
+# 写さないもの(大きい・使わない)。genos-corpus は学習用の別の曲集
+IGNORE = shutil.ignore_patterns('.git', 'genos-corpus', 'Github_Page', '_includes', '_layouts',
+                                '__pycache__', '*.pyc', '*.mscx', 'translated_kern', 'translated_mei',
+                                'FB_encoding_and_translation_experiment')
+
+
+def default_src():
+    env = os.environ.get('HARMONIC_ANALYSIS_DIR')
+    if env:
+        return Path(env)
+    return REPO / 'harmonic_analysis'
+
+
+def main():
+    ap = argparse.ArgumentParser(description='harmonic_analysis の作業用のコピーを作る')
+    ap.add_argument('--src', type=Path, default=None, help='harmonic_analysis の clone(既定: 環境変数 HARMONIC_ANALYSIS_DIR か リポジトリ直下の harmonic_analysis)')
+    ap.add_argument('--work', type=Path, required=True, help='作業のフォルダ(リポジトリの外)')
+    ap.add_argument('--force', action='store_true', help='作業のフォルダがあれば消して作り直す')
+    args = ap.parse_args()
+
+    src = (args.src or default_src()).resolve()
+    work = args.work.resolve()
+    if not (src / 'FB2lyrics.py').exists():
+        sys.exit(f'harmonic_analysis が見つからない: {src}')
+    if not (src / 'Bach_chorale_FB' / 'FB_source' / 'musicXML_master').is_dir():
+        sys.exit('サブモジュール Bach_chorale_FB がない(git submodule update --init)')
+    if work == REPO or REPO in work.parents:
+        sys.exit('作業のフォルダはリポジトリの外に置く(GPL のコードを混ぜないため)')
+    if work.exists():
+        if not args.force:
+            sys.exit(f'作業のフォルダがすでにある: {work}(作り直すなら --force)')
+        shutil.rmtree(work)
+    shutil.copytree(src, work, ignore=IGNORE, symlinks=False)
+    # 入力のフォルダは .musicxml だけ(元の clone で中間のファイルが作られていても写さない)
+    mx = work / 'Bach_chorale_FB' / 'FB_source' / 'musicXML_master'
+    for p in mx.iterdir():
+        if p.is_dir() or not p.name.endswith('_FB.musicxml'):
+            if p.is_dir():
+                shutil.rmtree(p)
+            else:
+                p.unlink()
+    n = len(list(mx.glob('*_FB.musicxml')))
+    print(f'作業用のコピー: {work}(BCFB の楽譜 {n} 曲)')
+
+
+if __name__ == '__main__':
+    main()

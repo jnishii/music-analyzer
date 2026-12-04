@@ -43,6 +43,7 @@
 | [phrase_estimation.md](score_analysis/phrase_estimation.md) | 自作の句の境界の推定方法の説明(手がかり・重み・動的計画法・既知の誤り) |
 | [methods.md](score_analysis/methods.md) | 既存手法の調査(比較表・推奨、T34)、手法を比べる仕組み、物差しの手法 LBDM と music21(T37) |
 | [idyom.md](score_analysis/idyom.md) | IDyOM(予期の統計モデル)の入れ方・動かし方と動作の確認(T47): 単旋律・和声・和音名の取り込みと解析、入力の形の結論、かかる時間 |
+| [harmonic_analysis.md](score_analysis/harmonic_analysis.md) | Ju らの harmonic_analysis(数字付き低音から和音名)の環境・BCMCL の再現・数字付き低音なしの道((a) Algorithm E、(b') 直接の DNN、(c') 数字の推定 -> 規則)の比較(T53) |
 
 ## performance/ 演奏の分析(楽譜と演奏の対比)
 
