@@ -209,8 +209,7 @@ def to_harmony(tpqn, measures, labels, phrases, origin=None):
                          beat=(x['start'] - m['start']) / tpqn + 1, key=x['key'], roman=x['roman'], function=x['function'],
                          cadence=x['cadence'], chord=(x['root'], x['type']), bass=x['bass'], label=x['label']))
     bounds = sorted(phrases)
-    segs = harmony._split_at_phrases(segs, bounds, measures, tpqn)
-    h = harmony.Harmony(tpqn, segs, source='expert', phrases=bounds or None)
+    h = harmony.Harmony(tpqn, segs, source='expert', phrases=bounds or None, measures=measures)   # 句の頭で和音を分けない(T56)
     h.expert = origin
     return h
 

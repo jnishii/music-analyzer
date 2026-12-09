@@ -421,30 +421,6 @@ def _cadence_cues(cands):
 
 
 
-def _split_at_phrases(segs, bounds, measures, tpqn):
-    """句の頭が区間の途中にあれば、そこで区間を 2 つに分ける(ファイルの行で句の頭を表せるように)。印 phrase を付ける"""
-    mst = np.array([m['start'] for m in measures])
-    out = []
-    bs = sorted(bounds)
-    k = 0
-    for s in segs:
-        s = dict(s, phrase=False)
-        while k < len(bs) and bs[k] < s['start']:
-            k += 1
-        while k < len(bs) and bs[k] < s['end']:
-            t = bs[k]
-            k += 1
-            if t == s['start']:
-                s['phrase'] = True
-                continue
-            m = measures[max(0, int(np.searchsorted(mst, t, 'right')) - 1)]
-            first = dict(s, end=t)
-            s = dict(s, start=t, bar=m['number'], beat=(t - m['start']) / tpqn + 1, cadence='', strength=0, phrase=True)
-            out.append(first)
-        out.append(s)
-    return out
-
-
 def analyze_score(tpqn, notes, measures, p=P):
     """自動分析。notes: musicxml.read の音符の辞書の値(装飾音は除く)、measures: musicxml.read の小節"""
     notes = [n for n in notes if n.get('kind', 'chord') == 'chord' and n['pitch'] is not None]
@@ -501,8 +477,8 @@ def analyze_score(tpqn, notes, measures, p=P):
         _select_t31(segs, cands)
     for s in segs:
         s.pop('_lab')
-    segs = _split_at_phrases(segs, bounds, measures, tpqn)
-    h = Harmony(tpqn, segs, phrases=bounds)
+    # 句の頭は和音の区切りとは別に持つ(T56。以前は句の頭で和音を分けていた)
+    h = Harmony(tpqn, segs, phrases=bounds, measures=measures)
     h.cadence_candidates = cands   # 確認用(終止の候補)
     return h
 

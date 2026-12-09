@@ -4,8 +4,9 @@
       ブラウザで http://127.0.0.1:8767/ を開く
 
 楽譜: PEDB の楽譜(演奏フォルダの *.xml。同じファイル名は 1 つにまとめる)か、--dir から選ぶ MusicXML(.xml / .musicxml / .mxl)
-画面: ページの楽譜(Verovio)に、調・ローマ数字・機能の色・終止・句の頭を重ねる。推定を切り替え、2 つを比べる。楽譜の音を合成音で鳴らす。
-      帯の上で直すと、楽譜ごとの分析の TSV(<analysis>/<楽譜名>.harmony.tsv)に人が直したファイルとして書く(POST /api/analysis。T41)
+画面: ページの楽譜(Verovio)に、和音(ローマ数字・機能の色)・調・終止・句の頭の帯を重ねる。推定を切り替え、2 つを比べる。楽譜の音を合成音で鳴らす。
+      帯の上で直すと、楽譜ごとの分析の TSV(<analysis>/<楽譜名>.harmony.tsv)に人が直したファイルとして書く(POST /api/analysis。T41)。
+      タブ(T56): (a) 和声(和音・調・終止)、(b) 句(句の頭・旋律の線)、(c) IDyOM(骨組み。結果は <analysis>/idyom/、GET /api/idyom)
 安全の約束は annotator・viewer と同じ: Host ヘッダが localhost・IP 以外の要求は 403(music_io/webutil.py)。
 書くのは分析の TSV だけ。music_io/files.py の上書きしない書き込みを使う(確かめが要るときは 409、前のものは .bak)
 依存: music_io と score_analysis だけ(採譜・演奏の分析のコードは使わない)。描画に verovio
@@ -45,12 +46,13 @@ def render_svg(data, options=None):
 
 
 class App:
-    def __init__(self, data=None, dir=None, analysis_dir=None, methods_dir=None, expert_dir=None, evaluate=None):
+    def __init__(self, data=None, dir=None, analysis_dir=None, methods_dir=None, expert_dir=None, evaluate=None, idyom_dir=None):
         self.root = pedb.data_dir(data)
         self.dir = os.path.abspath(os.path.expanduser(dir or os.getcwd()))
         self.analysis_dir = os.path.abspath(analysis_dir or harmony.DEFAULT_DIR)
         self.methods_dir = os.path.abspath(methods_dir or os.path.join(self.analysis_dir, 'methods'))
         self.expert_dir = expert_dir
+        self.idyom_dir = os.path.abspath(idyom_dir or os.path.join(self.analysis_dir, 'idyom'))   # IDyOM の結果(T49・T54。T56 は有無だけ)
         self.evaluate = evaluate   # 手法ごとの精度(注釈のある曲)。(楽譜, [{id, label, h, missing}]) -> 表。None なら出さない
         self.svg_cache = {}
 
@@ -128,9 +130,13 @@ class App:
             self.svg_cache = {key: dict(svg=svg, seconds=round(time.time() - t0, 2))}   # 直近の 1 つだけ持つ
         return dict(self.svg_cache[key], score=os.path.basename(xml), path=xml)
 
-    def analysis(self, score, source=None, compare=None):
+    def analysis(self, score, source=None, compare=None, psource=None, pcompare=None):
         xml = self.xml_path(score)
-        return dict(analysis.get(xml, source, compare, *self.dirs()), path=xml)
+        return dict(analysis.get(xml, source, compare, *self.dirs(), psid=psource, pcompare=pcompare), path=xml)
+
+    def idyom(self, score):
+        """IDyOM のタブ(T56 は骨組み): 結果のファイルの有無。なければ「まだ解析していない」"""
+        return analysis.idyom(self.xml_path(score), self.idyom_dir)
 
     def save(self, score, body):
         """画面の修正を楽譜ごとの分析の TSV に書く(analysis.save)。返すのは書いた後の画面の中身"""
@@ -189,7 +195,10 @@ def make_handler(app, extra_hosts=()):
                 if u.path == '/api/render':
                     return self._send(200, app.render(q.get('score', '')))
                 if u.path == '/api/analysis':
-                    return self._send(200, app.analysis(q.get('score', ''), q.get('source'), q.get('compare')))
+                    return self._send(200, app.analysis(q.get('score', ''), q.get('source'), q.get('compare'),
+                                                        q.get('psource'), q.get('pcompare')))
+                if u.path == '/api/idyom':
+                    return self._send(200, app.idyom(q.get('score', '')))
                 if u.path == '/api/accuracy':
                     return self._send(200, app.accuracy(q.get('score', '')))
                 if u.path.startswith('/api/'):

@@ -152,21 +152,27 @@ def test_edited_file_takes_priority(xml, tmp_path):
     harmony.write(h, path)
 
     # 人が直す: 8 小節目の半終止を消し、3 小節目を V に、関数を空に。7 小節目 3 拍目に行を足す(和音はそのまま、終止だけ)。
-    # 9 小節目の句の頭を消し、11 小節目の頭に句の頭だけの行を足す
+    # 句の頭の表(形式 2。T56)から 9 小節目の句の頭を消し、11 小節目の頭の句の頭を足す(和音は分かれない)
     lines = open(path, encoding='utf-8').read().splitlines()
-    out = []
+    out, table = [], None
     for line in lines:
         c = line.split('\t')
-        if c[0] == '3' and c[1] == '1':
-            c[4], c[5] = 'V', ''
-        if c[0] == '8' and c[1] == '1':
-            c[6] = ''
-        if c[0] == '9' and c[1] == '1':
-            assert c[7] == '{'
-            c[7] = ''
+        if not line.startswith('#') and c[0] == 'bar':
+            table = 'phrase' if 'phrase' in c else 'chord'
+            out.append(line)
+            if table == 'phrase':
+                out.append('\t'.join(['11', '1', '', '{']))
+            continue
+        if table == 'phrase' and c[0] == '9' and c[1] == '1':
+            continue
+        if table == 'chord':
+            assert len(c) == 9
+            if c[0] == '3' and c[1] == '1':
+                c[4], c[5] = 'V', ''
+            if c[0] == '8' and c[1] == '1':
+                c[6] = ''
         out.append('\t'.join(c))
-    out.append('\t'.join(['7', '3', '', '', '', '', 'HC', '', '']))
-    out.append('\t'.join(['11', '1', '', '', '', '', '', '{']))
+    out.append('\t'.join(['7', '3', '', '', '', '', 'HC', '', '']))   # ファイルの終わりに足した行は和音の表に入る
     with open(path, 'w', encoding='utf-8') as f:
         f.write('\n'.join(out) + '\n')
     assert harmony.is_edited(path)
@@ -179,7 +185,7 @@ def test_edited_file_takes_priority(xml, tmp_path):
     assert s['cadence'] == 'HC' and s['roman'] == 'ii' and harmony.key_name(*s['key']) == 'C'
     assert (26.0, 'HC') in e.cadences() and (28.0, 'HC') not in e.cadences()
     assert e.phrase_starts() == [0, 16, 40, 48, 84] and e.phrase_source == 'edited'
-    assert _at(e, 11)['roman'] == 'V7'   # 句の頭だけの行は、前の行の和音を引き継ぐ
+    assert _at(e, 11)['roman'] == 'V7' and len(e.segs) == len(h.segs) + 1   # 句の頭を足しても和音は分かれない
     # 自動分析の既定の場所(out_dir)からも読む
     assert harmony.load_or_analyze(xml, out_dir=str(tmp_path / 'out')).source == 'edited'
 
@@ -191,12 +197,12 @@ def test_edited_file_takes_priority(xml, tmp_path):
 
 
 def test_old_file_without_phrase_column(xml, tmp_path):
-    """T31 の形(phrase の列がない)のファイルも読める。句は自動分析のものを使う"""
+    """T31 の形(phrase の列も句の頭の表もない)のファイルも読める。句は自動分析のものを使う"""
     h = harmony.analyze(xml)
     lines = harmony.to_text(h).splitlines()
     body = [line for line in lines if not line.startswith('#')]
-    col = body[0].split('\t').index('phrase')
-    old_body = '\n'.join('\t'.join(c for i, c in enumerate(line.split('\t')) if i != col) for line in body) + '\n'
+    k = next(i for i, line in enumerate(body) if 'key' in line.split('\t'))
+    old_body = '\n'.join(body[k:]) + '\n'   # 和音の表だけ
     path = str(tmp_path / 'piece.harmony.tsv')
     with open(path, 'w', encoding='utf-8') as f:
         f.write('# 古い形\n' + f'# auto-sha1: {harmony._sha1(old_body)}\n' + old_body)
@@ -210,6 +216,36 @@ def test_old_file_without_phrase_column(xml, tmp_path):
     # 自動の出力のままの古いファイルは、新しい形で書き直せる
     harmony.write(h, path)
     assert harmony.read(path, tpqn, measures).phrase_starts() == h.phrase_starts()
+
+
+def test_old_file_with_phrase_column(xml, tmp_path):
+    """形式 1(和音の表の phrase の列。T32〜T41)も読める。句の頭のためだけに分けた行(前と同じ和音で終止なし)は前の和音とつなぐ。
+    書き直すと形式 2(句の頭の表)になり、句の頭と和音は同じ"""
+    h = harmony.analyze(xml)
+    tpqn, _, _, measures = musicxml.read(xml)
+    ph = set(h.phrases)
+    rows = ['\t'.join(harmony.COLUMNS)]
+    starts = {s['start'] for s in h.segs}
+    for s in h.segs:
+        mark = '{' if s['start'] in ph and s['start'] != 32 * h.tpqn else ''
+        rows.append('\t'.join([str(s['bar']), f"{s['beat']:g}", '', harmony.key_name(*s['key']), s['roman'], s['function'],
+                               s['cadence'], mark, '', '']))
+    # 形式 1 では、句の頭が和音の途中にあれば、そこで行を分けていた(位置と { だけの行)。9 小節目の頭の句の頭は 2 拍目に動かす
+    for t in sorted(ph - starts - {32 * h.tpqn}) + [33 * h.tpqn]:
+        rows.append('\t'.join(['', '', f'{t / h.tpqn:g}', '', '', '', '', '{', '', '']))
+    path = str(tmp_path / 'piece.harmony.tsv')
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write('# 形式 1\n' + '\n'.join(rows) + '\n')
+    old = harmony.read(path, tpqn, measures)
+    assert old.source == 'edited' and old.phrase_starts() == [0, 16, 33, 48, 84]
+    assert len(old.segs) == len(h.segs) and old.at(33)['roman'] == h.at(33)['roman']   # 分けた行は前の和音とつながる
+    text = harmony.to_text(old, edited=True)
+    assert 'bar\tbeat\tpos\tphrase\n' in text and len([x for x in text.splitlines() if x.endswith('\t{')]) == 5
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(text)
+    new = harmony.read(path, tpqn, measures)
+    assert new.phrase_starts() == old.phrase_starts() and len(new.segs) == len(old.segs)
+    assert [new.note_columns(q / 2) for q in range(96)] == [old.note_columns(q / 2) for q in range(96)]
 
 
 def test_bad_rows_are_reported(xml, tmp_path):

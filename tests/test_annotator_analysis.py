@@ -66,17 +66,20 @@ def test_楽譜ごとのTSVを読む(srv, proj):
     assert [s['id'] for s in r['sources']] == ['shared'] and r['source'] == 'shared'
     assert r['sources'][0]['kind'] == 'auto'
     assert _seg(r['data'], 3)['roman'] == 'V7' and _seg(r['data'], 4)['cadence'] == 'PAC'
-    assert [s['q'] for s in r['data']['segs'] if s['phrase']] == r['data']['phrases'] == [0, 16, 32, 48, 84]
+    assert r['data']['phrases'] == [0, 16, 32, 48, 84]
+    # 句の頭は和音と別に持つ(T56): 句の頭で和音を分けない
+    assert len(r['data']['segs']) == len(harmony.analyze(os.path.join(proj[0], 'score.xml')).segs)
+    assert {s['q'] for s in r['data']['segs'] if s['phrase']} <= set(r['data']['phrases'])
 
 
 def test_ほかの手法と比べる(srv, proj):
     d, out = proj
     sp = _write_auto(proj)
-    # 古い形(phrase の列なし)でも読める(句は出さない)
+    # 古い形(phrase の列も句の頭の表もない)でも読める(句は出さない)
     lines = open(sp, encoding='utf-8').read().splitlines()
     body = [x for x in lines if not x.startswith('#')]
-    col = body[0].split('\t').index('phrase')
-    old = '\n'.join('\t'.join(c for i, c in enumerate(x.split('\t')) if i != col) for x in body) + '\n'
+    k = next(i for i, x in enumerate(body) if 'key' in x.split('\t'))
+    old = '\n'.join(body[k:]) + '\n'
     with open(sp, 'w', encoding='utf-8') as f:
         f.write(old)
     os.makedirs(os.path.join(out, 'methods', 'other'))

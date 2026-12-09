@@ -14,12 +14,8 @@
   </label>
   <button id="btn-browse" title="--dir のフォルダから MusicXML を選ぶ">選ぶ…</button>
   <span class="sep"></span>
-  <label>表示 <select id="source-sel"></select></label>
-  <span id="source-kind" class="badge"></span>
-  <label>比べる <select id="compare-sel"></select></label>
-  <span class="sep"></span>
-  <button id="btn-play" title="選んだ和音・小節から鳴らす(スペース)">▶ 鳴らす</button>
-  <button id="btn-chord" title="選んだ和音だけ鳴らす(Enter)">♪ 和音だけ</button>
+  <button id="btn-play" title="選んだ位置から鳴らす(スペース)">▶ 鳴らす</button>
+  <button id="btn-chord" title="選んだ和音(句のタブでは句)だけ鳴らす(Enter)">♪ 和音だけ</button>
   <button id="btn-stop" title="止める(Esc)">■</button>
   <span class="sep"></span>
   <button id="btn-undo" title="修正を取り消す(⌘Z)" disabled>↶ 取り消し</button>
@@ -27,47 +23,103 @@
   <label title="四分音符/分">テンポ <input id="tempo" type="number" min="20" max="300" step="2" value="80"></label>
   <label>音量 <input id="vol" type="range" min="0" max="1" step="0.05" value="0.7"></label>
 </header>
+<nav id="tabbar">
+  <div class="tabs" role="tablist">
+    <button class="tab" data-tab="harmony" role="tab" title="和音・調・機能・終止(#harmony)">和声</button>
+    <button class="tab" data-tab="phrase" role="tab" title="句の頭・旋律の線(#phrase)">句</button>
+    <button class="tab" data-tab="idyom" role="tab" title="IDyOM の解析(#idyom。中身は T50)">IDyOM</button>
+  </div>
+  <div class="tabctl" data-for="harmony">
+    <label>表示 <select id="source-sel"></select></label>
+    <span id="source-kind" class="badge"></span>
+    <label>比べる <select id="compare-sel"></select></label>
+  </div>
+  <div class="tabctl" data-for="phrase">
+    <label>表示 <select id="psource-sel"></select></label>
+    <span id="psource-kind" class="badge"></span>
+    <label>比べる <select id="pcompare-sel"></select></label>
+    <label title="句の推定の手がかりの旋律(上段の上の輪郭)の符頭に印を付けて結ぶ"><input id="show-melody" type="checkbox" checked>旋律の線</label>
+  </div>
+  <div class="tabctl" data-for="idyom">
+    <span class="muted">和声・句の帯は読むだけ(押すとそのタブに移る)</span>
+  </div>
+</nav>
 <main>
   <section class="pane">
     <div id="diff-summary"></div>
     <div class="sheet" id="sheet"><div id="svg"></div><div id="overlay"></div></div>
   </section>
   <aside>
-    <h2>選んだ和音</h2>
-    <div id="sel-info" class="box">和音の帯か楽譜をクリックすると選べます。</div>
-    <h2>直す <span id="ed-pos" class="muted"></span></h2>
-    <div id="edit" class="box edit">
-      <div class="row">
-        <label>調 <input id="ed-key" type="text" size="3" spellcheck="false" title="大文字=長調(C F# Bb)、小文字=短調(a c# eb)"></label>
-        <label>和音 <input id="ed-roman" type="text" size="8" spellcheck="false" title="ローマ数字(V7, ii6, V65/V, viio7, viiø7, bII6, Ger65 など。N は和音なし)"></label>
-        <label>機能 <select id="ed-function"><option value="">自動</option><option>T</option><option>S</option><option>D</option></select></label>
+    <!-- (a) 和声のタブ -->
+    <div class="side" data-for="harmony">
+      <h2>選んだ和音</h2>
+      <div id="sel-info" class="box">和音の帯か楽譜をクリックすると選べます。</div>
+      <h2>直す <span id="ed-pos" class="muted"></span></h2>
+      <div id="edit" class="box edit">
+        <div class="row">
+          <label>調 <input id="ed-key" type="text" size="3" spellcheck="false" title="大文字=長調(C F# Bb)、小文字=短調(a c# eb)"></label>
+          <label>和音 <input id="ed-roman" type="text" size="8" spellcheck="false" title="ローマ数字(V7, ii6, V65/V, viio7, viiø7, bII6, Ger65 など。N は和音なし)"></label>
+          <label>機能 <select id="ed-function"><option value="">自動</option><option>T</option><option>S</option><option>D</option></select></label>
+        </div>
+        <div class="row">
+          <label>終止 <select id="ed-cadence"><option value="">なし</option><option value="PAC">PAC 完全</option><option value="IAC">IAC 不完全</option>
+            <option value="HC">HC 半</option><option value="DC">DC 偽</option><option value="EC">EC 回避</option><option value="PC">PC 変格</option></select></label>
+        </div>
+        <div class="row">
+          <button id="ed-split" title="帯か楽譜の、この和音の途中をクリックしてから">ここで区切る</button>
+          <button id="ed-merge" title="この和音の頭の区切りを消して、前の和音とつなぐ">前とつなぐ</button>
+        </div>
+        <div id="edit-msg" class="msg"></div>
+        <div id="edit-note" class="muted small"></div>
       </div>
-      <div class="row">
-        <label>終止 <select id="ed-cadence"><option value="">なし</option><option value="PAC">PAC 完全</option><option value="IAC">IAC 不完全</option>
-          <option value="HC">HC 半</option><option value="DC">DC 偽</option><option value="EC">EC 回避</option><option value="PC">PC 変格</option></select></label>
-        <label title="この和音の頭から句(フレーズ)が始まる"><input id="ed-phrase" type="checkbox">句の頭</label>
+      <h2>凡例</h2>
+      <div class="box legend">
+        <div><span class="sw fn-T"></span>T(主)<span class="sw fn-S"></span>S(下属)<span class="sw fn-D"></span>D(属)<span class="sw fn-"></span>なし</div>
+        <div><span class="sw key-major"></span>長調 <span class="sw key-minor"></span>短調 <span class="cad-mark">PAC</span> 終止(到着の位置)</div>
+        <div><span class="sw diff"></span> 比べる推定と違う所(赤い札は片方だけ)</div>
+        <div class="muted">帯は上から 和音・調・終止・句(句は句のタブの推定で、ここでは読むだけ)。比べると点線の下に「比べる」の推定。</div>
       </div>
-      <div class="row">
-        <button id="ed-split" title="帯か楽譜の、この和音の途中をクリックしてから">ここで区切る</button>
-        <button id="ed-split-phrase" title="クリックした位置で区切り、そこから句を始める">ここから句</button>
-        <button id="ed-merge" title="この和音の頭の区切りを消して、前の和音とつなぐ">前とつなぐ</button>
-      </div>
-      <div id="edit-msg" class="msg"></div>
-      <div id="edit-note" class="muted small"></div>
+      <h2>終止 <span id="cad-count" class="muted"></span></h2>
+      <ol id="cad-list" class="list"></ol>
+      <h2 id="diff-head" hidden>違う所</h2>
+      <ol id="diff-list" class="list" hidden></ol>
+      <h2>専門家の注釈との一致(和声・終止)</h2>
+      <div id="accuracy" class="box muted accuracy">-</div>
     </div>
-    <h2>凡例</h2>
-    <div class="box legend">
-      <div><span class="sw fn-T"></span>T(主)<span class="sw fn-S"></span>S(下属)<span class="sw fn-D"></span>D(属)<span class="sw fn-"></span>なし</div>
-      <div><span class="sw key-major"></span>長調 <span class="sw key-minor"></span>短調 <span class="cad-mark">PAC</span> 終止(到着の位置)</div>
-      <div><span class="ph-mark">{</span> 句の頭 <span class="sw diff"></span> 比べる推定と違う所(赤い印は片方だけ)</div>
-      <div class="muted">帯は上が「表示」、下(点線の上)が「比べる」の推定。</div>
+    <!-- (b) 句のタブ -->
+    <div class="side" data-for="phrase">
+      <h2>選んだ句</h2>
+      <div id="psel-info" class="box">句の帯か楽譜をクリックすると選べます。</div>
+      <h2>直す <span id="ped-pos" class="muted"></span></h2>
+      <div class="box edit">
+        <div class="row">
+          <button id="ped-add" title="選んだ位置(クリックした音の始まりか小節の頭)から句を始める。和音は分かれない">ここに句の頭を置く</button>
+          <button id="ped-del" title="選んだ句の頭を消して、前の句とつなぐ">句の頭を消す</button>
+          <button id="ped-move" title="選んだ句の頭を、次にクリックした位置へ動かす(Esc でやめる)">句の頭を動かす…</button>
+        </div>
+        <div id="pedit-msg" class="msg"></div>
+        <div id="pedit-note" class="muted small"></div>
+      </div>
+      <h2>凡例</h2>
+      <div class="box legend">
+        <div><span class="ph-mark">{</span> 句の頭(番号) <span class="sw ph-a"></span><span class="sw ph-b"></span> 句の範囲 <span class="sw mel"></span> 旋律の線(上の輪郭)</div>
+        <div><span class="ph-mark red">{</span> 比べる推定にない句の頭</div>
+        <div class="muted">和音・調・終止の帯は和声のタブの推定で、ここでは読むだけ。句の頭を置いても和音は分かれない。</div>
+      </div>
+      <h2>句 <span id="ph-count" class="muted"></span></h2>
+      <ol id="ph-list" class="list"></ol>
+      <h2 id="pdiff-head" hidden>違う所</h2>
+      <ol id="pdiff-list" class="list" hidden></ol>
+      <h2>専門家の注釈との一致(句の頭)</h2>
+      <div id="paccuracy" class="box muted accuracy">-</div>
     </div>
-    <h2>終止 <span id="cad-count" class="muted"></span></h2>
-    <ol id="cad-list" class="list"></ol>
-    <h2 id="diff-head" hidden>違う所</h2>
-    <ol id="diff-list" class="list" hidden></ol>
-    <h2>専門家の注釈との一致</h2>
-    <div id="accuracy" class="box muted">-</div>
+    <!-- (c) IDyOM のタブ(T56 は骨組み。中身は T50) -->
+    <div class="side" data-for="idyom">
+      <h2>IDyOM</h2>
+      <div id="idyom-info" class="box muted">-</div>
+      <h2>和声・句(読むだけ)</h2>
+      <div id="idyom-sel" class="box muted">帯を押すと、和声・句のタブのその位置に移ります。</div>
+    </div>
   </aside>
 </main>
 <footer id="status">楽譜を選んでください。</footer>

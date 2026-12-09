@@ -25,10 +25,10 @@ main { flex: 1; display: flex; min-height: 0; }
 #svg g.measure { cursor: pointer; }
 #overlay { position: absolute; left: 0; top: 0; width: 0; height: 0; }
 #overlay > div { position: absolute; }
-.k { height: 12px; font: 600 10px/12px "Hiragino Sans", sans-serif; color: #4a3d99; overflow: hidden; white-space: nowrap; }
+.k { font: 600 10px/12px "Hiragino Sans", sans-serif; color: #4a3d99; overflow: hidden; white-space: nowrap; }
 .k.major { background: #f8f2dc; } .k.minor { background: #ece6f8; } .k.none { background: #f3f2ee; }
 .k.change { border-left: 1px solid #b9b2dc; padding-left: 2px; }
-.c { height: 17px; font: 12px/17px "Hiragino Sans", sans-serif; overflow: hidden; white-space: nowrap; padding-left: 3px; cursor: pointer; }
+.c { font: 12px/17px "Hiragino Sans", sans-serif; overflow: hidden; white-space: nowrap; padding-left: 3px; cursor: pointer; }
 .c.fn-T, .sw.fn-T { background: #dbe8f8; } .c.fn-T { border-left: 1px solid #2a78d6; }
 .c.fn-S, .sw.fn-S { background: #dcf2e6; } .c.fn-S { border-left: 1px solid #1baf7a; }
 .c.fn-D, .sw.fn-D { background: #fbe2d4; } .c.fn-D { border-left: 1px solid #eb6834; }
@@ -62,10 +62,10 @@ aside h2:first-child { border-top: 0; }
 .list li { padding: 1px 4px; border-radius: 4px; cursor: pointer; font-variant-numeric: tabular-nums; }
 .list li:hover, .list li.active { background: #f3f2ee; }
 .list .red { color: var(--red); }
-#accuracy { overflow-x: auto; }
-#accuracy table { font-size: 12px; font-variant-numeric: tabular-nums; }
-#accuracy tr.cur td { background: #fdf3de; }
-#accuracy td:first-child { white-space: nowrap; max-width: 9em; overflow: hidden; text-overflow: ellipsis; }
+.accuracy { overflow-x: auto; }
+.accuracy table { font-size: 12px; font-variant-numeric: tabular-nums; }
+.accuracy tr.cur td { background: #fdf3de; }
+.accuracy td:first-child { white-space: nowrap; max-width: 9em; overflow: hidden; text-overflow: ellipsis; }
 footer { padding: 5px 12px; border-top: 1px solid var(--border); color: var(--text-2); min-height: 28px; }
 dialog { border: 1px solid var(--border); border-radius: 8px; padding: 0; width: 640px; max-height: 80vh; }
 dialog .dlg-head, dialog .dlg-path, dialog .dlg-foot { padding: 8px 12px; }
@@ -83,3 +83,39 @@ dialog .dlg-foot { text-align: right; border-top: 1px solid var(--border); }
 .small { font-size: 11px; word-break: break-all; }
 button:disabled, select:disabled, input:disabled { opacity: .5; cursor: default; }
 #confirm .dlg-path { word-break: break-all; }
+
+/* タブ(T56) */
+#tabbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 0 12px; border-bottom: 1px solid var(--border); background: #fff; min-height: 38px; }
+#tabbar .tabs { display: flex; gap: 2px; align-self: stretch; }
+#tabbar .tab { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; padding: 8px 14px 6px; color: var(--text-2); font-weight: 600; }
+#tabbar .tab.on { border-bottom-color: #2a78d6; color: var(--text); }
+#tabbar .tabctl { display: none; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
+#tabbar .tabctl label { color: var(--text-2); display: flex; align-items: center; gap: 5px; }
+#tabbar .tabctl select { max-width: 340px; }
+body[data-tab="harmony"] #tabbar .tabctl[data-for="harmony"], body[data-tab="phrase"] #tabbar .tabctl[data-for="phrase"],
+body[data-tab="idyom"] #tabbar .tabctl[data-for="idyom"] { display: flex; }
+aside .side { display: none; }
+body[data-tab="harmony"] .side[data-for="harmony"], body[data-tab="phrase"] .side[data-for="phrase"],
+body[data-tab="idyom"] .side[data-for="idyom"] { display: block; }
+/* 帯: 今のタブで直すものは太く、ほかは薄く読むだけ */
+.thin { opacity: .45; pointer-events: none; }
+.ro { cursor: pointer; }
+.k.small { font-size: 8px; line-height: 8px; }
+.c.small { font-size: 9px; line-height: 10px; }
+.cadrow { pointer-events: none; }
+.cad { font: 600 10px/12px "Hiragino Sans", sans-serif; white-space: nowrap; }
+.cad.small { font-size: 8px; line-height: 9px; padding: 0 2px; }
+.phs { cursor: pointer; overflow: hidden; white-space: nowrap; font: 700 11px/16px "Hiragino Sans", sans-serif; padding-left: 4px; color: #333; }
+.phs.a, .sw.ph-a { background: #e6eef9; } .phs.b, .sw.ph-b { background: #f1ece2; }
+.phs.small { font-size: 8px; line-height: 8px; }
+.phs.sel { outline: 2px solid var(--text); outline-offset: -2px; z-index: 2; }
+.phs.only { color: var(--red); }
+.phs.lead { background: repeating-linear-gradient(45deg, #f3f2ee, #f3f2ee 3px, #fff 3px, #fff 6px); }
+.ph.moving { background: #2a78d6; width: 3px; }
+.rowlbl { font-size: 9px; color: var(--text-2); text-align: right; pointer-events: none; line-height: 1; }
+.sw.mel { background: #2a78d6; }
+#melody { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; z-index: 3; }
+#melody polyline { fill: none; stroke: #2a78d6; stroke-width: 1.6; stroke-opacity: .75; }
+#melody circle { fill: none; stroke: #2a78d6; stroke-width: 1.6; }
+.ph-mark.red { color: var(--red); }
+.list .muted { color: var(--text-2); }

@@ -1,12 +1,19 @@
-// 楽曲分析アプリ(T39): ページの楽譜(Verovio)の各段の下に、調・ローマ数字・機能の色・終止・句の頭の帯を重ねる。
+// 楽曲分析アプリ(T39・T41・T56): ページの楽譜(Verovio)の各段の下に、和音(ローマ数字・機能の色)・調・終止・句の頭の帯を重ねる。
 // 帯は楽譜の位置(四分音符)に沿う: 楽譜の音の始まりは、その音符の符頭の横の位置。音のない所は小節の中で比例させる。
-// 推定(人の修正・専門家・分析の TSV・自動・手法ごと)を切り替え、「比べる」で 2 つ目を下の段に並べて違う所を赤く示す
-// (annotator の T36 と同じ考え方)。楽譜の音は合成音で鳴らす(選んだ和音・小節から)。帯で直すと分析の TSV に書く(T41)。
+// タブ(T56): (a) 和声(和音・調・機能・終止を直す)、(b) 句(句の頭を置く・消す・動かす。旋律の線)、(c) IDyOM(骨組み。中身は T50)。
+// 楽譜の選択・楽譜の表示・再生・取り消し/やり直し・テンポ・音量・状態の行はタブの外(共通)。タブを替えても曲・位置は変わらない。
+// 帯はどのタブでも 和音・調・終止・句 の順に出し、今のタブで直す帯は太く、ほかは薄く読むだけ。タブは URL の # に入れる。
+// 推定は和声と句で別々に選べる(和声: source / compare、句: psource / pcompare)。直すと楽譜ごとの分析の TSV に、
+// 表示している和音と句の頭を人が直したファイルとして書く(T41。句の頭は和音と別に持つので、句の頭を置いても和音は分かれない)。
+// 取り消し・やり直しは全体で 1 本の履歴。項目にどのタブの修正かを持ち、別のタブの修正を戻すときはそのタブに切り替えて見せる。
 'use strict';
 const $ = (id) => document.getElementById(id);
-const S = { score: '', svgKey: '', R: null, geo: null, sel: -1, selCmp: -1, posQ: null, accuracy: null, undo: [], redo: [], busy: false };
+const S = { score: '', svgKey: '', R: null, geo: null, sel: -1, selCmp: -1, posQ: null, accuracy: null, undo: [], redo: [],
+            busy: false, tab: 'harmony', moving: null, idyom: null };
+const TABS = ['harmony', 'phrase', 'idyom'];
+const TAB_JA = { harmony: '和声', phrase: '句', idyom: 'IDyOM' };
 const KIND_JA = { edited: '人の修正', expert: '専門家', file: '自動の出力', auto: '自動', method: '手法', error: '読めない' };
-const KEY_H = 12, CH_H = 17, LANE_H = KEY_H + CH_H, GAP = 4;
+const GAP = 4, BAND_TOP = 18;
 const near = (a, b) => Math.abs(a - b) < 1e-6;
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -19,8 +26,24 @@ async function getJSON(url) {
   return j;
 }
 
+// ---- タブ(URL の # に入れる)
+function tabFromHash() { const t = location.hash.replace('#', ''); return TABS.includes(t) ? t : 'harmony'; }
+function setTab(tab, push = true) {
+  if (!TABS.includes(tab)) tab = 'harmony';
+  const changed = tab !== S.tab;
+  S.tab = tab;
+  document.body.dataset.tab = tab;
+  for (const b of document.querySelectorAll('#tabbar .tab')) b.classList.toggle('on', b.dataset.tab === tab);
+  if (push && location.hash !== '#' + tab) history.replaceState(null, '', location.pathname + location.search + '#' + tab);
+  if (tab !== 'phrase') S.moving = null;
+  $('btn-chord').textContent = tab === 'phrase' ? '♪ 句だけ' : '♪ 和音だけ';
+  if (changed || !S.geo) { drawOverlay(); renderSide(); renderAccuracy(); }
+  if (tab === 'idyom') loadIdyom();
+}
+
 // ---- 楽譜の一覧と選択
 async function init() {
+  setTab(tabFromHash(), false);
   const o = await getJSON('/api/scores');
   S.browseDir = o.dir;
   const mark = (s) => (s.expert ? ' ★' : '') + (s.tsv === 'edited' ? '(修正あり)' : '');
@@ -32,33 +55,41 @@ async function init() {
   if (sc) {
     if ([...$('score-sel').options].some((x) => x.value === sc)) $('score-sel').value = sc;
     else $('score-sel').insertAdjacentHTML('beforeend', `<option value="${esc(sc)}">${esc(sc.replace(/^file:/, ''))}</option>`), $('score-sel').value = sc;
-    await openScore(sc, q.get('source'), q.get('compare'));
+    await openScore(sc, { source: q.get('source'), compare: q.get('compare'), psource: q.get('psource'), pcompare: q.get('pcompare') });
   }
 }
 
-async function openScore(score, source = null, compare = null) {
+async function openScore(score, sel = {}) {
   if (!score) return;
   stop();
   status('楽譜の描画と分析の読み込み中…');
-  S.score = score; S.sel = -1; S.selCmp = -1; S.posQ = null; S.accuracy = null; clearHistory();
+  S.score = score; S.sel = -1; S.selCmp = -1; S.posQ = null; S.accuracy = null; S.idyom = null; S.moving = null; clearHistory();
   try {
-    const [rend] = await Promise.all([getJSON(`/api/render?score=${encodeURIComponent(score)}`), loadAnalysis(source, compare, false)]);
+    const [rend] = await Promise.all([getJSON(`/api/render?score=${encodeURIComponent(score)}`), loadAnalysis(sel, false)]);
     if (S.score !== score) return;
     $('svg').innerHTML = rend.svg;
     S.svgKey = score;
     $('sheet').scrollTop = 0;
     relayout();
-    status(`${rend.score}(${rend.path})。描画 ${rend.seconds} 秒。帯か楽譜をクリックして和音・小節を選び、スペースで鳴らす`);
+    status(`${rend.score}(${rend.path})。描画 ${rend.seconds} 秒。帯か楽譜をクリックして位置を選び、スペースで鳴らす`);
     loadAccuracy();
+    if (S.tab === 'idyom') loadIdyom();
   } catch (e) { status('開けませんでした: ' + e.message); }
 }
 
-async function loadAnalysis(source = S.R && S.R.source, compare = S.R && S.R.compare, draw = true) {
+// 今の選び(省いたものは今のまま)
+function curSel() {
+  const R = S.R;
+  return R ? { source: R.source, compare: R.compare || '', psource: R.phrase.source || '', pcompare: R.phrase.compare || '' } : {};
+}
+
+async function loadAnalysis(sel = {}, draw = true) {
+  const s = { ...curSel(), ...sel };
   const q = new URLSearchParams({ score: S.score });
-  if (source) q.set('source', source);
-  if (compare) q.set('compare', compare);
+  for (const k of ['source', 'compare', 'psource', 'pcompare']) if (s[k]) q.set(k, s[k]);
   const r = await getJSON(`/api/analysis?${q}`);
-  if (!S.R || r.source !== S.R.source) clearHistory();   // 表示する推定を変えたら、取り消しの履歴は捨てる
+  // 表示する推定(和声か句)を変えたら、取り消しの履歴は捨てる(履歴は表示している推定の上の修正なので)
+  if (!S.R || r.source !== S.R.source || r.phrase.source !== S.R.phrase.source) clearHistory();
   return applyAnalysis(r, draw);
 }
 
@@ -66,27 +97,40 @@ async function loadAnalysis(source = S.R && S.R.source, compare = S.R && S.R.com
 function applyAnalysis(r, draw = true) {
   S.R = r;
   if (!r.compare_data) r.compare = '';
+  if (!r.phrase.compare_data) r.phrase.compare = '';
   const qs = new URLSearchParams({ score: S.score, source: r.source });
   if (r.compare) qs.set('compare', r.compare);
-  history.replaceState(null, '', '?' + qs);
-  const opt = (s) => `<option value="${esc(s.id)}" ${s.kind === 'error' ? 'disabled' : ''}>${esc(s.label)}</option>`;
-  $('source-sel').innerHTML = r.sources.map(opt).join('');
+  if (r.phrase.source) qs.set('psource', r.phrase.source);
+  if (r.phrase.compare) qs.set('pcompare', r.phrase.compare);
+  history.replaceState(null, '', '?' + qs + '#' + S.tab);
+  const opt = (s, label) => `<option value="${esc(s.id)}" ${s.kind === 'error' ? 'disabled' : ''}>${esc(label || s.label)}</option>`;
+  $('source-sel').innerHTML = r.sources.map((s) => opt(s)).join('');
   $('source-sel').value = r.source;
-  $('compare-sel').innerHTML = '<option value="">なし</option>' + r.sources.filter((s) => s.id !== r.source).map(opt).join('');
+  $('compare-sel').innerHTML = '<option value="">なし</option>' + r.sources.filter((s) => s.id !== r.source).map((s) => opt(s)).join('');
   $('compare-sel').value = r.compare || '';
-  const src = r.sources.find((s) => s.id === r.source) || {};
-  $('source-kind').textContent = (KIND_JA[src.kind] || src.kind || '') +
-    (r.data.phrase_source === 'auto' && r.source !== 'auto' ? '(句は自動)' : '') +
-    (r.data.missing.length ? `(推定しない: ${r.data.missing.join('・')})` : '');
-  $('source-kind').className = 'badge ' + (src.kind || '');
-  $('source-kind').title = src.path || '';
+  // 句の推定: 句を推定するものだけ(自作の自動分析は phrase.py)
+  const plabel = (s) => s.id === 'auto' ? '自動(自作の規則、phrase.py)' : s.label;
+  const psrcs = r.sources.filter((s) => !s.missing.includes('句'));
+  $('psource-sel').innerHTML = psrcs.map((s) => opt(s, plabel(s))).join('');
+  $('psource-sel').value = r.phrase.source || '';
+  $('pcompare-sel').innerHTML = '<option value="">なし</option>' + psrcs.filter((s) => s.id !== r.phrase.source).map((s) => opt(s, plabel(s))).join('');
+  $('pcompare-sel').value = r.phrase.compare || '';
+  const badge = (el, sid, extra) => {
+    const src = r.sources.find((s) => s.id === sid) || {};
+    el.textContent = (KIND_JA[src.kind] || src.kind || '') + extra;
+    el.className = 'badge ' + (src.kind || '');
+    el.title = src.path || '';
+  };
+  badge($('source-kind'), r.source, r.data.missing.length ? `(推定しない: ${r.data.missing.join('・')})` : '');
+  const pd = r.phrase.data;
+  badge($('psource-kind'), r.phrase.source, pd && pd.phrase_source === 'auto' && r.phrase.source !== 'auto' ? '(句は自動で補った)' : '');
   if (!S.tempoSet) $('tempo').value = Math.round(r.tempo || 80);
   if (S.sel >= r.data.segs.length) S.sel = -1;
   if (S.posQ !== null) S.sel = segAt(r.data.segs, S.posQ);
   S.selCmp = r.compare_data && S.sel >= 0 ? segAt(r.compare_data.segs, S.posQ !== null ? S.posQ : r.data.segs[S.sel].q) : -1;
-  if (draw) { drawOverlay(); }
+  if (draw) drawOverlay();
   renderSide();
-  renderAccuracyHighlight();
+  renderAccuracy();
   return r;
 }
 
@@ -140,10 +184,9 @@ function layout() {
     }
     m.pts = out;
   }
-  const lanes = R.compare_data ? 2 : 1;
-  systems.forEach((s) => { s.band = s.bottom + 18; s.bandBottom = s.band + lanes * (LANE_H + GAP); });
+  systems.forEach((s) => { s.band = s.bottom + BAND_TOP; });
   if (els.length !== R.measures.length) status(`注意: 楽譜の小節の数(${R.measures.length})と描画の小節の数(${els.length})が合いません`);
-  return { systems, ms };
+  return { systems, ms, ox, oy };
 }
 
 function measureOf(q, end = false) {
@@ -180,11 +223,32 @@ function relayout() {
   drawOverlay();
 }
 
-// ---- 帯
-const segAt = (segs, q) => { let i = -1; for (let k = 0; k < segs.length; k++) if (segs[k].q <= q + 1e-6) i = k; return Math.max(0, i); };
-const marks = (d) => ({ cad: d.segs.filter((s) => s.cadence).map((s) => [s.q, s.cadence]), ph: d.phrases });
+// ---- 帯の並び(どのタブでも 和音・調・終止・句 の順。今のタブで直すものは太く、ほかは薄く読むだけ)
+// 返す値: {main: [{k, y(帯の頭からの位置), h, thick}], cmp: [...] (比べる推定の段。なければ空), height}
+function bandRows() {
+  const R = S.R, t = S.tab;
+  const size = { harmony: { ch: 17, key: 12, cad: 13, ph: 9 }, phrase: { ch: 10, key: 7, cad: 9, ph: 18 },
+                 idyom: { ch: 13, key: 9, cad: 10, ph: 11 } }[t];
+  const thick = (k) => (t === 'harmony' && k !== 'ph') || (t === 'phrase' && k === 'ph');
+  const main = [], cmp = [];
+  let y = 0;
+  for (const k of ['ch', 'key', 'cad', 'ph']) { main.push({ k, y, h: size[k], thick: thick(k) }); y += size[k]; }
+  const cmpKinds = t === 'harmony' && R && R.compare_data ? ['ch', 'key', 'cad'] : t === 'phrase' && R && R.phrase.compare_data ? ['ph'] : [];
+  if (cmpKinds.length) {
+    y += GAP;
+    for (const k of cmpKinds) { cmp.push({ k, y, h: size[k], thick: true }); y += size[k]; }
+  }
+  return { main, cmp, height: y };
+}
 
-// 比べる: 調・ローマ数字が違う範囲(片方が推定しないものは比べない)
+const segAt = (segs, q) => { let i = -1; for (let k = 0; k < segs.length; k++) if (segs[k].q <= q + 1e-6) i = k; return Math.max(0, i); };
+const cadsOf = (d) => d.segs.filter((s) => s.cadence).map((s) => [s.q, s.cadence]);
+const phrasesOf = (pd) => (pd ? pd.phrases : []);
+const scoreEnd = () => { const m = S.R.measures[S.R.measures.length - 1]; return m ? m.q + m.len : 0; };
+// 位置 q を含む句の番号(0 から。最初の句の頭より前なら -1)
+const phraseAt = (ph, q) => { let i = -1; for (let k = 0; k < ph.length; k++) if (ph[k] <= q + 1e-6) i = k; return i; };
+
+// 比べる(和声): 調・ローマ数字が違う範囲(片方が推定しないものは比べない)
 function diffRanges() {
   const R = S.R, a = R.data.segs, b = R.compare_data.segs, out = [];
   if (!a.length || !b.length) return out;
@@ -203,23 +267,27 @@ function diffRanges() {
 }
 
 function diffSummary() {
-  const R = S.R, segs = R.data.segs, total = segs.length ? segs[segs.length - 1].end - segs[0].q : 0;
-  const r = diffRanges();
-  const len = (k) => r.filter((x) => x[k]).reduce((s, x) => s + x.q1 - x.q0, 0);
-  const A = marks(R.data), B = marks(R.compare_data);
-  const pct = (x) => total ? Math.round(100 * x / total) + '%' : '-';
-  const parts = [];
-  const miss = (k) => R.data.missing.includes(k) || R.compare_data.missing.includes(k);
-  parts.push(miss('調・和声') ? '調・和声: 片方が推定しない' : `違う所(長さの割合): 調 ${pct(len('key'))}・ローマ数字 ${pct(len('roman'))}`);
-  if (!miss('終止')) {
-    const same = A.cad.filter(([q, k]) => B.cad.some(([p, j]) => near(p, q) && j === k)).length;
-    parts.push(`終止 同じ ${same}(${A.cad.length} と ${B.cad.length})`);
+  const R = S.R;
+  if (S.tab === 'harmony' && R.compare_data) {
+    const segs = R.data.segs, total = segs.length ? segs[segs.length - 1].end - segs[0].q : 0;
+    const r = diffRanges();
+    const len = (k) => r.filter((x) => x[k]).reduce((s, x) => s + x.q1 - x.q0, 0);
+    const pct = (x) => total ? Math.round(100 * x / total) + '%' : '-';
+    const miss = (k) => R.data.missing.includes(k) || R.compare_data.missing.includes(k);
+    const parts = [miss('調・和声') ? '調・和声: 片方が推定しない' : `違う所(長さの割合): 調 ${pct(len('key'))}・ローマ数字 ${pct(len('roman'))}`];
+    if (!miss('終止')) {
+      const A = cadsOf(R.data), B = cadsOf(R.compare_data);
+      const same = A.filter(([q, k]) => B.some(([p, j]) => near(p, q) && j === k)).length;
+      parts.push(`終止 同じ ${same}(${A.length} と ${B.length})`);
+    }
+    return '比べる(和声): ' + parts.join(' / ');
   }
-  if (!miss('句')) {
-    const same = A.ph.filter((q) => B.ph.some((p) => near(p, q))).length;
-    parts.push(`句の頭 同じ ${same}(${A.ph.length} と ${B.ph.length})`);
+  if (S.tab === 'phrase' && R.phrase.compare_data && R.phrase.data) {
+    const A = R.phrase.data.phrases, B = R.phrase.compare_data.phrases;
+    const same = A.filter((q) => B.some((p) => near(p, q))).length;
+    return `比べる(句): 句の頭 同じ ${same}(${A.length} と ${B.length})`;
   }
-  return '比べる: ' + parts.join(' / ');
+  return '';
 }
 
 function div(cls, x, y, w, h, text = '') {
@@ -235,77 +303,166 @@ function div(cls, x, y, w, h, text = '') {
 function drawOverlay() {
   const ov = $('overlay');
   ov.innerHTML = '';
+  cursorEl = null;
   const R = S.R;
-  if (!R || !S.geo || S.svgKey !== S.score) return;
-  // 比べる推定の有無で帯の段の数が変わるので、段の位置を決め直す
-  const lanes = R.compare_data ? 2 : 1;
-  S.geo.systems.forEach((s) => { s.bandBottom = s.band + lanes * (LANE_H + GAP); });
+  if (!R || !S.geo || S.svgKey !== S.score) { $('diff-summary').textContent = ''; return; }
+  const rows = bandRows();
+  S.geo.systems.forEach((s) => { s.bandBottom = s.band + rows.height; });
   const frag = document.createDocumentFragment();
-  if (R.compare_data) {
+  const rowOf = (lane, k) => lane.find((r) => r.k === k);
+  // 比べる(和声): 違う範囲を和音・調の段に赤い背景
+  if (S.tab === 'harmony' && R.compare_data) {
+    const m0 = rowOf(rows.main, 'ch'), c0 = rowOf(rows.cmp, 'ch');
+    const hh = m0.h + rowOf(rows.main, 'key').h;
     for (const r of diffRanges()) {
       for (const p of spans(r.q0, r.q1)) {
         const s = S.geo.systems[p.sys];
-        frag.appendChild(div('dif', p.x0, s.band - 1, p.x1 - p.x0, lanes * (LANE_H + GAP)));
+        frag.appendChild(div('dif', p.x0, s.band + m0.y - 1, p.x1 - p.x0, hh + 1));
+        frag.appendChild(div('dif', p.x0, s.band + c0.y - 1, p.x1 - p.x0, hh + 1));
       }
     }
   }
-  lane(frag, R.data, 0, R.compare_data, 'main');
-  if (R.compare_data) lane(frag, R.compare_data, 1, R.data, 'cmp');
+  const pmain = R.phrase.data, pcmp = R.phrase.compare_data;
+  harmonyRows(frag, R.data, rows.main, 'main', S.tab === 'harmony' ? R.compare_data : null);
+  phraseRow(frag, pmain, rowOf(rows.main, 'ph'), 'main', S.tab === 'phrase' ? pcmp : null);
+  if (rows.cmp.length && S.tab === 'harmony') harmonyRows(frag, R.compare_data, rows.cmp, 'cmp', R.data);
+  if (rows.cmp.length && S.tab === 'phrase') phraseRow(frag, pcmp, rowOf(rows.cmp, 'ph'), 'cmp', pmain);
   // 段の左の名前
+  const NAME = { ch: '和音', key: '調', cad: '終止', ph: '句' };
   for (const s of S.geo.systems) {
-    frag.appendChild(div('lanelbl', 0, s.band + KEY_H, s.left - 8, CH_H, R.compare_data ? '表示' : ''));
-    if (R.compare_data) frag.appendChild(div('lanelbl', 0, s.band + LANE_H + GAP + KEY_H, s.left - 8, CH_H, '比べる'));
+    for (const r of rows.main) if (r.h >= 9) frag.appendChild(div('rowlbl' + (r.thick ? '' : ' thin'), 0, s.band + r.y + (r.h - 9) / 2, s.left - 6, 9, NAME[r.k]));
+    if (rows.cmp.length) {
+      const r = rows.cmp[0];
+      frag.appendChild(div('rowlbl', 0, s.band + r.y + (r.h - 9) / 2, s.left - 6, 9, '比べる'));
+      frag.appendChild(div('lane2', s.left, s.band + r.y - GAP / 2, s.right - s.left, 0));
+    }
   }
   ov.appendChild(frag);
+  drawMelody();
   drawCursor();
-  $('diff-summary').textContent = R.compare_data ? diffSummary() : '';
+  $('diff-summary').textContent = diffSummary();
 }
 
-// 1 つの推定の段: 上に調(変わる所と段の頭に名前)、下に和音(機能で色分け、ローマ数字)、終止(到着の位置の左に赤い札)、
-// 句の頭(段の上から帯の下までの線と {)。other があれば、相手にない終止・句の頭を赤くする
-function lane(frag, d, k, other, which) {
-  const sy = S.geo.systems, y = (s) => sy[s].band + k * (LANE_H + GAP);
-  const om = other ? marks(other) : null;
+// 和音・調・終止の段(lane の行のうち ch・key・cad)。other があれば、相手にない終止を赤くする
+function harmonyRows(frag, d, lane, which, other) {
+  const sy = S.geo.systems;
+  const row = (k) => lane.find((r) => r.k === k);
+  const rc = row('ch'), rk = row('key'), rd = row('cad');
+  const ro = S.tab === 'idyom';   // IDyOM のタブ: 読むだけ(押すと和声のタブへ)
   const harmMissing = d.missing.includes('調・和声');
+  const oc = other && !other.missing.includes('終止') ? cadsOf(other) : null;
   let lastKey = null;
   const seenSys = new Set();
   d.segs.forEach((s, i) => {
     for (const p of spans(s.q, s.end)) {
-      const w = p.x1 - p.x0, top = y(p.sys);
-      if (harmMissing) {
-        frag.appendChild(div('k none', p.x0, top, w, KEY_H));
-        const c = div('c fn-', p.x0, top + KEY_H, w, CH_H);
-        c.style.borderLeft = '0';
-        frag.appendChild(c);
-        continue;
+      const w = p.x1 - p.x0, base = sy[p.sys].band;
+      if (rk) {
+        const firstInSys = !seenSys.has(p.sys);
+        const change = s.key !== lastKey;
+        const cls = harmMissing ? 'k none' : 'k ' + (!s.key ? 'none' : /^[a-g]/.test(s.key) ? 'minor' : 'major') + (change ? ' change' : '');
+        const kd = div(cls + (rk.thick ? '' : ' thin') + (rk.h < 10 ? ' small' : ''), p.x0, base + rk.y, w, rk.h,
+                       !harmMissing && rk.h >= 7 && (change || firstInSys) ? (s.key || '?') : '');
+        frag.appendChild(kd);
       }
-      const firstInSys = !seenSys.has(p.sys);
       seenSys.add(p.sys);
-      const change = s.key !== lastKey;
-      const kd = div('k ' + (!s.key ? 'none' : /^[a-g]/.test(s.key) ? 'minor' : 'major') + (change ? ' change' : ''), p.x0, top, w, KEY_H,
-                     change || firstInSys ? (s.key || '?') : '');
-      frag.appendChild(kd);
-      const sel = which === 'main' ? S.sel === i : S.selCmp === i;
-      const c = div(`c fn-${s.function || ''}${sel ? ' sel' : ''}`, p.x0, top + KEY_H, w, CH_H, w > 12 ? s.roman : '');
-      c.title = `${s.bar} 小節 ${+s.beat.toFixed(2)} 拍: ${s.key} ${s.roman} ${s.function}${s.cadence ? ' ' + s.cadence : ''}`;
-      c.onclick = (e) => { e.stopPropagation(); selectSeg(which, i, false, bandQ(p.sys, e)); };
-      frag.appendChild(c);
+      if (rc) {
+        const sel = which === 'main' ? S.sel === i : S.selCmp === i;
+        const cls = harmMissing ? 'c fn-' : `c fn-${s.function || ''}${sel && S.tab === 'harmony' ? ' sel' : ''}`;
+        const txt = !harmMissing && w > 12 && rc.h >= 10 ? s.roman : '';
+        const c = div(cls + (rc.thick ? '' : (ro ? ' ro' : ' thin')) + (rc.h < 14 ? ' small' : ''), p.x0, base + rc.y, w, rc.h, txt);
+        if (harmMissing) c.style.borderLeft = '0';
+        c.style.lineHeight = rc.h + 'px';
+        c.title = `${s.bar} 小節 ${+s.beat.toFixed(2)} 拍: ${s.key} ${s.roman} ${s.function}${s.cadence ? ' ' + s.cadence : ''}`;
+        if (rc.thick) c.onclick = (e) => { e.stopPropagation(); selectSeg(which, i, false, bandQ(p.sys, e)); };
+        else if (ro) c.onclick = (e) => { e.stopPropagation(); jumpTo('harmony', bandQ(p.sys, e) ?? s.q); };
+        frag.appendChild(c);
+      }
     }
     lastKey = s.key;
-    if (s.cadence) {
-      const p = qx(s.q), only = om && !other.missing.includes('終止') && !om.cad.some(([q, kk]) => near(q, s.q) && kk === s.cadence);
-      const el = div('cad' + (only ? ' only' : ''), 0, y(p.sys) + KEY_H + CH_H - 2, null, null, s.cadence);
+    if (s.cadence && rd && !d.missing.includes('終止')) {
+      const p = qx(s.q), only = oc && !oc.some(([q, kk]) => near(q, s.q) && kk === s.cadence);
+      const el = div('cad cadrow' + (only ? ' only' : '') + (rd.thick ? '' : ' thin') + (rd.h < 12 ? ' small' : ''), 0, sy[p.sys].band + rd.y, null, null, s.cadence);
       el.style.left = p.x + 'px'; el.style.transform = 'translateX(-100%)';
       frag.appendChild(el);
     }
   });
-  for (const q of d.phrases) {
-    const p = qx(q), s = sy[p.sys];
-    const only = om && !other.missing.includes('句') && !om.ph.some((x) => near(x, q));
-    const top = k === 0 ? s.top - 6 : y(p.sys);
-    frag.appendChild(div('ph' + (only ? ' only' : ''), p.x - 1, top, null, y(p.sys) + LANE_H - top));
-    frag.appendChild(div('phl' + (only ? ' only' : ''), p.x + 3, k === 0 ? s.top - 20 : y(p.sys) - 2, null, null, '{'));
+}
+
+// 句の段: 句ごとの範囲(色を交互に)と、句の頭({ と番号)。太いとき(句のタブ)は句の頭の線を段の上から引く。
+// other があれば、相手にない句の頭を赤くする
+function phraseRow(frag, pd, r, which, other) {
+  if (!r || !pd) return;
+  const sy = S.geo.systems, ph = pd.phrases, end = scoreEnd();
+  const ro = S.tab === 'idyom';
+  const selI = S.posQ !== null ? phraseAt(ph, S.posQ) : -1;
+  const thin = r.thick ? '' : (ro ? ' ro' : ' thin');
+  const click = (p) => (e) => {
+    e.stopPropagation();
+    const q = bandQ(p.sys, e);
+    if (ro) jumpTo('phrase', q);
+    else if (q !== null) pickPhrasePos(q);
+  };
+  // 最初の句の頭より前(弱起などで句の外)
+  if (ph.length && ph[0] > 1e-6) {
+    for (const p of spans(0, ph[0])) {
+      const el = div('phs lead' + thin, p.x0, sy[p.sys].band + r.y, p.x1 - p.x0, r.h);
+      if (r.thick || ro) el.onclick = click(p);
+      frag.appendChild(el);
+    }
   }
+  ph.forEach((a, i) => {
+    const b = i + 1 < ph.length ? ph[i + 1] : end;
+    const only = other && !other.phrases.some((x) => near(x, a));
+    let first = true;
+    for (const p of spans(a, b)) {
+      const el = div(`phs ${i % 2 ? 'b' : 'a'}${only && first ? ' only' : ''}${which === 'main' && i === selI && S.tab === 'phrase' ? ' sel' : ''}${thin}${r.h < 12 ? ' small' : ''}`,
+                     p.x0, sy[p.sys].band + r.y, p.x1 - p.x0, r.h, first && r.h >= 7 ? `{${i + 1}` : '');
+      el.style.lineHeight = r.h + 'px';
+      el.title = `句 ${i + 1}: ${posText(a)} から ${+(b - a).toFixed(2)} 拍`;
+      if (r.thick || ro) el.onclick = click(p);
+      frag.appendChild(el);
+      first = false;
+    }
+    const p = qx(a), s = sy[p.sys];
+    const top = r.thick && which === 'main' ? s.top - 6 : s.band + r.y;
+    const moving = S.moving !== null && near(S.moving, a) && which === 'main';
+    frag.appendChild(div('ph' + (only ? ' only' : '') + (moving ? ' moving' : '') + (r.thick ? '' : ' thin'), p.x - 1, top, null, s.band + r.y + r.h - top));
+  });
+}
+
+// 旋律の線(句のタブだけ): 旋律の音の符頭に丸を付け、段ごとに線で結ぶ
+function drawMelody() {
+  const old = $('melody');
+  if (old) old.remove();
+  if (S.tab !== 'phrase' || !$('show-melody').checked || !S.R || !S.R.melody || !S.geo) return;
+  const sheet = $('sheet'), sr = sheet.getBoundingClientRect(), ox = -sr.left + sheet.scrollLeft, oy = -sr.top + sheet.scrollTop;
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.id = 'melody';
+  svg.setAttribute('width', sheet.scrollWidth); svg.setAttribute('height', sheet.scrollHeight);
+  let line = [], lastSys = -1;
+  const flush = () => {
+    if (line.length > 1) {
+      const pl = document.createElementNS(svgNS, 'polyline');
+      pl.setAttribute('points', line.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' '));
+      svg.appendChild(pl);
+    }
+    line = [];
+  };
+  for (const [q, , , ids] of S.R.melody) {
+    const el = ids.map((id) => document.getElementById('n-' + id)).find((x) => x);
+    if (!el) continue;
+    const h = (el.querySelector('.notehead') || el).getBoundingClientRect();
+    const x = (h.left + h.right) / 2 + ox, y = (h.top + h.bottom) / 2 + oy, sys = measureOf(q) >= 0 ? S.geo.ms[measureOf(q)].sys : -1;
+    if (sys !== lastSys) flush();
+    lastSys = sys;
+    line.push([x, y]);
+    const c = document.createElementNS(svgNS, 'circle');
+    c.setAttribute('cx', x.toFixed(1)); c.setAttribute('cy', y.toFixed(1)); c.setAttribute('r', Math.max(4, (h.width || 8) * 0.75).toFixed(1));
+    svg.appendChild(c);
+  }
+  flush();
+  $('overlay').appendChild(svg);
 }
 
 // ---- 選ぶ
@@ -320,6 +477,27 @@ function selectSeg(which, i, scroll = false, q = null) {
   drawOverlay();
   renderSelInfo();
   if (scroll) reveal(s.q);
+}
+
+// 位置 q を選ぶ(句のタブ・楽譜のクリック)。句の頭を動かしている途中なら、そこへ動かす
+function selectPos(q, scroll = false) {
+  const R = S.R;
+  S.posQ = q;
+  S.sel = segAt(R.data.segs, q);
+  S.selCmp = R.compare_data ? segAt(R.compare_data.segs, q) : -1;
+  drawOverlay();
+  renderSide(false);
+  if (scroll) reveal(q);
+}
+function pickPhrasePos(q) {
+  if (S.moving !== null) { const from = S.moving; S.moving = null; movePhrase(from, q); return; }
+  selectPos(q);
+}
+
+// IDyOM のタブで帯を押したとき: そのタブに移って、その位置を選ぶ
+function jumpTo(tab, q) {
+  setTab(tab);
+  if (q !== null && q !== undefined) selectPos(q, true);
 }
 
 // 段 sys の横の位置(クリックした所)に最も近い楽譜の位置(音の始まりか小節の頭)
@@ -341,7 +519,7 @@ function reveal(q) {
   if (s.top - 30 < sheet.scrollTop || s.bandBottom + 10 > sheet.scrollTop + sheet.clientHeight) sheet.scrollTop = s.top - 60;
 }
 
-// 楽譜をクリック: その小節の中で最も近い音の始まりを選ぶ(和音も選ぶ)
+// 楽譜をクリック: その小節の中で最も近い音の始まりを選ぶ(和音・句も選ぶ)
 $('svg').addEventListener('click', (e) => {
   if (!S.geo) return;
   const m = e.target.closest('g.measure');
@@ -352,19 +530,29 @@ $('svg').addEventListener('click', (e) => {
   const sr = $('sheet').getBoundingClientRect(), x = e.clientX - sr.left + $('sheet').scrollLeft;
   let best = g.pts[0];
   for (const p of g.pts.slice(0, -1)) if (Math.abs(p[1] - x) < Math.abs(best[1] - x)) best = p;
-  S.posQ = best[0];
-  S.sel = segAt(S.R.data.segs, best[0]);
-  S.selCmp = S.R.compare_data ? segAt(S.R.compare_data.segs, best[0]) : -1;
-  drawOverlay();
-  renderSelInfo();
+  if (S.tab === 'phrase') pickPhrasePos(best[0]);
+  else selectPos(best[0]);
 });
 
 // ---- 右の欄
-function renderSide() {
+const posText = (q) => { const m = S.R.measures[measureOfQ(q)]; return m ? `${m.n} 小節 ${+(q - m.q + 1).toFixed(2)} 拍` : ''; };
+// 小節の添字(描画がなくても求められるように R.measures から)
+function measureOfQ(q) { const ms = S.R.measures; let i = 0; while (i + 1 < ms.length && ms[i + 1].q <= q + 1e-9) i++; return i; }
+
+function renderSide(lists = true) {
+  if (!S.R) return;
   renderSelInfo();
+  renderPhraseInfo();
+  if (S.tab === 'idyom') renderIdyom();
+  if (!lists) { markPhraseList(); return; }
+  renderCadenceList();
+  renderPhraseList();
+}
+
+function renderCadenceList() {
   const R = S.R, d = R.data;
   const cads = d.segs.map((s, i) => [s, i]).filter(([s]) => s.cadence);
-  $('cad-count').textContent = d.missing.includes('終止') ? '(この推定は終止を推定しない)' : `${cads.length} 個・句の頭 ${d.phrases.length}`;
+  $('cad-count').textContent = d.missing.includes('終止') ? '(この推定は終止を推定しない)' : `${cads.length} 個`;
   $('cad-list').innerHTML = '';
   for (const [s, i] of cads) {
     const li = document.createElement('li');
@@ -378,15 +566,10 @@ function renderSide() {
   if (!on) return;
   const items = diffRanges().map((r) => ({ q: r.q0, html: `${r.a.bar} 小節 ${+r.a.beat.toFixed(2)} 拍  ` +
     (r.key ? `調 <span class="red">${esc(r.a.key)} / ${esc(r.b.key)}</span> ` : '') + `${esc(r.a.roman)} / ${esc(r.b.roman)}` }));
-  const A = marks(d), B = marks(R.compare_data);
-  const segPos = (q) => { const s = d.segs[segAt(d.segs, q)]; return `${s.bar} 小節`; };
   if (!d.missing.includes('終止') && !R.compare_data.missing.includes('終止')) {
-    for (const [q, k] of A.cad) if (!B.cad.some(([p, j]) => near(p, q) && j === k)) items.push({ q, html: `${segPos(q)} 終止 <span class="red">${k}</span> は表示だけ` });
-    for (const [q, k] of B.cad) if (!A.cad.some(([p, j]) => near(p, q) && j === k)) items.push({ q, html: `${segPos(q)} 終止 <span class="red">${k}</span> は比べる方だけ` });
-  }
-  if (!d.missing.includes('句') && !R.compare_data.missing.includes('句')) {
-    for (const q of A.ph) if (!B.ph.some((p) => near(p, q))) items.push({ q, html: `${segPos(q)} 句の頭 { は表示だけ` });
-    for (const q of B.ph) if (!A.ph.some((p) => near(p, q))) items.push({ q, html: `${segPos(q)} 句の頭 { は比べる方だけ` });
+    const A = cadsOf(d), B = cadsOf(R.compare_data);
+    for (const [q, k] of A) if (!B.some(([p, j]) => near(p, q) && j === k)) items.push({ q, html: `${posText(q)} 終止 <span class="red">${k}</span> は表示だけ` });
+    for (const [q, k] of B) if (!A.some(([p, j]) => near(p, q) && j === k)) items.push({ q, html: `${posText(q)} 終止 <span class="red">${k}</span> は比べる方だけ` });
   }
   items.sort((a, b) => a.q - b.q);
   $('diff-head').textContent = `違う所 ${items.length} か所`;
@@ -398,6 +581,53 @@ function renderSide() {
   }
 }
 
+// 句の一覧: 番号・頭の位置・長さ(拍と小節)・終わりの終止(句の中で最後の終止。次の句の頭に到着する終止も含める)
+function phraseItems(pd) {
+  const R = S.R, ph = pd ? pd.phrases : [], end = scoreEnd();
+  const cads = R.data.missing.includes('終止') ? [] : cadsOf(R.data);
+  return ph.map((a, i) => {
+    const b = i + 1 < ph.length ? ph[i + 1] : end;
+    const inside = cads.filter(([q]) => q > a + 1e-6 && q <= b + 1e-6);
+    const last = inside.length ? inside[inside.length - 1] : null;
+    const bars = measureOfQ(Math.max(a, b - 1e-6)) - measureOfQ(a) + 1;
+    return { i, a, b, beats: b - a, bars, cad: last ? last[1] : '', cadAtNext: last ? near(last[0], b) : false };
+  });
+}
+function renderPhraseList() {
+  const R = S.R, pd = R.phrase.data;
+  const items = phraseItems(pd);
+  $('ph-count').textContent = pd ? `${items.length} 個` + (pd.phrase_source === 'auto' && R.phrase.source !== 'auto' ? '(句は自動で補った)' : '') : '(句を推定する推定がありません)';
+  $('ph-list').innerHTML = '';
+  for (const it of items) {
+    const li = document.createElement('li');
+    li.innerHTML = `{${it.i + 1}  ${esc(posText(it.a))}  ${+it.beats.toFixed(2)} 拍(${it.bars} 小節)  ` +
+      (it.cad ? `終わりの終止 <b>${esc(it.cad)}</b>${it.cadAtNext ? '(次の句の頭)' : ''}` : '<span class="muted">終止なし</span>');
+    li.dataset.q = it.a;
+    li.onclick = () => selectPos(it.a, true);
+    $('ph-list').appendChild(li);
+  }
+  markPhraseList();
+  const on = !!(R.phrase.compare_data && pd);
+  $('pdiff-head').hidden = $('pdiff-list').hidden = !on;
+  $('pdiff-list').innerHTML = '';
+  if (!on) return;
+  const A = pd.phrases, B = R.phrase.compare_data.phrases, out = [];
+  for (const q of A) if (!B.some((p) => near(p, q))) out.push({ q, html: `${posText(q)} 句の頭 <span class="red">{</span> は表示だけ` });
+  for (const q of B) if (!A.some((p) => near(p, q))) out.push({ q, html: `${posText(q)} 句の頭 <span class="red">{</span> は比べる方だけ` });
+  out.sort((a, b) => a.q - b.q);
+  $('pdiff-head').textContent = `違う所 ${out.length} か所`;
+  for (const it of out) {
+    const li = document.createElement('li');
+    li.innerHTML = it.html;
+    li.onclick = () => selectPos(it.q, true);
+    $('pdiff-list').appendChild(li);
+  }
+}
+function markPhraseList() {
+  const pd = S.R && S.R.phrase.data, i = pd && S.posQ !== null ? phraseAt(pd.phrases, S.posQ) : -1;
+  [...$('ph-list').children].forEach((li, k) => li.classList.toggle('active', k === i));
+}
+
 function renderSelInfo() {
   const R = S.R;
   renderEdit();
@@ -405,69 +635,113 @@ function renderSelInfo() {
   const s = R.data.segs[S.sel], c = R.compare_data && S.selCmp >= 0 ? R.compare_data.segs[S.selCmp] : null;
   const row = (name, a, b) => `<tr><th>${name}</th><td>${esc(a || '-')}</td>${c ? `<td class="${a !== b ? 'red' : ''}">${esc(b || '-')}</td>` : ''}</tr>`;
   const pos = S.posQ !== null ? S.posQ : s.q;
-  const m = R.measures[measureOf(pos)];
+  const pd = R.phrase.data, pi = pd ? phraseAt(pd.phrases, pos) : -1;
   $('sel-info').innerHTML = `<table>${c ? '<tr><th></th><td class="muted">表示</td><td class="muted">比べる</td></tr>' : ''}` +
-    `<tr><th>位置</th><td colspan="2">${esc(m ? m.n : '')} 小節 ${m ? +(pos - m.q + 1).toFixed(2) : ''} 拍(和音は ${esc(s.bar)} 小節 ${+s.beat.toFixed(2)} 拍から ${+(s.end - s.q).toFixed(2)} 拍)</td></tr>` +
+    `<tr><th>位置</th><td colspan="2">${esc(posText(pos))}(和音は ${esc(s.bar)} 小節 ${+s.beat.toFixed(2)} 拍から ${+(s.end - s.q).toFixed(2)} 拍)</td></tr>` +
     row('調', s.key, c && c.key) + row('ローマ数字', s.roman, c && c.roman) + row('機能', s.function, c && c.function) +
-    row('終止', s.cadence, c && c.cadence) + row('句の頭', s.phrase ? '{' : '', c && (c.phrase ? '{' : '')) + '</table>';
+    row('終止', s.cadence, c && c.cadence) +
+    `<tr><th>句</th><td colspan="2" class="muted">${pi >= 0 ? `{${pi + 1}(句のタブの推定)` : '-'}</td></tr></table>`;
 }
 
-// ---- 直す(T41)
-// 選んだ和音の調・ローマ数字・機能・終止・句の頭を直す、区切りを足す・消す。直すたびに、表示している推定の行の並び
-// (segs の q・key・roman・function・cadence・phrase)を直して送り、サーバーが楽譜ごとの分析の TSV に人が直したファイルとして書く
-// (POST /api/analysis)。人の修正がない楽譜では、表示している推定(専門家・手法など)を元に作る。
-// 取り消し・やり直しは画面を開いている間だけ(前の行の並びを送り直す)。値はサーバーが確かめ、読めなければ知らせる
-const rowOf = (s) => ({ q: s.q, key: s.key, roman: s.roman, function: s.function, cadence: s.cadence, phrase: !!s.phrase });
-const posText = (q) => { const m = S.R.measures[measureOf(q)]; return m ? `${m.n} 小節 ${+(q - m.q + 1).toFixed(2)} 拍` : ''; };
+function renderPhraseInfo() {
+  const R = S.R;
+  renderPhraseEdit();
+  const pd = R && R.phrase.data;
+  if (!R || !pd || S.posQ === null) { $('psel-info').textContent = '句の帯か楽譜をクリックすると選べます。'; return; }
+  const items = phraseItems(pd), i = phraseAt(pd.phrases, S.posQ);
+  const head = `<tr><th>位置</th><td>${esc(posText(S.posQ))}${pd.phrases.some((p) => near(p, S.posQ)) ? '(句の頭)' : ''}</td></tr>`;
+  if (i < 0) { $('psel-info').innerHTML = `<table>${head}<tr><th>句</th><td class="muted">最初の句の頭より前</td></tr></table>`; return; }
+  const it = items[i];
+  const cmp = R.phrase.compare_data;
+  const ci = cmp ? phraseAt(cmp.phrases, S.posQ) : -1;
+  $('psel-info').innerHTML = `<table>${head}<tr><th>句</th><td>{${i + 1}: ${esc(posText(it.a))} から ${+it.beats.toFixed(2)} 拍(${it.bars} 小節)</td></tr>` +
+    `<tr><th>終わりの終止</th><td>${it.cad ? esc(it.cad) + '(和声のタブの推定)' : '<span class="muted">なし</span>'}</td></tr>` +
+    (cmp ? `<tr><th>比べる</th><td>${ci >= 0 ? `{${ci + 1}: ${esc(posText(cmp.phrases[ci]))} から` : '最初の句の頭より前'}</td></tr>` : '') + '</table>';
+}
+
+// ---- 直す(T41・T56)
+// 和声のタブ: 選んだ和音の調・ローマ数字・機能・終止を直す、区切りを足す・消す。句のタブ: 句の頭を置く・消す・動かす。
+// 直すたびに、表示している和声の推定の和音の行(segs の q・key・roman・function・cadence)と、表示している句の推定の句の頭を送り、
+// サーバーが楽譜ごとの分析の TSV に人が直したファイルとして書く(POST /api/analysis)。人の修正がない楽譜では、表示している推定を元に作る。
+// 取り消し・やり直しは画面を開いている間だけで、全体で 1 本(前の和音の行と句の頭を送り直す。項目にどのタブの修正かを持つ)
+const rowOf = (s) => ({ q: s.q, key: s.key, roman: s.roman, function: s.function, cadence: s.cadence });
+const curState = () => ({ rows: S.R.data.segs.map(rowOf), phrases: [...phrasesOf(S.R.phrase.data)] });
 
 function clearHistory() { S.undo = []; S.redo = []; renderHistory(); }
 function renderHistory() {
-  $('btn-undo').disabled = !S.undo.length || S.busy;
-  $('btn-redo').disabled = !S.redo.length || S.busy;
+  const u = S.undo[S.undo.length - 1], r = S.redo[S.redo.length - 1];
+  $('btn-undo').disabled = !u || S.busy;
+  $('btn-redo').disabled = !r || S.busy;
+  $('btn-undo').title = u ? `取り消す: 〔${TAB_JA[u.tab]}〕${u.what}(⌘Z)` : '修正を取り消す(⌘Z)';
+  $('btn-redo').title = r ? `やり直す: 〔${TAB_JA[r.tab]}〕${r.what}(⌘⇧Z)` : '取り消した修正をやり直す(⌘⇧Z)';
+}
+
+function editNote() {
+  const R = S.R;
+  const src = R.sources.find((x) => x.id === R.source) || {}, psrc = R.sources.find((x) => x.id === R.phrase.source) || {};
+  const file = R.sources.find((x) => x.id === 'file');
+  if (R.source === 'file' && R.phrase.source === 'file' && src.kind === 'edited') return `人の修正を直します(書くたびに前のものを .bak に残します): ${R.shared_path}`;
+  const what = R.source === R.phrase.source ? `「${src.label}」` : `和声は「${src.label}」、句は「${psrc.label}」`;
+  return `直すと${what}を元に人の修正を作り、${R.shared_path} に書きます` + (file && (R.source !== 'file' || R.phrase.source !== 'file') ? '(今ある TSV は確かめてから置き換え、.bak に残します)' : '');
 }
 
 function renderEdit() {
   const R = S.R, s = R && S.sel >= 0 ? R.data.segs[S.sel] : null;
   const noHarm = !!R && R.data.missing.includes('調・和声');
   const can = !!s && !noHarm && !S.busy;
-  for (const id of ['ed-key', 'ed-roman', 'ed-function', 'ed-cadence', 'ed-phrase']) $(id).disabled = !can;
+  for (const id of ['ed-key', 'ed-roman', 'ed-function', 'ed-cadence']) $(id).disabled = !can;
   $('ed-key').classList.remove('bad'); $('ed-roman').classList.remove('bad');
   $('edit-msg').textContent = '';
   renderHistory();
   if (!R) { $('edit-note').textContent = ''; return; }
-  const src = R.sources.find((x) => x.id === R.source) || {}, file = R.sources.find((x) => x.id === 'file');
-  $('edit-note').textContent = noHarm ? 'この推定は調・和声を推定しないので、修正の元にできません。' :
-    R.source === 'file' && src.kind === 'edited' ? `人の修正を直します(書くたびに前のものを .bak に残します): ${R.shared_path}` :
-    `直すと「${src.label}」を元に人の修正を作り、${R.shared_path} に書きます` +
-    (file && R.source !== 'file' ? '(今ある TSV は確かめてから置き換え、.bak に残します)' : '');
+  $('edit-note').textContent = noHarm ? 'この推定は調・和声を推定しないので、修正の元にできません。' : editNote();
   if (!s) {
     for (const id of ['ed-key', 'ed-roman']) $(id).value = '';
-    $('ed-function').value = ''; $('ed-cadence').value = ''; $('ed-phrase').checked = false;
+    $('ed-function').value = ''; $('ed-cadence').value = '';
     $('ed-pos').textContent = '和音を選ぶと直せます';
-    $('ed-split').disabled = $('ed-split-phrase').disabled = $('ed-merge').disabled = true;
+    $('ed-split').disabled = $('ed-merge').disabled = true;
     return;
   }
   $('ed-pos').textContent = `${s.bar} 小節 ${+s.beat.toFixed(2)} 拍から`;
   $('ed-key').value = s.key; $('ed-roman').value = s.roman; $('ed-function').value = s.function;
-  $('ed-cadence').value = s.cadence; $('ed-phrase').checked = !!s.phrase;
+  $('ed-cadence').value = s.cadence;
   const inside = S.posQ !== null && S.posQ > s.q + 1e-6 && S.posQ < s.end - 1e-6;
-  $('ed-split').disabled = $('ed-split-phrase').disabled = !can || !inside;
-  const at = inside ? posText(S.posQ) : '';
-  $('ed-split').title = inside ? `${at}で区切る` : '帯か楽譜の、この和音の途中をクリックしてから';
-  $('ed-split-phrase').title = inside ? `${at}で区切り、そこから句を始める` : '帯か楽譜の、この和音の途中をクリックしてから';
+  $('ed-split').disabled = !can || !inside;
+  $('ed-split').title = inside ? `${posText(S.posQ)}で区切る` : '帯か楽譜の、この和音の途中をクリックしてから';
   $('ed-merge').disabled = !can || S.sel === 0;
 }
 
-// 直して送る。fn(rows) が行の並びを書き換える(false を返せば何もしない)。送れたら true
-async function edit(fn, what) {
+function renderPhraseEdit() {
+  const R = S.R, pd = R && R.phrase.data;
+  const noHarm = !!R && R.data.missing.includes('調・和声');
+  const can = !!pd && !noHarm && !S.busy;
+  const pos = S.posQ, isHead = pd && pos !== null && pd.phrases.some((p) => near(p, pos));
+  const i = pd && pos !== null ? phraseAt(pd.phrases, pos) : -1;
+  $('ped-add').disabled = !can || pos === null || isHead;
+  $('ped-del').disabled = !can || i < 0;
+  $('ped-move').disabled = !can || i < 0;
+  $('ped-add').title = pos !== null ? `${posText(pos)}から句を始める(和音は分かれない)` : '帯か楽譜をクリックして位置を選んでから';
+  $('ped-del').title = i >= 0 ? `句 {${i + 1}(${posText(pd.phrases[i])})の頭を消して、前の句とつなぐ` : '句を選んでから';
+  $('ped-move').textContent = S.moving !== null ? '動かす先をクリック…(Esc でやめる)' : '句の頭を動かす…';
+  $('ped-move').title = i >= 0 ? `句 {${i + 1}(${posText(pd.phrases[i])})の頭を、次にクリックした位置へ動かす` : '句を選んでから';
+  $('ped-pos').textContent = pos !== null ? posText(pos) : '位置を選ぶと直せます';
+  $('pedit-msg').textContent = '';
+  if (!R) { $('pedit-note').textContent = ''; return; }
+  $('pedit-note').textContent = noHarm ? '和声のタブの「表示」が調・和声を推定しないので、直せません(和声のタブで表示を変えてください)。' :
+    !pd ? '句を推定する推定がありません。' : editNote();
+}
+
+// 直して送る。fn(state) が {rows, phrases} を書き換える(false を返せば何もしない)。送れたら true
+async function edit(fn, what, tab) {
   const R = S.R;
   if (!R || S.busy) return false;
-  const before = R.data.segs.map(rowOf), rows = before.map((r) => ({ ...r }));
-  if (fn(rows) === false) return false;
-  const ok = await send(rows, R.source);
+  const before = curState(), st = curState();
+  if (fn(st) === false) return false;
+  const q = S.posQ;
+  const ok = await send(st, R.source, R.phrase.source);
   if (ok) {
-    S.undo.push(before); S.redo = []; renderHistory();
-    status(`直しました(${what})。${S.R.shared_path} に書きました。`);
+    S.undo.push({ ...before, tab, what: what + (q !== null ? `(${posText(q)})` : ''), q }); S.redo = []; renderHistory();
+    status(`直しました(〔${TAB_JA[tab]}〕${what})。${S.R.shared_path} に書きました。`);
   }
   return ok;
 }
@@ -476,10 +750,12 @@ function post(body) {
   return fetch('/api/analysis', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 }
 
-// 行の並びを送る。source は元にした推定。比べる推定がなく、ほかの推定を元に直し始めたときは、その推定と比べる
-async function send(rows, source) {
+// 和音の行と句の頭を送る。source・psource は元にした推定。比べる推定がなく、ほかの推定を元に直し始めたときは、その推定と比べる
+async function send(st, source, psource) {
   const R = S.R, score = S.score;
-  const body = { score, rows, source, compare: R.compare || (source !== 'file' ? source : ''), base_mtime: R.file_mtime };
+  const body = { score, rows: st.rows, phrases: st.phrases, source, psource,
+                 compare: R.compare || (source !== 'file' ? source : ''),
+                 pcompare: R.phrase.compare || (psource !== 'file' ? psource : ''), base_mtime: R.file_mtime };
   S.busy = true; renderHistory();
   try {
     let res = await post(body);
@@ -506,8 +782,8 @@ async function send(rows, source) {
     return true;
   } catch (e) {
     S.busy = false;
-    renderEdit();
-    $('edit-msg').textContent = e.message;
+    renderEdit(); renderPhraseEdit();
+    $(S.tab === 'phrase' ? 'pedit-msg' : 'edit-msg').textContent = e.message;
     status('直せませんでした: ' + e.message);
     return false;
   } finally {
@@ -517,36 +793,74 @@ async function send(rows, source) {
 
 async function editField(field, value) {
   const i = S.sel;
-  const ok = await edit((rows) => {
-    const r = rows[i];
+  const ok = await edit((st) => {
+    const r = st.rows[i];
     if (!r || r[field] === value) return false;
     r[field] = value;
     if (field === 'roman' || field === 'key') r.function = '';   // 機能は和音と調から決め直す
-  }, { key: '調', roman: '和音', function: '機能', cadence: '終止', phrase: '句の頭' }[field]);
+  }, { key: '調', roman: '和音', function: '機能', cadence: '終止' }[field] + 'を直した', 'harmony');
   if (!ok && (field === 'key' || field === 'roman') && $('edit-msg').textContent) {   // 読めない値: 入れた値を残して印を付ける
     $('ed-' + field).value = value; $('ed-' + field).classList.add('bad'); $('ed-' + field).focus();
   }
 }
-function split(phrase) {
+function split() {
   const i = S.sel, q = S.posQ;
-  edit((rows) => {
-    const r = rows[i];
-    if (!r || q === null || q <= r.q + 1e-6 || (rows[i + 1] && q >= rows[i + 1].q - 1e-6)) return false;
-    rows.splice(i + 1, 0, { ...r, q, cadence: '', phrase: !!phrase });
-  }, phrase ? '句の頭を足した' : '区切りを足した');
+  edit((st) => {
+    const r = st.rows[i];
+    if (!r || q === null || q <= r.q + 1e-6 || (st.rows[i + 1] && q >= st.rows[i + 1].q - 1e-6)) return false;
+    st.rows.splice(i + 1, 0, { ...r, q, cadence: '' });
+  }, '区切りを足した', 'harmony');
 }
 function merge() {
   const i = S.sel;
   if (i <= 0) return;
   const prevQ = S.R.data.segs[i - 1].q;
-  edit((rows) => { rows.splice(i, 1); S.posQ = prevQ; }, '区切りを消した');
+  edit((st) => { st.rows.splice(i, 1); S.posQ = prevQ; }, '区切りを消した', 'harmony');
 }
+// 句の頭(和音は変えない)
+function addPhrase() {
+  const q = S.posQ;
+  if (q === null) return;
+  edit((st) => {
+    if (st.phrases.some((p) => near(p, q))) return false;
+    st.phrases.push(q); st.phrases.sort((a, b) => a - b);
+  }, '句の頭を置いた', 'phrase');
+}
+function delPhrase() {
+  const pd = S.R.phrase.data, i = pd && S.posQ !== null ? phraseAt(pd.phrases, S.posQ) : -1;
+  if (i < 0) return;
+  const a = pd.phrases[i];
+  S.posQ = a;
+  edit((st) => { st.phrases = st.phrases.filter((p) => !near(p, a)); }, '句の頭を消した', 'phrase');
+}
+function startMove() {
+  if (S.moving !== null) { S.moving = null; drawOverlay(); renderPhraseEdit(); status('句の頭を動かすのをやめました。'); return; }
+  const pd = S.R.phrase.data, i = pd && S.posQ !== null ? phraseAt(pd.phrases, S.posQ) : -1;
+  if (i < 0) return;
+  S.moving = pd.phrases[i];
+  drawOverlay(); renderPhraseEdit();
+  status(`句 {${i + 1}(${posText(S.moving)})の頭を動かします。動かす先を帯か楽譜でクリックしてください(Esc でやめる)。`);
+}
+function movePhrase(from, to) {
+  if (to === null || near(from, to)) { drawOverlay(); renderPhraseEdit(); return; }
+  S.posQ = to;
+  edit((st) => {
+    if (st.phrases.some((p) => near(p, to))) return false;
+    st.phrases = st.phrases.filter((p) => !near(p, from)).concat([to]).sort((a, b) => a - b);
+  }, `句の頭を動かした(${posText(from)} から)`, 'phrase').then((ok) => { if (!ok) { status('動かせませんでした(動かす先にすでに句の頭があります)。'); drawOverlay(); renderPhraseEdit(); } });
+}
+
 async function undoRedo(redo) {
   const from = redo ? S.redo : S.undo, to = redo ? S.undo : S.redo;
   if (!from.length || S.busy || !S.R) return;
-  if (S.R.source !== 'file') { status('取り消し・やり直しは、分析の TSV(人の修正)を表示しているときだけです。'); return; }
-  const rows = from.pop(), cur = S.R.data.segs.map(rowOf);
-  if (await send(rows, 'file')) { to.push(cur); status(redo ? '1 つやり直しました。' : '1 つ取り消しました。'); } else from.push(rows);
+  if (S.R.source !== 'file' || S.R.phrase.source !== 'file') { status('取り消し・やり直しは、和声・句とも分析の TSV(人の修正)を表示しているときだけです。'); return; }
+  const item = from.pop(), cur = curState();
+  if (item.tab !== S.tab) setTab(item.tab);   // 別のタブの修正を戻すときは、そのタブに切り替えて見せる
+  if (await send(item, 'file', 'file')) {
+    to.push({ ...cur, tab: item.tab, what: item.what, q: item.q });
+    if (item.q !== null && item.q !== undefined && S.geo) selectPos(item.q, true);
+    status(`${redo ? 'やり直しました' : '取り消しました'}: 〔${TAB_JA[item.tab]}〕${item.what}`);
+  } else from.push(item);
   renderHistory();
 }
 
@@ -562,29 +876,64 @@ function askChoice(msg, detail, okLabel) {
   });
 }
 
-// ---- 専門家の注釈との一致(compare_methods と同じ数え方)
+// ---- 専門家の注釈との一致(compare_methods と同じ数え方)。和声のタブは調・和音・終止の列、句のタブは句の頭の列
 async function loadAccuracy() {
   const score = S.score;
-  $('accuracy').textContent = '計算中…';
+  S.accuracy = null;
+  $('accuracy').textContent = $('paccuracy').textContent = '計算中…';
   try {
     const a = await getJSON(`/api/accuracy?score=${encodeURIComponent(score)}`);
     if (score !== S.score) return;
     S.accuracy = a;
-    if (!a.available) { $('accuracy').textContent = a.reason; return; }
-    const head = ['推定', ...a.head];
-    $('accuracy').innerHTML = `<div class="muted">${esc(a.title)}(${esc(a.piece)})${a.dev ? '。この曲は手法の調整に使った(DEV)' : ''}。` +
-      '調・根音・ローマ数字は時間の割合。終止は位置の差 1.5 拍以内、句の頭は 1 拍以内で一致</div>' +
-      `<table><tr>${head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr>` +
-      a.rows.map((r) => `<tr data-id="${esc(r.id)}"><td title="${esc(labelOf(r.id))}">${esc(labelOf(r.id))}</td>${r.cells.map((x) => `<td>${esc(x)}</td>`).join('')}</tr>`).join('') +
+    renderAccuracy();
+  } catch (e) { $('accuracy').textContent = $('paccuracy').textContent = '計算できませんでした: ' + e.message; }
+}
+function renderAccuracy() {
+  const a = S.accuracy;
+  if (!a) return;
+  for (const [el, isPh] of [[$('accuracy'), false], [$('paccuracy'), true]]) {
+    if (!a.available) { el.textContent = a.reason; continue; }
+    const cols = a.head.map((h, i) => [h, i]).filter(([h]) => h.startsWith('句') === isPh);
+    el.innerHTML = `<div class="muted">${esc(a.title)}(${esc(a.piece)})${a.dev ? '。この曲は手法の調整に使った(DEV)' : ''}。` +
+      (isPh ? '句の頭は 1 拍以内で一致' : '調・根音・ローマ数字は時間の割合。終止は位置の差 1.5 拍以内で一致') + '</div>' +
+      `<table><tr><th>推定</th>${cols.map(([h]) => `<th>${esc(h)}</th>`).join('')}</tr>` +
+      a.rows.map((r) => `<tr data-id="${esc(r.id)}"><td title="${esc(labelOf(r.id))}">${esc(labelOf(r.id))}</td>${cols.map(([, i]) => `<td>${esc(r.cells[i])}</td>`).join('')}</tr>`).join('') +
       '</table>';
-    renderAccuracyHighlight();
-  } catch (e) { $('accuracy').textContent = '計算できませんでした: ' + e.message; }
+  }
+  renderAccuracyHighlight();
 }
 function labelOf(id) { const s = S.R && S.R.sources.find((x) => x.id === id); return s ? s.label : id; }
 function renderAccuracyHighlight() {
-  for (const tr of $('accuracy').querySelectorAll('tr[data-id]')) {
-    tr.classList.toggle('cur', !!S.R && (tr.dataset.id === S.R.source || tr.dataset.id === S.R.compare));
-  }
+  const R = S.R;
+  for (const tr of $('accuracy').querySelectorAll('tr[data-id]')) tr.classList.toggle('cur', !!R && (tr.dataset.id === R.source || tr.dataset.id === R.compare));
+  for (const tr of $('paccuracy').querySelectorAll('tr[data-id]')) tr.classList.toggle('cur', !!R && (tr.dataset.id === R.phrase.source || tr.dataset.id === R.phrase.compare));
+}
+
+// ---- IDyOM のタブ(T56 は骨組み。結果のファイルの有無だけ。中身は T50)
+async function loadIdyom() {
+  if (!S.score) { $('idyom-info').textContent = '楽譜を選んでください。'; return; }
+  if (S.idyom && S.idyom.score === S.score) { renderIdyom(); return; }
+  const score = S.score;
+  try {
+    const r = await getJSON(`/api/idyom?score=${encodeURIComponent(score)}`);
+    if (score !== S.score) return;
+    S.idyom = { ...r, score };
+  } catch (e) { S.idyom = { score, error: e.message }; }
+  renderIdyom();
+}
+function renderIdyom() {
+  const I = S.idyom;
+  if (!I) { $('idyom-info').textContent = '読み込み中…'; return; }
+  if (I.error) { $('idyom-info').textContent = '読めませんでした: ' + I.error; return; }
+  $('idyom-info').innerHTML = I.available
+    ? `結果のファイルがあります(表示は T50 で作ります):<ul>${I.files.map((f) => `<li class="small">${esc(f)}</li>`).join('')}</ul>`
+    : `まだ解析していません。この楽譜の IDyOM の結果が ${esc(I.dir)} にありません。解析はコマンドで行います(T49・T54)。`;
+  const R = S.R;
+  if (!R || S.posQ === null) { $('idyom-sel').textContent = '帯を押すと、和声・句のタブのその位置に移ります。'; return; }
+  const s = R.data.segs[segAt(R.data.segs, S.posQ)], pd = R.phrase.data, pi = pd ? phraseAt(pd.phrases, S.posQ) : -1;
+  $('idyom-sel').innerHTML = `<table><tr><th>位置</th><td>${esc(posText(S.posQ))}</td></tr>` +
+    `<tr><th>和音</th><td>${esc(s.key)} ${esc(s.roman)} ${esc(s.function)}${s.cadence ? ' ' + esc(s.cadence) : ''}</td></tr>` +
+    `<tr><th>句</th><td>${pi >= 0 ? `{${pi + 1}` : '-'}</td></tr></table>`;
 }
 
 // ---- 鳴らす(合成音。四分音符の位置をテンポで秒にする)
@@ -676,9 +1025,17 @@ function playFromSel() {
   const from = S.posQ !== null ? S.posQ : S.sel >= 0 ? R.data.segs[S.sel].q : (R.measures[0] ? R.measures[0].q : 0);
   play(from);
 }
+// 和声のタブ: 選んだ和音だけ。句のタブ: 選んだ句だけ
 function playChord() {
   const R = S.R;
-  if (!R || S.sel < 0) { status('鳴らす和音を選んでください'); return; }
+  if (!R) return;
+  if (S.tab === 'phrase') {
+    const pd = R.phrase.data, i = pd && S.posQ !== null ? phraseAt(pd.phrases, S.posQ) : -1;
+    if (i < 0) { status('鳴らす句を選んでください'); return; }
+    play(pd.phrases[i], i + 1 < pd.phrases.length ? pd.phrases[i + 1] : scoreEnd());
+    return;
+  }
+  if (S.sel < 0) { status('鳴らす和音を選んでください'); return; }
   const s = R.data.segs[S.sel];
   play(s.q, s.end);
 }
@@ -707,13 +1064,15 @@ function openFile(path) {
 }
 
 // ---- 操作
+const reload = (sel) => loadAnalysis(sel).then(() => relayout()).catch((err) => status('読めませんでした: ' + err.message));
 $('score-sel').onchange = (e) => openScore(e.target.value);
-$('source-sel').onchange = (e) => {
-  const cmp = S.R.compare === e.target.value ? '' : S.R.compare;
-  loadAnalysis(e.target.value, cmp).catch((err) => status('読めませんでした: ' + err.message));
-};
-$('compare-sel').onchange = (e) => loadAnalysis(S.R.source, e.target.value).then(() => relayout())
-  .catch((err) => status('読めませんでした: ' + err.message));
+$('source-sel').onchange = (e) => reload({ source: e.target.value, compare: S.R.compare === e.target.value ? '' : S.R.compare });
+$('compare-sel').onchange = (e) => reload({ compare: e.target.value });
+$('psource-sel').onchange = (e) => reload({ psource: e.target.value, pcompare: S.R.phrase.compare === e.target.value ? '' : S.R.phrase.compare });
+$('pcompare-sel').onchange = (e) => reload({ pcompare: e.target.value });
+$('show-melody').onchange = () => drawMelody();
+for (const b of document.querySelectorAll('#tabbar .tab')) b.onclick = () => setTab(b.dataset.tab);
+window.addEventListener('hashchange', () => setTab(tabFromHash(), false));
 $('btn-play').onclick = playFromSel;
 $('btn-chord').onclick = playChord;
 $('btn-stop').onclick = stop;
@@ -723,10 +1082,11 @@ $('ed-key').onchange = (e) => editField('key', e.target.value.trim());
 $('ed-roman').onchange = (e) => editField('roman', e.target.value.trim());
 $('ed-function').onchange = (e) => editField('function', e.target.value);
 $('ed-cadence').onchange = (e) => editField('cadence', e.target.value);
-$('ed-phrase').onchange = (e) => editField('phrase', e.target.checked);
-$('ed-split').onclick = () => split(false);
-$('ed-split-phrase').onclick = () => split(true);
+$('ed-split').onclick = split;
 $('ed-merge').onclick = merge;
+$('ped-add').onclick = addPhrase;
+$('ped-del').onclick = delPhrase;
+$('ped-move').onclick = startMove;
 $('tempo').onchange = () => { S.tempoSet = true; };
 $('vol').oninput = (e) => { if (master) master.gain.value = +e.target.value; };
 $('btn-browse').onclick = () => { $('browse').showModal(); browse(S.browseDir); };
@@ -739,10 +1099,19 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.key === ' ') { e.preventDefault(); playFromSel(); }
   else if (e.key === 'Enter') { e.preventDefault(); playChord(); }
-  else if (e.key === 'Escape') stop();
+  else if (e.key === 'Escape') { stop(); if (S.moving !== null) startMove(); }
   else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && S.R) {
     e.preventDefault();
-    const n = S.R.data.segs.length, i = S.sel < 0 ? 0 : Math.max(0, Math.min(n - 1, S.sel + (e.key === 'ArrowRight' ? 1 : -1)));
+    const dir = e.key === 'ArrowRight' ? 1 : -1;
+    if (S.tab === 'phrase') {   // 句のタブ: 前後の句の頭へ
+      const ph = phrasesOf(S.R.phrase.data);
+      if (!ph.length) return;
+      const i = S.posQ === null ? -1 : phraseAt(ph, S.posQ), onHead = i >= 0 && near(ph[i], S.posQ);
+      const j = Math.max(0, Math.min(ph.length - 1, dir > 0 ? i + 1 : (onHead ? i - 1 : i)));
+      selectPos(ph[j], true);
+      return;
+    }
+    const n = S.R.data.segs.length, i = S.sel < 0 ? 0 : Math.max(0, Math.min(n - 1, S.sel + dir));
     selectSeg('main', i, true);
   }
 });

@@ -93,7 +93,8 @@ DCML の `{`・`}{` を句の頭とし、一対一の対応で 1 拍以内を一
 
 ## 7. 直すとき
 
-annotator の「和声・句」の帯(docs/transcription/annotator_spec.md の「楽譜分析の帯」)で、和音を選んで「句の頭」の印を付け外しするか、
-和音の途中をクリックして「ここから句」。修正はプロジェクトの harmony.tsv(T31 の TSV の phrase の列)に残り、
-「書き出す」→「楽譜分析の TSV」で note_table が読む場所に置ける。TSV を直接直すときは、句の頭の行の phrase の列に `{` を書く
-(bar・beat・phrase だけの行を足してもよい)。
+楽曲分析アプリ(`make analysis`)の **句のタブ**(T56。docs/score_analysis/app_spec.md)で、位置を選んで「ここに句の頭を置く」、
+句を選んで「句の頭を消す」「句の頭を動かす…」。句の頭は和音と別に持つので、和音の途中に置いても和音は分かれない。
+修正は楽譜ごとの分析の TSV(output/score_analysis/<楽譜名>.harmony.tsv)の句の頭の表に残り、note_table・annotator・演奏の分析アプリが読む。
+TSV を直接直すときは、句の頭の表(見出し `bar beat pos phrase`)に行を足す・消す(形は docs/score_analysis/evaluation.md の「人が直すファイル」)。
+(T36〜T40 の annotator の帯での修正と、和音の行の phrase の列は古いやり方。古い形のファイルも読める)

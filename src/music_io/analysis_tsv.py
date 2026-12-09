@@ -1,8 +1,9 @@
-"""楽曲分析の TSV(調・和声・終止・句。1 行が 1 つの和音)の読み書き。推定の規則は含まない
+"""楽曲分析の TSV(調・和声・終止・句。和音の表と句の頭の表)の読み書き。推定の規則は含まない
 
 楽曲分析の結果は、楽譜ごとの TSV(<置き場所>/<楽譜のファイル名>.harmony.tsv)でアプリどうしをつなぐ。
 推定する側(score_analysis)も、表示する側(採譜 GUI の帯・演奏の分析)も、ここで読み書きする。
-列と直し方は HEADER(TSV の頭の説明)を参照。
+列と直し方は HEADER(TSV の頭の説明)を参照。形式 2(T56)では句の頭を和音の区切りと別の表に持つ。
+古い形(和音の表の phrase の列)も読む(句の頭のためだけに分けた行は前の和音とつなぐ)。書くのはいつも形式 2。
 
   Harmony           区間(調・和音・終止・句の頭)の並び。位置は tick(tpqn は四分音符あたり)
   read / write      TSV を Harmony にする / Harmony を TSV に書く(人が直したファイルは上書きしない)
@@ -36,11 +37,15 @@ SYMBOL = {'M': '', 'm': 'm', 'o': 'dim', 'Mm7': '7', 'mm7': 'm7', 'ø7': 'm7b5',
 FUNCTION_MAJOR = {0: 'T', 2: 'S', 4: 'T', 5: 'S', 7: 'D', 9: 'T', 11: 'D', 1: 'S', 3: 'T', 8: 'S', 10: 'S', 6: 'D'}
 FUNCTION_MINOR = {0: 'T', 2: 'S', 3: 'T', 5: 'S', 7: 'D', 8: 'T', 10: 'D', 11: 'D', 1: 'S', 4: 'T', 6: 'D', 9: 'S'}
 
-COLUMNS = ['bar', 'beat', 'pos', 'key', 'roman', 'function', 'cadence', 'phrase', 'chord', 'bass']
+COLUMNS = ['bar', 'beat', 'pos', 'key', 'roman', 'function', 'cadence', 'phrase', 'chord', 'bass']   # 古い形(形式 1)の列
+CHORD_COLUMNS = ['bar', 'beat', 'pos', 'key', 'roman', 'function', 'cadence', 'chord', 'bass']   # 和音の表(形式 2)
+PHRASE_COLUMNS = ['bar', 'beat', 'pos', 'phrase']   # 句の頭の表(形式 2)
+FORMAT = 2
 HEADER = """\
-# 楽譜分析(調・和声・終止・句)。1 行が 1 つの和音で、次の行の位置まで続く
+# 楽譜分析(調・和声・終止・句)。句の頭の表(1 行が 1 つの句の頭)と、和音の表(1 行が 1 つの和音で、次の行の位置まで続く)
 # 自動分析(score_analysis/harmony.py)の結果。このファイルがあれば、自動分析より優先して使う
-# 列
+# 形式: 2(句の頭は和音と別の表。和音の区切りとは関係なく置ける。T56)
+# 和音の表の列
 #   bar      小節番号(MusicXML の measure の number)
 #   beat     小節の中の位置(四分音符単位、小節の頭が 1。6/8 拍子の 2 拍目は 2.5)
 #   pos      曲頭からの位置(四分音符、参考。読み込みでは bar と beat を使い、bar が空のときだけ pos を使う)
@@ -49,13 +54,15 @@ HEADER = """\
 #   function 機能(T / S / D)。空なら roman と key から決め直す(roman を直したら、ここを空にするとよい)
 #   cadence  この位置に到着する終止(PAC 完全終止 / IAC 不完全終止 / HC 半終止 / DC 偽終止 / 空。
 #            専門家の注釈には EC 回避された終止 / PC 変格終止 もある)
-#   phrase   { ならこの位置から句(フレーズ)が始まる(空なら句の途中)。句の頭だけを足すときは bar・beat・phrase だけの行を足す。
-#            この列のない古いファイルでは、句は自動分析で決める
 #   chord, bass  和音と最低音の音名(参考。読み込みでは使わない)
+# 句の頭の表: 「bar beat pos phrase」の見出しの行から、和音の表の見出しの行まで。1 行が 1 つの句の頭(bar・beat か pos。
+#   phrase は { の印)。句の頭を足す・消すときは、この表の行を足す・消す(和音の表は変えなくてよい)。
+#   表がなければ句は分からない(自動分析で補う)。ファイルの終わりに足した行は和音の表に入る
+# 古い形(形式 1): 和音の表に phrase の列があり、{ の行から句が始まる。句の頭のためだけに分けた行(前の行と調・和音・機能が同じで
+#   終止のない行)は、読むときに前の和音とつなぐ。書くときは形式 2 にする
 # 直し方: 値を書き換える・行を足す・行を消す。行の順は問わない(位置で並べ直す)。
 # 下の auto-sha1 は自動の出力のままかを見分ける印(消してもよい。消すと「人が直したファイル」とみなし、自動では上書きしない)
 """
-
 
 
 def key_name(tonic, minor):
@@ -117,10 +124,13 @@ class Harmony:
     phrases: 句の頭の位置(tick)の並び(分からなければ None)
     source は 'auto'(自動分析) / 'file'(自動の出力のままのファイル) / 'edited'(人が直したファイル) /
     'expert'(専門家の注釈。score_analysis/expert.py。注釈から作ったままの TSV も)。
-    expert: 専門家の注釈から作ったなら、どの注釈か(TSV の頭に書く。人が直したファイルでも元の注釈を残す)"""
+    expert: 専門家の注釈から作ったなら、どの注釈か(TSV の頭に書く。人が直したファイルでも元の注釈を残す)
+    句の頭は和音の区切りとは別に持つ(T56。句の頭が和音の途中にあっても和音は分けない)。
+    measures: 小節(start・number。tick は tpqn と同じ単位)。TSV の句の頭の行の小節・拍を書くのに使う(なければ和音の行から求める)"""
 
-    def __init__(self, tpqn, segs, source='auto', path=None, phrases=None):
+    def __init__(self, tpqn, segs, source='auto', path=None, phrases=None, measures=None):
         self.tpqn, self.segs, self.source, self.path = tpqn, segs, source, path
+        self.measures = measures
         self.expert = None
         self.phrases = sorted(phrases) if phrases is not None else None
         self.phrase_source = source if phrases is not None else None   # 句をどこから得たか(古い TSV では 'auto')
@@ -187,14 +197,37 @@ def _fmt_num(x):
     return f'{x:.3f}'.rstrip('0').rstrip('.')
 
 
+def _measure_map(h):
+    """小節の (開始 tick, 小節番号) の並びと、番号ごとに 1 つの小節にしか使われていないか(番号 -> bool)。
+    h.measures があればそれから、なければ和音の行(start・bar・beat)から求める"""
+    if h.measures:
+        ms = [(m['start'], str(m['number'])) for m in h.measures]
+    else:
+        ms = {(s['start'] - round((float(s['beat']) - 1) * h.tpqn), str(s['bar'])) for s in h.segs}
+    starts = {}
+    for t, n in ms:
+        starts.setdefault(n, set()).add(t)
+    return sorted(ms), {n: len(v) == 1 for n, v in starts.items()}
+
+
 def _body(h):
-    lines = ['\t'.join(COLUMNS)]
-    phr = set(h.phrases or ())
+    """和音の表と句の頭の表(形式 2)。句が分からなければ(h.phrases が None)句の頭の表を書かない。
+    小節番号が重複する楽譜では、その小節の行の bar・beat を空にする(読み込みでは pos を使う)"""
+    ms, uniq = _measure_map(h)
+    lines = []
+    if h.phrases is not None:   # 句の頭の表を先に(行の少ない方。ファイルの終わりに足した行は和音の表に入る)
+        lines.append('\t'.join(PHRASE_COLUMNS))
+        for t in h.phrases:
+            m = max((x for x in ms if x[0] <= t), default=None)
+            bar, beat = (m[1], _fmt_num((t - m[0]) / h.tpqn + 1)) if m is not None and uniq.get(m[1]) else ('', '')
+            lines.append('\t'.join([bar, beat, _fmt_num(t / h.tpqn), '{']))
+    lines.append('\t'.join(CHORD_COLUMNS))
     for s in h.segs:
         chord = '' if s.get('chord') is None else PC_NAMES[s['chord'][0]] + SYMBOL.get(s['chord'][1], s['chord'][1])
-        lines.append('\t'.join([str(s['bar']), _fmt_num(s['beat']), _fmt_num(s['start'] / h.tpqn),
+        bar, beat = (str(s['bar']), _fmt_num(s['beat'])) if uniq.get(str(s['bar']), True) else ('', '')
+        lines.append('\t'.join([bar, beat, _fmt_num(s['start'] / h.tpqn),
                                 key_name(*s['key']) if s['key'] else '', s['roman'], s['function'], s['cadence'],
-                                '{' if s['start'] in phr else '', chord, PC_NAMES[s['bass']] if s.get('bass') is not None else '']))
+                                chord, PC_NAMES[s['bass']] if s.get('bass') is not None else '']))
     return '\n'.join(lines) + '\n'
 
 
@@ -264,24 +297,65 @@ def is_edited(path):
     return mark != _sha1(body)
 
 
+_KNOWN = set(COLUMNS) | {'label'}
+
+
+def _tables(body):
+    """本文(注記を除いた行)を表に分ける: [(見出し, [行の dict(_line は本文の行番号)])]。
+    見出しの行は、すべてのセルが列名で bar か pos を含む行(和音の表と句の頭の表)"""
+    tables = []
+    for k, line in enumerate(body.splitlines(), 1):
+        cells = [x.strip() for x in line.split('\t')]
+        named = {x for x in cells if x}
+        if named <= _KNOWN and ('bar' in named or 'pos' in named):
+            tables.append((cells, []))
+        elif tables:
+            tables[-1][1].append(dict(zip(tables[-1][0], cells), _line=k))
+        else:
+            raise ValueError(f'見出しの行(bar beat pos ...)がありません({k} 行目)')
+    return tables
+
+
 def read(path, tpqn, measures):
-    """TSV を読んで Harmony にする。measures: musicxml.read の小節(bar・beat を位置にするため)"""
+    """TSV を読んで Harmony にする。measures: musicxml.read の小節(bar・beat を位置にするため)。
+    形式 2(和音の表 + 句の頭の表)と、古い形(和音の表の phrase の列)のどちらも読む"""
     mark, body = _split(path)
-    lines = body.splitlines()
-    head = [c.strip() for c in lines[0].split('\t')]
-    rows = [dict(zip(head, [x.strip() for x in line.split('\t')]), _line=k) for k, line in enumerate(lines[1:], 2)]
+    tables = _tables(body)
+    if not tables:
+        raise ValueError(f'見出しの行がありません: {path}')
+    chords = [t for t in tables if 'key' in t[0] or 'roman' in t[0]]
+    phrase_tabs = [t for t in tables if not ('key' in t[0] or 'roman' in t[0])]
+    if len(chords) != 1:
+        raise ValueError(f'和音の表(key と roman の列)が 1 つではありません: {path}')
     origin = _expert_of(path)
     source = 'edited' if mark != _sha1(body) else 'expert' if origin else 'file'
-    h = from_rows(rows, tpqn, measures, source=source, path=path, columns=head)
+    head, rows = chords[0]
+    phrase_rows = [r for _, rs in phrase_tabs for r in rs] if phrase_tabs else None
+    h = from_rows(rows, tpqn, measures, source=source, path=path, columns=head, phrase_rows=phrase_rows)
     h.expert = origin
     return h
 
 
-def from_rows(rows, tpqn, measures, source='edited', path=None, columns=None):
-    """行(列名 -> 文字列の dict。TSV の 1 行と同じ列: bar, beat, pos, key, roman, function, cadence, phrase)から
-    Harmony を作る。read と、画面での修正(annotator)が使う。
-    columns: 列名の並び(省くと行の列名の和)。phrase の列がなければ句は None(古い形のファイル。load_or_analyze が補う)。
-    行の _line は誤りの知らせに出す行番号(省くと 1 からの並びの番号)"""
+def _position(c, k, where, by_num, tpqn):
+    """行の位置(tick): bar・beat があればそれ、bar が空なら pos"""
+    bar = c.get('bar', '')
+    try:
+        if bar:
+            if bar not in by_num:
+                raise ValueError(f'小節 {bar} がありません')
+            return by_num[bar]['start'] + round((float(c.get('beat') or 1) - 1) * tpqn), bar
+        return round(float(c['pos']) * tpqn), bar
+    except (ValueError, KeyError) as e:
+        raise ValueError(f'{where} の {k} 行目の位置が読めません: {e}')
+
+
+def from_rows(rows, tpqn, measures, source='edited', path=None, columns=None, phrase_rows=None):
+    """行(列名 -> 文字列の dict。TSV の 1 行と同じ列: bar, beat, pos, key, roman, function, cadence)から
+    Harmony を作る。read と、画面での修正(楽曲分析アプリ)が使う。
+    phrase_rows: 句の頭の行(bar・beat か pos。形式 2 の句の頭の表)。None で columns に phrase があれば古い形
+    (phrase の列が空でない行が句の頭。句の頭のためだけに分けた行 = 前の行と調・和音・機能が同じで終止のない行は、前の和音とつなぐ)。
+    どちらもなければ句は None(句の分からないファイル。load_or_analyze が補う)。
+    columns: 列名の並び(省くと行の列名の和)。行の _line は誤りの知らせに出す行番号(省くと 1 からの並びの番号)"""
     if tpqn % 2:   # 八分音符の位置を整数の tick で表せるように(analyze_score と同じ)
         measures = [dict(m, start=m['start'] * 2, length=m['length'] * 2) for m in measures]
         tpqn *= 2
@@ -292,23 +366,16 @@ def from_rows(rows, tpqn, measures, source='edited', path=None, columns=None):
     by_num = {}
     for m in measures:
         by_num.setdefault(str(m['number']), m)
+    end_all = measures[-1]['start'] + measures[-1]['length']
     parsed = []
     for i, c in enumerate(rows):
         k = c.get('_line', i + 1)
         c = {a: '' if b is None else str(b).strip() for a, b in c.items() if a != '_line'}
-        bar = c.get('bar', '')
-        try:
-            if bar:
-                if bar not in by_num:
-                    raise ValueError(f'小節 {bar} がありません')
-                start = by_num[bar]['start'] + round((float(c.get('beat') or 1) - 1) * tpqn)
-            else:
-                start = round(float(c['pos']) * tpqn)
-        except (ValueError, KeyError) as e:
-            raise ValueError(f'{where} の {k} 行目の位置が読めません: {e}')
+        start, bar = _position(c, k, where, by_num, tpqn)
         parsed.append((start, k, c, bar))
     parsed.sort(key=lambda r: (r[0], r[1]))
-    segs, key, roman = [], None, ''
+    legacy = phrase_rows is None and 'phrase' in head
+    segs, key, roman, legacy_ph = [], None, '', set()
     for i, (start, k, c, bar) in enumerate(parsed):
         if c.get('key'):
             key = parse_key(c['key'])
@@ -317,22 +384,41 @@ def from_rows(rows, tpqn, measures, source='edited', path=None, columns=None):
         if c.get('roman'):
             roman = c['roman']
         fn = c.get('function') or (function_of(roman, *key) if key else '')
+        cad = c.get('cadence', '').upper()
+        end = parsed[i + 1][0] if i + 1 < len(parsed) else end_all
+        if legacy and c.get('phrase'):
+            legacy_ph.add(start)
+            prev = segs[-1] if segs else None
+            if prev is not None and not cad and prev['end'] == start and \
+                    (prev['key'], prev['roman'], prev['function']) == (key, roman, fn):
+                prev['end'] = end   # 古い形で句の頭のためだけに分けた行: 前の和音とつなぐ
+                continue
         m = by_num.get(bar) or max((x for x in measures if x['start'] <= start), key=lambda x: x['start'],
                                    default=measures[0])
-        end = parsed[i + 1][0] if i + 1 < len(parsed) else measures[-1]['start'] + measures[-1]['length']
-        cad = c.get('cadence', '').upper()
         segs.append(dict(start=start, end=end, bar=m['number'], beat=(start - m['start']) / tpqn + 1, key=key,
                          roman=roman, function=fn, cadence=cad, chord=None, bass=None))
-    # 句の頭(phrase の列が空でない行)。列のない古いファイルは None(load_or_analyze が自動分析で補う)
-    phrases = sorted({start for start, _, c, _ in parsed if c.get('phrase')}) if 'phrase' in head else None
-    return Harmony(tpqn, segs, source=source, path=path, phrases=phrases)
+    if phrase_rows is not None:
+        phrases = set()
+        for i, c in enumerate(phrase_rows):
+            k = c.get('_line', i + 1)
+            c = {a: '' if b is None else str(b).strip() for a, b in c.items() if a != '_line'}
+            if 'phrase' in c and not c['phrase']:
+                continue   # 印の空の行は句の頭ではない
+            t, _ = _position(c, k, where, by_num, tpqn)
+            if not 0 <= t < end_all:
+                raise ValueError(f'{where} の {k} 行目の句の頭が楽譜の外です')
+            phrases.add(t)
+        phrases = sorted(phrases)
+    else:
+        phrases = sorted(legacy_ph) if legacy else None
+    return Harmony(tpqn, segs, source=source, path=path, phrases=phrases, measures=measures)
 
 
 def load_existing(xml_path, path=None, out_dir=None, tpqn=None, measures=None):
     """楽譜ごとの TSV(既定は default_path)があれば Harmony に読む。なければ None。自動推定は走らせない。
     TSV は 1 つの楽譜に 1 つなので、人が直した・専門家の注釈から作った・自動の出力のどれかは中身で決まる(h.source。
     人が直した > 専門家 > 自動の順に使うのは、その場で作り直せる score_analysis.harmony.load_or_analyze の側)。
-    句の列のない古い TSV は h.phrases が None のまま(補うには自動分析が要る)。
+    句の頭の表も phrase の列もない TSV は h.phrases が None のまま(補うには自動分析が要る)。
     tpqn・measures(musicxml.read の値)を渡すと楽譜を読み直さない"""
     path = path or default_path(xml_path, out_dir)
     if not os.path.exists(path):

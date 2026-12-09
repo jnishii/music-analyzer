@@ -9,8 +9,11 @@
                 TSV の頭の「# 推定しないもの:」(調・和声 / 終止 / 句)は、画面で「推定しない」として出す
 使う順: 人の修正 > 専門家 > 分析の TSV(自動の出力) > 自動 > 手法ごとの結果
 
-修正(T41): 画面は、表示している推定の segs(q・key・roman・function・cadence・phrase)を直した行の並びを送る。
-save はそれを楽譜ごとの分析の TSV(file)に「人が直したファイル」(auto-sha1 なし。頭に元にした推定)として書く。
+タブ(T56): 和声のタブは source / compare、句のタブは psource / pcompare を表示する(推定を別々に選べる)。
+句の頭は和音と別に持つ(analysis_tsv の形式 2)ので、句の頭を置いても和音は分かれない。
+
+修正(T41・T56): 画面は、表示している和声の推定の和音の行(q・key・roman・function・cadence)と、表示している句の推定の句の頭(q)を
+直して送る。save はそれを楽譜ごとの分析の TSV(file)に「人が直したファイル」(auto-sha1 なし。頭に元にした推定)として書く。
   - 元にした推定が file でなく、TSV がすでにあれば(中身を問わず)確かめる(FileExists -> 409)。置き換えるときは前のものを .bak に
   - file を元に直すとき、読み込んだ後に別の所で書かれていれば(更新時刻が違えば)確かめる(409)。書くたびに 1 世代前を .bak に
   - 調・ローマ数字・機能・終止の値を確かめ、読めなければ ValueError(400。どの小節のどの値かを知らせる)
@@ -19,8 +22,10 @@ import os
 import time
 import xml.etree.ElementTree as ET
 
+import numpy as np
+
 from music_io import analysis_tsv, files, musicxml
-from score_analysis import expert, harmony
+from score_analysis import expert, harmony, phrase
 
 KIND_LABEL = {'edited': '人が直した', 'expert': '専門家の注釈から作った', 'file': '自動の出力', 'auto': '自動の出力'}
 MISSING_ALL = ('調・和声', '終止', '句')
@@ -142,22 +147,20 @@ def _measure_at(measures, q, tpqn):
 
 
 def to_json(h, xml, missing=()):
-    """画面に渡す形。segs: [{q(四分音符), end, mi(小節の添字), bar, beat, key, roman, function, cadence, phrase}]。
-    句の頭が和音の途中にあれば、そこで和音を 2 つに分ける(annotator の T36 と同じ。修正で句の頭を行の頭として扱うため)。
-    missing: 推定しないもの(調・和声 / 終止 / 句)"""
+    """画面に渡す形。segs: [{q(四分音符), end, mi(小節の添字), bar, beat, key, roman, function, cadence, phrase}]、
+    句の頭 phrases [q]。句の頭は和音と別に持つ(T56)ので、句の頭が和音の途中にあっても和音は分けない
+    (seg の phrase は、その和音の頭が句の頭か。表示の補助)。missing: 推定しないもの(調・和声 / 終止 / 句)"""
     tpqn, _, measures = read_score(xml)
     ph = sorted({round(p, 6) for p in (h.phrase_starts() or [])})
     segs = []
     for s in h.segs:
-        a, b = s['start'] / h.tpqn, s['end'] / h.tpqn
-        cuts = [a] + [p for p in ph if a + 1e-6 < p < b - 1e-6] + [b]
-        for k, (x, y) in enumerate(zip(cuts, cuts[1:])):
-            mi = _measure_at(measures, x, tpqn)
-            m = measures[mi]
-            segs.append(dict(q=x, end=y, mi=mi, bar=str(m['number']), beat=round(x - m['start'] / tpqn + 1, 4),
-                             key=harmony.key_name(*s['key']) if s['key'] else '', roman=s['roman'] or '',
-                             function=s['function'] or '', cadence=s['cadence'] if k == 0 else '',
-                             phrase=any(abs(p - x) < 1e-6 for p in ph)))
+        x, y = s['start'] / h.tpqn, s['end'] / h.tpqn
+        mi = _measure_at(measures, x, tpqn)
+        m = measures[mi]
+        segs.append(dict(q=x, end=y, mi=mi, bar=str(m['number']), beat=round(x - m['start'] / tpqn + 1, 4),
+                         key=harmony.key_name(*s['key']) if s['key'] else '', roman=s['roman'] or '',
+                         function=s['function'] or '', cadence=s['cadence'] or '',
+                         phrase=any(abs(p - x) < 1e-6 for p in ph)))
     return dict(segs=segs, phrases=ph, phrase_source=h.phrase_source, source=h.source,
                 missing=sorted(missing), expert=getattr(h, 'expert', None))
 
@@ -177,9 +180,23 @@ def tempo_of(xml):
     return None
 
 
+def melody_of(xml):
+    """旋律の線(句の推定の手がかり。phrase.melody: 上段の上の輪郭、上段が 1 小節以上休む所は全段の上の輪郭。装飾音は除く)。
+    [[位置, 終わり(四分音符), 音高, [音符ID]]](句のタブで符頭に印を付けて線で結ぶ。T56)"""
+    tpqn, notes, measures = read_score(xml)
+    ns = [dict(n, id=i) for i, n in notes.items() if n.get('kind', 'chord') == 'chord' and n['pitch'] is not None]
+    if not ns or not measures:
+        return []
+    bar_med = int(np.median([m['length'] for m in measures]))
+    ids = {}
+    for n in ns:
+        ids.setdefault((n['stime'], n['pitch']), []).append(n['id'])
+    return [[round(a / tpqn, 6), round(b / tpqn, 6), p, ids.get((a, p), [])] for a, b, p, _ in phrase.melody(ns, bar_med)]
+
+
 def score_info(xml):
     """小節(四分音符の位置と長さ)・楽譜の音の始まり [[位置, [音符ID]]](ページの楽譜の上の横の位置を決めるため)・
-    鳴らす音 [[位置, 長さ, 音高]](四分音符。装飾音は短く)・最初のテンポ"""
+    鳴らす音 [[位置, 長さ, 音高]](四分音符。装飾音は短く)・最初のテンポ・旋律の線"""
     tpqn, notes, measures = read_score(xml)
     by_q, play = {}, []
     for nid, n in notes.items():
@@ -193,27 +210,58 @@ def score_info(xml):
             play.append([round(q - (0.0625 if n['kind'] != 'after-note' else 0), 6), 0.0625, n['pitch']])
     play.sort()
     return dict(measures=[dict(n=str(m['number']), q=m['start'] / tpqn, len=m['length'] / tpqn) for m in measures],
-                onsets=[[q, ids] for q, ids in sorted(by_q.items())], notes=play, tempo=tempo_of(xml))
+                onsets=[[q, ids] for q, ids in sorted(by_q.items())], notes=play, tempo=tempo_of(xml),
+                melody=melody_of(xml))
 
 
-def get(xml, sid=None, compare=None, analysis_dir=None, methods_dir=None, expert_dir=None):
-    """画面の中身: 選べる推定・選んだ推定(と比べる推定)の和音の並び・小節・音の始まり・鳴らす音"""
+def _phrase_part(d):
+    """句のタブに渡す形(to_json の句の部分)"""
+    return dict(phrases=d['phrases'], phrase_source=d['phrase_source'], source=d['source'], missing=d['missing'])
+
+
+def get(xml, sid=None, compare=None, analysis_dir=None, methods_dir=None, expert_dir=None, psid=None, pcompare=None):
+    """画面の中身: 選べる推定・和声の推定(source。と比べる推定 compare)の和音の並び・句の推定(psource・pcompare。T56)・
+    小節・音の始まり・鳴らす音・旋律の線。
+    和声のタブ((a))は source と compare を、句のタブ((b))は psource と pcompare を表示して比べる(推定は別々に選べる)。
+    psource の既定は source(句を推定しないものなら、句を推定する最初の推定)"""
     srcs = sources(xml, analysis_dir, methods_dir, expert_dir)
     ids = [s['id'] for s in srcs if s['kind'] != 'error']
+    pids = [s['id'] for s in srcs if s['kind'] != 'error' and '句' not in s['missing']]
     sid = sid if sid in ids else ids[0]
+    psid = psid if psid in pids else sid if sid in pids else (pids[0] if pids else None)
     dirs = (analysis_dir, methods_dir, expert_dir)
-    h, miss = load(xml, sid, *dirs)
+    cache = {}
+
+    def data_of(x):
+        if x not in cache:
+            h, miss = load(xml, x, *dirs)
+            cache[x] = to_json(h, xml, miss)
+        return cache[x]
     sp = shared_path(xml, analysis_dir)
-    res = dict(sources=srcs, source=sid, data=to_json(h, xml, miss), shared_path=sp,
+    res = dict(sources=srcs, source=sid, data=data_of(sid), shared_path=sp,
                file_mtime=os.path.getmtime(sp) if os.path.exists(sp) else None,
                score_name=os.path.basename(xml), **score_info(xml))
     if compare and compare in ids and compare != sid:
-        h2, miss2 = load(xml, compare, *dirs)
-        res.update(compare=compare, compare_data=to_json(h2, xml, miss2))
+        res.update(compare=compare, compare_data=data_of(compare))
+    ph = dict(source=psid, data=_phrase_part(data_of(psid)) if psid else None)
+    if pcompare and pcompare in pids and pcompare != psid:
+        ph.update(compare=pcompare, compare_data=_phrase_part(data_of(pcompare)))
+    res['phrase'] = ph
     return res
 
 
-# ---- 修正(T41)
+def idyom(xml, idyom_dir):
+    """IDyOM の結果のファイル(<idyom_dir>/<楽譜のファイル名>.* か <idyom_dir>/<楽譜のファイル名>/)。中身の表示は T50"""
+    stem = os.path.splitext(os.path.basename(xml))[0]
+    found = []
+    if idyom_dir and os.path.isdir(idyom_dir):
+        for name in sorted(os.listdir(idyom_dir)):
+            if name == stem or name.startswith(stem + '.'):
+                found.append(os.path.join(idyom_dir, name))
+    return dict(dir=idyom_dir, files=found, available=bool(found))
+
+
+# ---- 修正(T41。T56 で句の頭を和音と別に)
 CADENCES = ('PAC', 'IAC', 'HC', 'DC', 'EC', 'PC')
 FUNCTIONS = ('T', 'S', 'D')
 FILE_KIND = {'edited': '人が直したファイル', 'expert': '専門家の注釈から作ったファイル', 'file': '自動の出力', 'error': '読めないファイル'}
@@ -229,7 +277,7 @@ def _where(measures, q, tpqn):
 
 
 def check_rows(rows, xml):
-    """画面の行 [{q, key, roman, function, cadence, phrase}] の値を確かめて整える(ø は % でもよい)。
+    """画面の和音の行 [{q, key, roman, function, cadence}] の値を確かめて整える(ø は % でもよい)。
     読めない値があれば、その位置と値を並べた ValueError"""
     tpqn, _, measures = read_score(xml)
     if not rows:
@@ -256,53 +304,84 @@ def check_rows(rows, xml):
             errs.append(f'{at}: 機能「{fn}」が読めません(T / S / D か空)')
         if cad and cad not in CADENCES:
             errs.append(f'{at}: 終止「{cad}」が読めません({" / ".join(CADENCES)} か空)')
-        out.append(dict(q=q, key=key, roman=roman, function=fn, cadence=cad, phrase=bool(r.get('phrase'))))
+        out.append(dict(q=q, key=key, roman=roman, function=fn, cadence=cad))
     if errs:
         raise ValueError('直せません: ' + ' / '.join(errs[:5]) + (f' ほか {len(errs) - 5} 件' if len(errs) > 5 else ''))
     return out
 
 
-def _tsv_rows(rows, xml):
-    """画面の行 -> TSV の行(bar・beat。小節番号が重複する楽譜では pos。annotator の T36 と同じ)"""
+def check_phrases(phrases, xml):
+    """句の頭の位置 [q] を確かめて並べる(同じ位置は 1 つに)。楽譜の外は ValueError"""
+    tpqn, _, measures = read_score(xml)
+    end = (measures[-1]['start'] + measures[-1]['length']) / tpqn
+    out, errs = set(), []
+    for x in phrases or []:
+        try:
+            q = float(x)
+        except (TypeError, ValueError):
+            errs.append(f'句の頭の位置「{x}」が読めません')
+            continue
+        if not 0 <= q < end:
+            errs.append(f'{_where(measures, max(0.0, min(q, end - 1e-6)), tpqn)}: 句の頭が楽譜の外です')
+            continue
+        out.add(round(q, 6))
+    if errs:
+        raise ValueError('直せません: ' + ' / '.join(errs[:5]))
+    return sorted(out)
+
+
+def _pos_row(q, measures, tpqn, count):
+    """位置 q の TSV の位置の列(bar・beat。小節番号が重複する楽譜では pos だけ)"""
+    m = measures[_measure_at(measures, q, tpqn)]
+    row = dict(pos=_fmt(q))
+    if count[str(m['number'])] == 1:
+        row.update(bar=str(m['number']), beat=_fmt(q - m['start'] / tpqn + 1))
+    return row
+
+
+def _tsv_rows(rows, xml, phrases=()):
+    """画面の和音の行と句の頭 -> TSV の和音の行と句の頭の行"""
     tpqn, _, measures = read_score(xml)
     count = {}
     for m in measures:
         count[str(m['number'])] = count.get(str(m['number']), 0) + 1
-    out = []
-    for k, r in enumerate(rows, 1):
-        q = r['q']
-        m = measures[_measure_at(measures, q, tpqn)]
-        row = dict(key=r['key'], roman=r['roman'], function=r['function'], cadence=r['cadence'],
-                   phrase='{' if r['phrase'] else '', pos=_fmt(q), _line=k)
-        if count[str(m['number'])] == 1:
-            row.update(bar=str(m['number']), beat=_fmt(q - m['start'] / tpqn + 1))
-        out.append(row)
-    return out
+    out = [dict(_pos_row(r['q'], measures, tpqn, count), key=r['key'], roman=r['roman'], function=r['function'],
+                cadence=r['cadence'], _line=k) for k, r in enumerate(rows, 1)]
+    prow = [dict(_pos_row(q, measures, tpqn, count), phrase='{', _line=k) for k, q in enumerate(phrases, 1)]
+    return out, prow
 
 
-def build_text(xml, rows, base_label='', expert_origin=None):
-    """画面の行から、人が直した TSV の文字列を作る(読めない値は ValueError)"""
+def build_text(xml, rows, phrases, base_label='', expert_origin=None, phrase_label=None):
+    """画面の和音の行と句の頭から、人が直した TSV(形式 2)の文字列を作る(読めない値は ValueError)。
+    phrase_label: 句を和声と別の推定から取ったとき、その名前(頭に「# 元にした句の推定:」)"""
     tpqn, _, measures = read_score(xml)
-    h = analysis_tsv.from_rows(_tsv_rows(check_rows(rows, xml), xml), tpqn, measures, columns=analysis_tsv.COLUMNS)
+    crow, prow = _tsv_rows(check_rows(rows, xml), xml, check_phrases(phrases, xml))
+    h = analysis_tsv.from_rows(crow, tpqn, measures, columns=analysis_tsv.CHORD_COLUMNS, phrase_rows=prow)
     h.expert = expert_origin
     notes = [f'楽譜: {os.path.basename(xml)}', f'楽曲分析アプリで修正: {time.strftime("%Y-%m-%d %H:%M:%S")}']
+    if phrase_label:
+        notes.insert(0, f'元にした句の推定: {phrase_label}')
     if base_label:
         notes.insert(0, f'元にした推定: {base_label}')
     return analysis_tsv.to_text(h, edited=True, notes=notes)
 
 
-def _base(xml, sid, srcs, analysis_dir, methods_dir, expert_dir):
-    """元にした推定の (頭に書く名前, 専門家の注釈の名前)。file なら今の TSV の頭の値を引き継ぐ"""
+def _base(xml, sid, srcs, analysis_dir, methods_dir, expert_dir, part='harmony'):
+    """元にした推定の (頭に書く名前, 専門家の注釈の名前)。file なら今の TSV の頭の値を引き継ぐ。
+    part: 'harmony'(和音の表。調・和声を推定しない推定は元にできない)か 'phrase'(句の頭。句を推定しない推定は元にできない)"""
     src = next((s for s in srcs if s['id'] == sid), None)
     if src is None or src['kind'] == 'error':
         raise ValueError(f'元にする推定がありません: {sid}')
     if sid == 'file':
         hd = header(src['path'])
-        return hd.get('元にした推定') or src['label'], hd.get('expert')
+        base = hd.get('元にした推定') or src['label']
+        return (hd.get('元にした句の推定') or base) if part == 'phrase' else base, hd.get('expert')
     miss = set(src['missing'])
-    if '調・和声' in miss:
-        raise ValueError('この推定は調・和声を推定しないので、修正の元にできません')
-    label = src['label'] + (f'({"・".join(sorted(miss))}は推定しない)' if miss else '')
+    if part == 'harmony' and '調・和声' in miss:
+        raise ValueError('この推定は調・和声を推定しないので、修正の元にできません(和声のタブの「表示」を変えてください)')
+    if part == 'phrase' and '句' in miss:
+        raise ValueError('この推定は句を推定しないので、句の頭の元にできません(句のタブの「表示」を変えてください)')
+    label = src['label'] + (f'({"・".join(sorted(miss))}は推定しない)' if miss and part == 'harmony' else '')
     origin = None
     if sid == 'expert':
         h = expert.harmony_for(xml, expert_dir)
@@ -311,24 +390,41 @@ def _base(xml, sid, srcs, analysis_dir, methods_dir, expert_dir):
 
 
 def save(xml, body, analysis_dir=None, methods_dir=None, expert_dir=None):
-    """画面の修正を楽譜ごとの分析の TSV に書き、書いた後の画面の中身(get と同じ。表示は file)を返す。
-    body: {rows, source(元にした推定), compare, base_mtime(読み込んだときの TSV の更新時刻。なければ null), overwrite}。
+    """画面の修正を楽譜ごとの分析の TSV に書き、書いた後の画面の中身(get と同じ。表示は和声・句とも file)を返す。
+    body: {rows(和音の行), phrases(句の頭の位置 [q]), source(和音の元にした推定), psource(句の頭の元にした推定。既定は source),
+    compare, pcompare, base_mtime(読み込んだときの TSV の更新時刻。なければ null), overwrite}。
+    画面は和音と句の頭の両方を、表示しているとおりに送る(和声のタブで直しても句の頭は句のタブで表示しているもの)。
+    phrases がなければ、rows の phrase の印を句の頭にする(T41 の形)。
     確かめが要るときは files.FileExists(サーバーは 409)。overwrite で置き換える。前のものは .bak に"""
     path = shared_path(xml, analysis_dir)
     sid = body.get('source') or 'file'
+    psid = body.get('psource') or sid
+    rows = body.get('rows') or []
+    phrases = body.get('phrases')
+    if phrases is None:
+        phrases = [r['q'] for r in rows if r.get('phrase')]
     srcs = sources(xml, analysis_dir, methods_dir, expert_dir)
     label, origin = _base(xml, sid, srcs, analysis_dir, methods_dir, expert_dir)
-    text = build_text(xml, body.get('rows') or [], label, origin)
+    plabel, porigin = _base(xml, psid, srcs, analysis_dir, methods_dir, expert_dir, part='phrase')
+    text = build_text(xml, rows, phrases, label, origin or porigin, None if plabel == label else plabel)
     if os.path.exists(path) and not body.get('overwrite'):
         base = body.get('base_mtime')
-        if sid != 'file':
+        if sid != 'file' or psid != 'file':
             kind = next((FILE_KIND.get(s['kind'], '') for s in srcs if s['id'] == 'file'), '')
-            raise files.FileExists(path, f'この楽譜の分析の TSV がすでにあります({kind})。'
-                                   f'「{label}」を元にした修正で置き換えますか(前のものは .bak に残します)', suggestion=None)
+            if sid == 'file':
+                what = f'句の頭を「{plabel}」を元にした修正で置き換えますか(和声は今の TSV のまま。'
+            elif psid == 'file':
+                what = f'和声を「{label}」を元にした修正で置き換えますか(句の頭は今の TSV のまま。'
+            elif plabel == label:
+                what = f'「{label}」を元にした修正で置き換えますか('
+            else:
+                what = f'和声は「{label}」、句の頭は「{plabel}」を元にした修正で置き換えますか('
+            raise files.FileExists(path, f'この楽譜の分析の TSV がすでにあります({kind})。{what}前のものは .bak に残します)',
+                                   suggestion=None)
         if base is None or abs(float(base) - os.path.getmtime(path)) > 1e-6:
             raise files.FileExists(path, '分析の TSV が、読み込んだ後に別の所で書かれています。上書きしますか(前のものは .bak に残します)',
                                    suggestion=None)
     files.backup(path)   # 1 世代前(なければ何もしない)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     files.write_text(path, text, overwrite=True)
-    return get(xml, 'file', body.get('compare'), analysis_dir, methods_dir, expert_dir)
+    return get(xml, 'file', body.get('compare'), analysis_dir, methods_dir, expert_dir, 'file', body.get('pcompare'))

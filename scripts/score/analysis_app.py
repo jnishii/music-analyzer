@@ -3,6 +3,7 @@
 
 使い方: python3 scripts/score/analysis_app.py [--port 8767] [--host 127.0.0.1] [--data PEDBのフォルダ] [--dir 楽譜の選択の起点]
                 [--analysis output/score_analysis] [--methods <analysis>/methods] [--expert 専門家の注釈の置き場所]
+                [--idyom <analysis>/idyom]
                 [--no-open] [--browser 名前]
         起動するとブラウザで http://127.0.0.1:8767/ を開く(--no-open で開かない)
         推定は 分析の TSV(<analysis>/<楽譜名>.harmony.tsv)・専門家の注釈・自動分析・手法ごとの結果(<methods>/<手法>/)
@@ -43,10 +44,11 @@ ap.add_argument('--dir', default=os.getcwd(), help='楽譜の選択の起点(既
 ap.add_argument('--analysis', help='分析の TSV の置き場所(既定: output/score_analysis)')
 ap.add_argument('--methods', help='手法ごとの結果の置き場所(既定: <analysis>/methods)')
 ap.add_argument('--expert', help='専門家の注釈の置き場所(既定: 環境変数 HARMONY_EXPERT_DIR か <リポジトリ>/expert)')
+ap.add_argument('--idyom', help='IDyOM の結果の置き場所(既定: <analysis>/idyom。IDyOM のタブ)')
 ap.add_argument('--no-open', action='store_true', help='ブラウザを自動で開かない')
 ap.add_argument('--browser', help='開くブラウザの名前(webbrowser が知っているもの。例: safari, chrome)')
 a = ap.parse_args()
 if not os.path.isdir(a.dir):
     ap.error(f'--dir のフォルダがありません: {a.dir}')
 server.serve(a.port, a.host, not a.no_open, a.browser, data=a.data, dir=a.dir, analysis_dir=a.analysis,
-             methods_dir=a.methods, expert_dir=a.expert, evaluate=evaluate)
+             methods_dir=a.methods, expert_dir=a.expert, evaluate=evaluate, idyom_dir=a.idyom)

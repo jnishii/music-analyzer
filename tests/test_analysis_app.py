@@ -325,3 +325,107 @@ def test_POST_も_Host_を確かめる(make):
     conn = http.client.HTTPConnection('127.0.0.1', c.port, timeout=30)
     conn.request('POST', '/api/nai', body='{}')
     assert conn.getresponse().status == 404
+
+
+# ---- タブ分け(T56): 句の頭は和音と別に持ち、和声と句の推定を別々に選べる
+def _phrase_q(r):
+    return r['phrase']['data']['phrases']
+
+
+def test_句の頭を置いても和音は分かれない(make, env):
+    c = make()
+    st, r = c.api('/api/analysis', score='pedb:piece-o-p1')
+    assert r['phrase']['source'] == 'auto' and _phrase_q(r) == [0, 16, 32, 48, 84]
+    rows = _rows(r)
+    seg = next(s for s in r['data']['segs'] if s['end'] - s['q'] >= 1 and s['q'] not in _phrase_q(r))
+    q = seg['q'] + 0.5   # 和音の途中に句の頭
+    st, r2 = _post(c, dict(score='pedb:piece-o-p1', rows=rows, phrases=_phrase_q(r) + [q], source='auto', psource='auto',
+                           compare='auto', pcompare='auto', base_mtime=None))
+    assert st == 200, r2
+    assert r2['source'] == 'file' and r2['phrase']['source'] == 'file' and q in _phrase_q(r2)
+    assert len(r2['data']['segs']) == len(r['data']['segs'])   # 和音は分かれない
+    assert r2['phrase']['compare'] == 'auto' and r2['compare'] == 'auto'   # 比べる推定もすぐ返る
+    path = harmony.default_path(env['xml'], env['analysis'])
+    text = open(path, encoding='utf-8').read()
+    assert 'bar\tbeat\tpos\tphrase\n' in text and '# 形式: 2' in text and '元にした句の推定' not in text
+    # 句の頭を消す(和音はそのまま)
+    st, r3 = _post(c, dict(score='pedb:piece-o-p1', rows=_rows(r2), phrases=[p for p in _phrase_q(r2) if p != 16],
+                           source='file', psource='file', base_mtime=r2['file_mtime']))
+    assert st == 200 and 16 not in _phrase_q(r3) and _rows(r3) == _rows(r2)
+    assert os.path.exists(path + '.bak')
+
+
+def test_和声と句を別の推定から(make, env):
+    stem = os.path.basename(harmony.default_path(env['xml']))
+    p = os.path.join(env['analysis'], 'methods', 'lbdm', stem)
+    _method_tsv(p, env['xml'], missing='調・和声, 終止')
+    text = open(p, encoding='utf-8').read()
+    assert '\n9\t1\t32\t{\n' in text
+    with open(p, 'w', encoding='utf-8') as f:   # 句の頭を 1 つ動かした手法
+        f.write(text.replace('\n9\t1\t32\t{\n', '\n9\t2\t33\t{\n'))
+    c = make()
+    st, r = c.api('/api/analysis', score='pedb:piece-o-p1', source='auto', psource='method:lbdm', pcompare='auto')
+    assert st == 200 and r['source'] == 'auto' and r['phrase']['source'] == 'method:lbdm'
+    assert _phrase_q(r) == [0, 16, 33, 48, 84] and r['phrase']['compare_data']['phrases'] == [0, 16, 32, 48, 84]
+    assert r['data']['phrases'] == [0, 16, 32, 48, 84]   # 和声の推定の句(画面は句のタブの推定を使う)
+    # 調・和声を推定しない手法は和声の元にはできないが、句の元にはできる
+    st, e = _post(c, dict(score='pedb:piece-o-p1', rows=_rows(r), phrases=_phrase_q(r), source='method:lbdm', psource='auto'))
+    assert st == 400 and '調・和声' in e['error']
+    st, r2 = _post(c, dict(score='pedb:piece-o-p1', rows=_rows(r), phrases=_phrase_q(r) + [4], source='auto',
+                           psource='method:lbdm'))
+    assert st == 200 and _phrase_q(r2) == [0, 4, 16, 33, 48, 84]
+    path = harmony.default_path(env['xml'], env['analysis'])
+    text = open(path, encoding='utf-8').read()
+    assert '# 元にした推定: 自動' in text and '# 元にした句の推定: 手法: lbdm' in text
+    # TSV があるときに、ほかの推定を元に句を直すと確かめる(和声は人の修正のまま)
+    st, e = _post(c, dict(score='pedb:piece-o-p1', rows=_rows(r2), phrases=[0, 16, 33, 48, 84], source='file',
+                          psource='method:lbdm', base_mtime=r2['file_mtime']))
+    assert st == 409 and '句の頭を「手法: lbdm」' in e['error'] and '和声は今の TSV のまま' in e['error']
+    assert open(path, encoding='utf-8').read() == text
+    # 句を推定しない推定は句の表示に選べない(句を推定するものに替わる)
+    _method_tsv(os.path.join(env['analysis'], 'methods', 'nophrase', stem), env['xml'], missing='句')
+    st, r = c.api('/api/analysis', score='pedb:piece-o-p1', source='method:nophrase', psource='method:nophrase')
+    assert r['source'] == 'method:nophrase' and r['phrase']['source'] == 'file'
+
+
+def test_古い形の人の修正を読んで新しい形で書く(make, env):
+    """形式 1(和音の表の phrase の列。句の頭のためだけに分けた行あり)の人の修正を読み、直すと形式 2 で書く(前のものは .bak)"""
+    h = harmony.analyze(env['xml'])
+    ph = set(h.phrases)
+    starts = {s['start'] for s in h.segs}
+    rows = ['\t'.join(harmony.COLUMNS)]
+    for s in h.segs:
+        rows.append('\t'.join([str(s['bar']), f"{s['beat']:g}", '', harmony.key_name(*s['key']), s['roman'], '', s['cadence'],
+                               '{' if s['start'] in ph else '', '', '']))
+    for t in sorted(ph - starts):   # 形式 1 は句の頭で和音の行を分けていた
+        rows.append('\t'.join(['', '', f'{t / h.tpqn:g}', '', '', '', '', '{', '', '']))
+    path = harmony.default_path(env['xml'], env['analysis'])
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    old = '# 人が直したファイル(形式 1)\n' + '\n'.join(rows) + '\n'
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(old)
+    c = make()
+    st, r = c.api('/api/analysis', score='pedb:piece-o-p1')
+    assert r['source'] == 'file' and r['sources'][0]['kind'] == 'edited' and r['phrase']['source'] == 'file'
+    assert _phrase_q(r) == [0, 16, 32, 48, 84] and len(r['data']['segs']) == len(h.segs)   # 分けた行はつながる
+    rows2 = _rows(r)
+    rows2[0]['cadence'] = 'HC'
+    st, r2 = _post(c, dict(score='pedb:piece-o-p1', rows=rows2, phrases=_phrase_q(r), source='file', psource='file',
+                           base_mtime=r['file_mtime']))
+    assert st == 200 and _phrase_q(r2) == _phrase_q(r) and len(r2['data']['segs']) == len(h.segs)
+    assert open(path + '.bak', encoding='utf-8').read() == old
+    assert 'bar\tbeat\tpos\tphrase\n' in open(path, encoding='utf-8').read()
+
+
+def test_旋律の線とIDyOMの結果の有無(make, env):
+    c = make()
+    st, r = c.api('/api/analysis', score='pedb:piece-o-p1')
+    assert r['melody'] and all(len(m) == 4 and m[3] for m in r['melody'])   # [位置, 終わり, 音高, [音符ID]]
+    assert r['melody'][0][2] == 72   # 1 小節目の頭は旋律の C5
+    st, r = c.api('/api/idyom', score='pedb:piece-o-p1')
+    assert st == 200 and not r['available'] and r['dir'] == os.path.join(env['analysis'], 'idyom')
+    os.makedirs(r['dir'])
+    with open(os.path.join(r['dir'], 'piece.melody.tsv'), 'w') as f:
+        f.write('x\n')
+    st, r = c.api('/api/idyom', score='pedb:piece-o-p1')
+    assert r['available'] and [os.path.basename(x) for x in r['files']] == ['piece.melody.tsv']

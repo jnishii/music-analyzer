@@ -144,21 +144,20 @@ def _measure_at(measures, q, tpqn):
 
 
 def to_json(h, xml):
-    """画面に渡す形。segs: [{q(四分音符), end, mi(小節の添字), bar, beat, key, roman, function, cadence, phrase}]。
-    句の頭が和音の途中にあれば、そこで和音を 2 つに分ける(画面とファイルで句の頭を行の頭として扱うため)"""
+    """画面に渡す形。segs: [{q(四分音符), end, mi(小節の添字), bar, beat, key, roman, function, cadence, phrase}]、
+    句の頭 phrases [q]。句の頭は和音と別に持つので、句の頭が和音の途中にあっても和音は分けない(T56)。
+    seg の phrase は、その和音の頭が句の頭か(表示の補助)"""
     tpqn, _, measures = _score(xml)
     ph = sorted({round(p, 6) for p in (h.phrase_starts() or [])})
     segs = []
     for s in h.segs:
-        a, b = s['start'] / h.tpqn, s['end'] / h.tpqn
-        cuts = [a] + [p for p in ph if a + 1e-6 < p < b - 1e-6] + [b]
-        for k, (x, y) in enumerate(zip(cuts, cuts[1:])):
-            mi = _measure_at(measures, x, tpqn)
-            m = measures[mi]
-            segs.append(dict(q=x, end=y, mi=mi, bar=str(m['number']), beat=round(x - m['start'] / tpqn + 1, 4),
-                             key=tsv.key_name(*s['key']) if s['key'] else '', roman=s['roman'] or '',
-                             function=s['function'] or '', cadence=s['cadence'] if k == 0 else '',
-                             phrase=any(abs(p - x) < 1e-6 for p in ph)))
+        x, y = s['start'] / h.tpqn, s['end'] / h.tpqn
+        mi = _measure_at(measures, x, tpqn)
+        m = measures[mi]
+        segs.append(dict(q=x, end=y, mi=mi, bar=str(m['number']), beat=round(x - m['start'] / tpqn + 1, 4),
+                         key=tsv.key_name(*s['key']) if s['key'] else '', roman=s['roman'] or '',
+                         function=s['function'] or '', cadence=s['cadence'] or '',
+                         phrase=any(abs(p - x) < 1e-6 for p in ph)))
     return dict(segs=segs, phrases=ph, phrase_source=h.phrase_source, source=h.source)
 
 
