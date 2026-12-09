@@ -1499,6 +1499,7 @@ SCRIPT_DIRS に dev_dashboard / scripts/dev を足す)。起動 scripts/dev/dev_
 - 残した問題: 観点の自動選択(source=select)は未実行(T49)。和声は和音の種類を当てる形を T49 で考える。和音名を音高の集合の切り口として渡す案は未試行。
   BWV 185.06 の P1 は弱起が長く音域が高い(器楽のパートかもしれない。T48 で確かめる)。交差検証の分け方は data/resampling/<番号>-<k>.resample.gz を自分で書けば組分けを決められる(T49)。
   MIDI はフェルマータを読まない、kern は既定で 1 本目のスパインだけ。単旋律は数秒で動き、T51 の書き換えの理由になる遅さではない
+- 2026-12-09 追加の確かめ(Opus): Pearce(2005)の Dataset 2 に近い曲集(371 曲の kern から BWV 253〜438 のソプラノ 184 曲・9,159 音。kern の 4 本目のスパインを取り込む)で、cpitch の 10 分割の平均 IC が STM 3.138・LTM 2.440・BOTH+ 2.371 bit(Pearce 3.139・2.444・2.342)。STM・LTM はほぼ一致し、オリジナルの再現を確かめた。観点を手で足した系は 2.17 bit で、Pearce の選んだ系 1.953 bit には観点の自動選択(T49)が要る。docs/score_analysis/idyom.md の 3.7
 
 
 ## T48 IDyOM の入出力と、旋律・バス・和声の列
