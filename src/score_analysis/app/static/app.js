@@ -6,13 +6,15 @@
 // 推定は和声と句で別々に選べる(和声: source / compare、句: psource / pcompare)。直すと楽譜ごとの分析の TSV に、
 // 表示している和音と句の頭を人が直したファイルとして書く(T41。句の頭は和音と別に持つので、句の頭を置いても和音は分かれない)。
 // 取り消し・やり直しは全体で 1 本の履歴。項目にどのタブの修正かを持ち、別のタブの修正を戻すときはそのタブに切り替えて見せる。
+// 判定の単位(T55): 和声のタブで (b') ha_direct の単位(小節・半小節・拍・切り口)とまとめ方を、全曲か範囲(小節単位)ごとに変える。
+// 範囲は和音をクリックするとその和音の小節、Shift+クリックで広げる。区間は帯の一番上の「単位」の段に出す。変更は履歴に〔和声〕で入る。
 'use strict';
 const $ = (id) => document.getElementById(id);
 const S = { score: '', svgKey: '', R: null, geo: null, sel: -1, selCmp: -1, posQ: null, accuracy: null, undo: [], redo: [],
-            busy: false, tab: 'harmony', moving: null, idyom: null };
+            busy: false, tab: 'harmony', moving: null, idyom: null, range: null, anchor: null };
 const TABS = ['harmony', 'phrase', 'idyom'];
 const TAB_JA = { harmony: '和声', phrase: '句', idyom: 'IDyOM' };
-const KIND_JA = { edited: '人の修正', expert: '専門家', file: '自動の出力', auto: '自動', method: '手法', error: '読めない' };
+const KIND_JA = { edited: '人の修正', expert: '専門家', file: '自動の出力', auto: '自動', ha: "(b') 単位の指定", method: '手法', error: '読めない' };
 const GAP = 4, BAND_TOP = 18;
 const near = (a, b) => Math.abs(a - b) < 1e-6;
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -63,7 +65,8 @@ async function openScore(score, sel = {}) {
   if (!score) return;
   stop();
   status('楽譜の描画と分析の読み込み中…');
-  S.score = score; S.sel = -1; S.selCmp = -1; S.posQ = null; S.accuracy = null; S.idyom = null; S.moving = null; clearHistory();
+  S.score = score; S.sel = -1; S.selCmp = -1; S.posQ = null; S.accuracy = null; S.idyom = null; S.moving = null; S.range = null; S.anchor = null;
+  clearHistory();
   try {
     const [rend] = await Promise.all([getJSON(`/api/render?score=${encodeURIComponent(score)}`), loadAnalysis(sel, false)]);
     if (S.score !== score) return;
@@ -227,12 +230,14 @@ function relayout() {
 // 返す値: {main: [{k, y(帯の頭からの位置), h, thick}], cmp: [...] (比べる推定の段。なければ空), height}
 function bandRows() {
   const R = S.R, t = S.tab;
-  const size = { harmony: { ch: 17, key: 12, cad: 13, ph: 9 }, phrase: { ch: 10, key: 7, cad: 9, ph: 18 },
+  const size = { harmony: { un: 12, ch: 17, key: 12, cad: 13, ph: 9 }, phrase: { ch: 10, key: 7, cad: 9, ph: 18 },
                  idyom: { ch: 13, key: 9, cad: 10, ph: 11 } }[t];
   const thick = (k) => (t === 'harmony' && k !== 'ph') || (t === 'phrase' && k === 'ph');
   const main = [], cmp = [];
   let y = 0;
-  for (const k of ['ch', 'key', 'cad', 'ph']) { main.push({ k, y, h: size[k], thick: thick(k) }); y += size[k]; }
+  // 判定の単位の段(T55): 和声のタブで (b') が使えるときだけ、和音の段の上に
+  const kinds = (t === 'harmony' && R && R.units && R.units.enabled ? ['un'] : []).concat(['ch', 'key', 'cad', 'ph']);
+  for (const k of kinds) { main.push({ k, y, h: size[k], thick: thick(k) }); y += size[k]; }
   const cmpKinds = t === 'harmony' && R && R.compare_data ? ['ch', 'key', 'cad'] : t === 'phrase' && R && R.phrase.compare_data ? ['ph'] : [];
   if (cmpKinds.length) {
     y += GAP;
@@ -327,8 +332,17 @@ function drawOverlay() {
   phraseRow(frag, pmain, rowOf(rows.main, 'ph'), 'main', S.tab === 'phrase' ? pcmp : null);
   if (rows.cmp.length && S.tab === 'harmony') harmonyRows(frag, R.compare_data, rows.cmp, 'cmp', R.data);
   if (rows.cmp.length && S.tab === 'phrase') phraseRow(frag, pcmp, rowOf(rows.cmp, 'ph'), 'cmp', pmain);
+  unitsRow(frag, rowOf(rows.main, 'un'));
+  // 選んだ範囲(判定の単位を変える範囲。和声のタブ)
+  const rg = S.tab === 'harmony' && R.units && R.units.enabled ? rangeSel() : null;
+  if (rg) {
+    for (const p of spans(rg.q0, rg.q1)) {
+      const s = S.geo.systems[p.sys];
+      frag.appendChild(div('rng', p.x0 - 1, s.band - 2, p.x1 - p.x0 + 2, (rows.cmp.length ? rows.cmp[0].y - GAP : rows.height) + 4));
+    }
+  }
   // 段の左の名前
-  const NAME = { ch: '和音', key: '調', cad: '終止', ph: '句' };
+  const NAME = { un: '単位', ch: '和音', key: '調', cad: '終止', ph: '句' };
   for (const s of S.geo.systems) {
     for (const r of rows.main) if (r.h >= 9) frag.appendChild(div('rowlbl' + (r.thick ? '' : ' thin'), 0, s.band + r.y + (r.h - 9) / 2, s.left - 6, 9, NAME[r.k]));
     if (rows.cmp.length) {
@@ -373,7 +387,11 @@ function harmonyRows(frag, d, lane, which, other) {
         if (harmMissing) c.style.borderLeft = '0';
         c.style.lineHeight = rc.h + 'px';
         c.title = `${s.bar} 小節 ${+s.beat.toFixed(2)} 拍: ${s.key} ${s.roman} ${s.function}${s.cadence ? ' ' + s.cadence : ''}`;
-        if (rc.thick) c.onclick = (e) => { e.stopPropagation(); selectSeg(which, i, false, bandQ(p.sys, e)); };
+        if (rc.thick) c.onclick = (e) => {
+          e.stopPropagation();
+          if (e.shiftKey && which === 'main') { extendRange(bandQ(p.sys, e) ?? s.q); return; }   // 判定の単位を変える範囲を広げる(T55)
+          selectSeg(which, i, false, bandQ(p.sys, e));
+        };
         else if (ro) c.onclick = (e) => { e.stopPropagation(); jumpTo('harmony', bandQ(p.sys, e) ?? s.q); };
         frag.appendChild(c);
       }
@@ -384,6 +402,24 @@ function harmonyRows(frag, d, lane, which, other) {
       const el = div('cad cadrow' + (only ? ' only' : '') + (rd.thick ? '' : ' thin') + (rd.h < 12 ? ' small' : ''), 0, sy[p.sys].band + rd.y, null, null, s.cadence);
       el.style.left = p.x + 'px'; el.style.transform = 'translateX(-100%)';
       frag.appendChild(el);
+    }
+  });
+}
+
+// 判定の単位の段(T55): 区間ごとに単位・まとめ方を出す(色を交互に。区間の頭に境目の線)。押すとその区間を選ぶ
+function unitsRow(frag, r) {
+  if (!r) return;
+  const U = S.R.units, sy = S.geo.systems, rg = rangeSel();
+  U.spec.forEach((it, i) => {
+    let first = true;
+    const sel = rg && near(rg.q0, it.q) && near(rg.q1, it.end);
+    for (const p of spans(it.q, it.end)) {
+      const el = div(`un ${i % 2 ? 'b' : 'a'}${sel ? ' sel' : ''}`, p.x0, sy[p.sys].band + r.y, p.x1 - p.x0, r.h,
+                     (first || p.x1 - p.x0 > 60) ? unitText(it) : '');
+      el.title = `${it.bar}〜${it.last} 小節: ${unitText(it, true)}(押すとこの区間を選ぶ)`;
+      el.onclick = (e) => { e.stopPropagation(); S.range = { a: it.mi, b: nextMi(it) }; S.anchor = it.mi; drawOverlay(); renderUnits(); };
+      frag.appendChild(el);
+      first = false;
     }
   });
 }
@@ -473,6 +509,7 @@ function selectSeg(which, i, scroll = false, q = null) {
   if (!s) return;
   S.posQ = q !== null && q > s.q - 1e-6 && q < s.end - 1e-6 ? q : s.q;
   S.sel = which === 'main' ? i : segAt(R.data.segs, S.posQ);
+  S.range = null; S.anchor = measureOfQ(S.posQ);
   S.selCmp = R.compare_data ? (which === 'cmp' ? i : segAt(R.compare_data.segs, S.posQ)) : -1;
   drawOverlay();
   renderSelInfo();
@@ -484,6 +521,7 @@ function selectPos(q, scroll = false) {
   const R = S.R;
   S.posQ = q;
   S.sel = segAt(R.data.segs, q);
+  S.range = null; S.anchor = measureOfQ(q);
   S.selCmp = R.compare_data ? segAt(R.compare_data.segs, q) : -1;
   drawOverlay();
   renderSide(false);
@@ -531,6 +569,7 @@ $('svg').addEventListener('click', (e) => {
   let best = g.pts[0];
   for (const p of g.pts.slice(0, -1)) if (Math.abs(p[1] - x) < Math.abs(best[1] - x)) best = p;
   if (S.tab === 'phrase') pickPhrasePos(best[0]);
+  else if (S.tab === 'harmony' && e.shiftKey) extendRange(best[0]);
   else selectPos(best[0]);
 });
 
@@ -631,6 +670,7 @@ function markPhraseList() {
 function renderSelInfo() {
   const R = S.R;
   renderEdit();
+  renderUnits();
   if (!R || S.sel < 0) { $('sel-info').textContent = '和音の帯か楽譜をクリックすると選べます。'; return; }
   const s = R.data.segs[S.sel], c = R.compare_data && S.selCmp >= 0 ? R.compare_data.segs[S.selCmp] : null;
   const row = (name, a, b) => `<tr><th>${name}</th><td>${esc(a || '-')}</td>${c ? `<td class="${a !== b ? 'red' : ''}">${esc(b || '-')}</td>` : ''}</tr>`;
@@ -850,9 +890,177 @@ function movePhrase(from, to) {
   }, `句の頭を動かした(${posText(from)} から)`, 'phrase').then((ok) => { if (!ok) { status('動かせませんでした(動かす先にすでに句の頭があります)。'); drawOverlay(); renderPhraseEdit(); } });
 }
 
+// ---- 判定の単位(T55)
+// 指定は区間の並び(R.units.spec: [{mi, q, end, bar, last, unit, how}])。区間の頭は小節の頭。変えるとサーバーが楽譜ごとの units.tsv に書き、
+// 分析の TSV が (b') を元にしていれば、変わった範囲だけ判定し直す(人が直した和音は残す)
+const UNIT_JA = { measure: '小節', half: '半小節', beat: '拍', slice: '切り口' };
+const unitText = (it, long = false) => UNIT_JA[it.unit] + (it.unit === 'slice' ? '' : (long ? '・まとめ方 ' : '・') + it.how);
+const nextMi = (it) => { const sp = S.R.units.spec, k = sp.indexOf(it); return k + 1 < sp.length ? sp[k + 1].mi : S.R.measures.length; };
+const mq = (mi) => (mi < S.R.measures.length ? S.R.measures[mi].q : scoreEnd());
+// 選んだ範囲 {a, b(小節の添字、b は含まない), q0, q1}: Shift+クリックで広げた範囲か、選んだ和音の小節。なければ null
+function rangeSel() {
+  const R = S.R;
+  if (!R) return null;
+  let a, b;
+  if (S.range) ({ a, b } = S.range);
+  else if (S.sel >= 0 && R.data.segs[S.sel]) {
+    const s = R.data.segs[S.sel];
+    a = measureOfQ(s.q); b = measureOfQ(Math.max(s.q, s.end - 1e-6)) + 1;
+  } else return null;
+  return { a, b, q0: mq(a), q1: mq(b) };
+}
+function extendRange(q) {
+  if (!S.R || q === null || q === undefined) return;
+  const mi = measureOfQ(q);
+  const anchor = S.anchor !== null ? S.anchor : (S.sel >= 0 ? measureOfQ(S.R.data.segs[S.sel].q) : mi);
+  S.range = { a: Math.min(anchor, mi), b: Math.max(anchor, mi) + 1 };
+  S.unitTouched = false;
+  drawOverlay();
+  renderUnits();
+  const rg = rangeSel();
+  status(`判定の単位を変える範囲: ${S.R.measures[rg.a].n}〜${S.R.measures[rg.b - 1].n} 小節(Shift+クリックで広げる)`);
+}
+
+function renderUnits() {
+  const R = S.R, U = R && R.units;
+  if (!U) return;
+  const on = U.enabled && !S.busy;
+  $('un-head').textContent = U.enabled ? `(b') ha_direct・${U.spec.length} 区間` : '';
+  const opts = (xs, ja) => xs.map((x) => `<option value="${x}">${esc(ja[x] ? `${ja[x]}(${x})` : x)}</option>`).join('');
+  if (!$('un-unit').options.length) {
+    $('un-unit').innerHTML = opts(U.units, U.unit_ja);
+    $('un-how').innerHTML = opts(U.hows, U.how_ja);
+  }
+  const rg = rangeSel();
+  // 選びの初期値: 選んだ範囲の頭の区間の指定(選びを変えた後は、範囲を選び直すまで残す)
+  if (!S.unitTouched) {
+    const at = rg ? U.spec.filter((r) => r.mi <= rg.a).pop() : U.spec[0];
+    if (at) { $('un-unit').value = at.unit; $('un-how').value = at.how; }
+  }
+  $('un-unit').disabled = !on; $('un-how').disabled = !on || $('un-unit').value === 'slice';
+  $('un-all').disabled = !on;
+  $('un-range').disabled = !on || !rg;
+  $('un-rtext').textContent = !U.enabled ? '' : rg ? `選んだ範囲: ${R.measures[rg.a].n}〜${R.measures[rg.b - 1].n} 小節(Shift+クリックで広げる)`
+    : '範囲: 和音をクリックするとその小節、Shift+クリックで広げる';
+  $('un-list').innerHTML = '';
+  for (const it of U.spec) {
+    const li = document.createElement('li');
+    li.textContent = `${it.bar}〜${it.last} 小節: ${unitText(it, true)}`;
+    li.classList.toggle('active', !!rg && rg.a >= it.mi && rg.a < nextMi(it));
+    li.onclick = () => { S.range = { a: it.mi, b: nextMi(it) }; S.anchor = it.mi; S.unitTouched = false; drawOverlay(); renderUnits(); reveal(it.q); };
+    $('un-list').appendChild(li);
+  }
+  $('un-msg').textContent = U.model_error || U.read_error || '';
+  const showHa = U.enabled && R.source !== 'ha' && !(R.source === 'file' && U.follows);
+  $('un-show').hidden = !showHa || !R.sources.some((x) => x.id === 'ha' && x.kind === 'ha');
+  let note = '';
+  if (U.enabled) {
+    note = R.source === 'ha' ? "和声の表示((b') ha_direct)をこの指定で判定し直します。"
+      : R.source === 'file' && U.follows ? "分析の TSV は (b') ha_direct を元に直したものなので、指定を変えた範囲の自動の和音だけ判定し直します(人が直した和音は残す)。"
+      : "今の和声の表示は (b') ha_direct ではありません。指定は推定「(b') ha_direct」に使います(分析の TSV は変えません)。";
+    note += ` 1 音の切り口: ${U.single_ja}。指定のファイル: ${U.path}${U.exists ? '' : '(まだない。全曲が小節・prob)'}`;
+  }
+  $('un-note').textContent = note;
+}
+
+// spec の小節 [a, b) を unit・how にする(サーバーの chord_units.apply_range と同じ。サーバーでも整える)
+function specWithRange(spec, a, b, unit, how) {
+  const n = S.R.measures.length;
+  const at = (mi) => spec.filter((r) => r.mi <= mi).pop();
+  const out = spec.filter((r) => r.mi < a || r.mi >= b).map((r) => ({ ...r }));
+  out.push({ mi: a, unit, how });
+  if (b < n && !out.some((r) => r.mi === b)) { const x = at(b); out.push({ mi: b, unit: x.unit, how: x.how }); }
+  out.sort((x, y) => x.mi - y.mi);
+  return out.filter((r, i) => i === 0 || r.unit !== out[i - 1].unit || r.how !== out[i - 1].how);
+}
+const specOf = (U) => U.spec.map((r) => ({ mi: r.mi, unit: r.unit, how: r.how }));
+// 取り消しで分析の TSV の中身も戻せるのは、和声・句とも分析の TSV を表示していて、それが (b') を元にしているとき
+const fileState = () => (S.R.units.follows && S.R.source === 'file' && S.R.phrase.source === 'file' ? curState() : null);
+
+async function applyUnits(scope) {
+  const R = S.R, U = R && R.units;
+  if (!U || !U.enabled || S.busy) return;
+  const unit = $('un-unit').value, how = unit === 'slice' ? 'prob' : $('un-how').value;
+  const txt = unitText({ unit, how });
+  let spec, what, q = null;
+  if (scope === 'all') {
+    spec = [{ mi: 0, unit, how }];
+    what = `全曲の単位を${txt}にした`;
+  } else {
+    const rg = rangeSel();
+    if (!rg) return;
+    spec = specWithRange(specOf(U), rg.a, rg.b, unit, how);
+    what = `${R.measures[rg.a].n}〜${R.measures[rg.b - 1].n} 小節の単位を${txt}にした`;
+    q = rg.q0;
+  }
+  if (JSON.stringify(spec) === JSON.stringify(specOf(U))) { status('指定は変わりません。'); return; }
+  const before = { kind: 'units', spec: specOf(U), state: fileState() };
+  const range = S.range;
+  const ok = await sendUnits(spec, null);
+  if (ok) {
+    S.undo.push({ ...before, tab: 'harmony', what, q, range }); S.redo = []; renderHistory();
+    S.range = range;
+    S.unitTouched = false;
+    drawOverlay(); renderUnits();
+    const ur = S.R.units_result || {};
+    status(`〔和声〕${what}。` + (ur.file ? `分析の TSV の ${ur.regions.join('・')}を判定し直しました(人が直した和音 ${ur.kept} つは残しました)。`
+      : S.R.source === 'ha' ? "(b') ha_direct の表示を判定し直しました。" : '分析の TSV は変えていません。'));
+  }
+}
+
+// 単位の指定を送る。restore({rows, phrases})があれば、分析の TSV をその中身に戻す(取り消し・やり直し)
+async function sendUnits(spec, restore) {
+  const R = S.R, score = S.score;
+  const body = { score, spec, restore, base_mtime: R.units.mtime, file_mtime: R.file_mtime,
+                 source: R.source, compare: R.compare || '', psource: R.phrase.source || '', pcompare: R.phrase.compare || '' };
+  S.busy = true; renderHistory(); renderUnits();
+  try {
+    let res = await fetch('/api/units', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (res.status === 409) {
+      const info = await res.json();
+      const ex = info.exists || {};
+      const go = await askChoice(info.error, ex.path ? `${ex.path}(${new Date(ex.mtime * 1000).toLocaleString()} 更新)` : '', '書く(前のものは .bak に)');
+      if (!go) {
+        status('書きませんでした。読み直します。');
+        if (score === S.score) await loadAnalysis().then(() => relayout()).catch(() => {});
+        return false;
+      }
+      res = await fetch('/api/units', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, overwrite: true }) });
+    }
+    const j = await res.json();
+    if (!res.ok) throw new Error(j.error || res.statusText);
+    if (score !== S.score) return false;
+    S.busy = false;
+    applyAnalysis(j);
+    loadAccuracy();
+    return true;
+  } catch (e) {
+    S.busy = false;
+    renderUnits();
+    $('un-msg').textContent = e.message;
+    status('単位を変えられませんでした: ' + e.message);
+    return false;
+  } finally {
+    S.busy = false; renderHistory(); renderUnits();
+  }
+}
+
 async function undoRedo(redo) {
   const from = redo ? S.redo : S.undo, to = redo ? S.undo : S.redo;
   if (!from.length || S.busy || !S.R) return;
+  if (from[from.length - 1].kind === 'units') {   // 判定の単位(T55): 前の指定を送り直す(分析の TSV の中身も残してあれば戻す)
+    const item = from.pop(), cur = { kind: 'units', spec: specOf(S.R.units), state: fileState() };
+    if (item.tab !== S.tab) setTab(item.tab);
+    if (await sendUnits(item.spec, item.state)) {
+      to.push({ ...cur, tab: item.tab, what: item.what, q: item.q, range: item.range });
+      S.range = item.range || null;
+      if (item.q !== null && item.q !== undefined && S.geo) reveal(item.q);
+      drawOverlay(); renderUnits();
+      status(`${redo ? 'やり直しました' : '取り消しました'}: 〔${TAB_JA[item.tab]}〕${item.what}`);
+    } else from.push(item);
+    renderHistory();
+    return;
+  }
   if (S.R.source !== 'file' || S.R.phrase.source !== 'file') { status('取り消し・やり直しは、和声・句とも分析の TSV(人の修正)を表示しているときだけです。'); return; }
   const item = from.pop(), cur = curState();
   if (item.tab !== S.tab) setTab(item.tab);   // 別のタブの修正を戻すときは、そのタブに切り替えて見せる
@@ -1083,6 +1291,11 @@ $('ed-roman').onchange = (e) => editField('roman', e.target.value.trim());
 $('ed-function').onchange = (e) => editField('function', e.target.value);
 $('ed-cadence').onchange = (e) => editField('cadence', e.target.value);
 $('ed-split').onclick = split;
+$('un-unit').onchange = () => { S.unitTouched = true; renderUnits(); };
+$('un-how').onchange = () => { S.unitTouched = true; };
+$('un-all').onclick = () => applyUnits('all');
+$('un-range').onclick = () => applyUnits('range');
+$('un-show').onclick = () => reload({ source: 'ha', compare: S.R.compare === 'ha' ? '' : S.R.compare });
 $('ed-merge').onclick = merge;
 $('ped-add').onclick = addPhrase;
 $('ped-del').onclick = delPhrase;
@@ -1099,7 +1312,11 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.key === ' ') { e.preventDefault(); playFromSel(); }
   else if (e.key === 'Enter') { e.preventDefault(); playChord(); }
-  else if (e.key === 'Escape') { stop(); if (S.moving !== null) startMove(); }
+  else if (e.key === 'Escape') {
+    stop();
+    if (S.moving !== null) startMove();
+    if (S.range) { S.range = null; drawOverlay(); renderUnits(); }   // 判定の単位を変える範囲を解く
+  }
   else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && S.R) {
     e.preventDefault();
     const dir = e.key === 'ArrowRight' ? 1 : -1;

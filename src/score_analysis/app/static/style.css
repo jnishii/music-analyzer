@@ -119,3 +119,11 @@ body[data-tab="idyom"] .side[data-for="idyom"] { display: block; }
 #melody circle { fill: none; stroke: #2a78d6; stroke-width: 1.6; }
 .ph-mark.red { color: var(--red); }
 .list .muted { color: var(--text-2); }
+
+/* 判定の単位(T55) */
+.un { cursor: pointer; overflow: hidden; white-space: nowrap; font: 600 9px/11px "Hiragino Sans", sans-serif; padding-left: 3px; color: #3b3a36; border-left: 2px solid #8a8983; }
+.un.a, .sw.un-a { background: #eef3e4; } .un.b, .sw.un-b { background: #f6ebe4; }
+.un.sel { outline: 2px solid var(--text); outline-offset: -2px; z-index: 2; }
+.rng { border: 2px solid #2a78d6; background: rgba(42, 120, 214, .08); border-radius: 3px; pointer-events: none; z-index: 2; }
+.sw.rng { border: 2px solid #2a78d6; background: rgba(42, 120, 214, .08); }
+#un-list { max-height: 140px; }

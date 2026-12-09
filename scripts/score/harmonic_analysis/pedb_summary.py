@@ -79,10 +79,10 @@ def piece(xml, e_dir, model):
     res = {}
     for u in UNITS:
         r = {}
-        r['b'], _, _ = mt.ha_direct_units(xml, f'ha_direct-{u}', model)
+        r['b'], _, _ = mt.ha_direct_units(xml, f'ha_direct-{u}-keep1', model)   # T53 の記録と同じ(1 音の切り口も含める)
         if u != 'slice':
-            r['b_vote'], _, _ = mt.ha_direct_units(xml, f'ha_direct-{u}-vote', model)
-            r['b_pool'], _, _ = mt.ha_direct_units(xml, f'ha_direct-{u}-pool', model)
+            r['b_vote'], _, _ = mt.ha_direct_units(xml, f'ha_direct-{u}-vote-keep1', model)
+            r['b_pool'], _, _ = mt.ha_direct_units(xml, f'ha_direct-{u}-pool-keep1', model)
         if e_path:
             r['e'], _, _ = mt.ha_rule_e_units(e_path, xml, f'ha_rule_e-{u}')
         if u == 'slice':

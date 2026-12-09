@@ -111,6 +111,7 @@ def beat_len(m, tpqn):
 def score_slices(tpqn, notes, measures):
     """楽譜の音(musicxml.read の音符の辞書の値)から切り口を作る。
     切り口は、どこかで音が鳴るか止むか小節が変わるたびに区切った区間で、鳴っている音があるもの(music21 の chordify と同じ考え方)。
+    拍の位置(down・onbeat)は拍子どおりの小節の中の位置で決める(弱起の小節の頭は小節の頭ではない。measure_offsets)。
     返す切り口: dict(start, end(tick), abs, on(12 の 0/1), bass(最低音の音高クラス), low(最低音の MIDI), down, onbeat)"""
     ns = [n for n in notes if n.get('kind', 'chord') == 'chord' and n.get('pitch') is not None and n['dur_ticks'] > 0]
     cuts = {m['start'] for m in measures} | {measures[-1]['start'] + measures[-1]['length']}
@@ -119,6 +120,7 @@ def score_slices(tpqn, notes, measures):
         cuts.add(n['stime'] + n['dur_ticks'])
     cuts = sorted(cuts)
     mstarts = [m['start'] for m in measures]
+    offs = measure_offsets(tpqn, measures)
     out = []
     order = sorted(ns, key=lambda n: n['stime'])
     j = 0
@@ -140,35 +142,62 @@ def score_slices(tpqn, notes, measures):
         mi = max(0, int(np.searchsorted(mstarts, a, 'right')) - 1)
         m = measures[mi]
         bl = beat_len(m, tpqn)
-        down = a == m['start']
+        g = m['start'] - offs[mi]   # 拍子どおりの小節の頭(弱起・分けた小節では小節の頭より前。T55)
+        down = a == g
         out.append(dict(start=a, end=b, abs=ab, on=on, bass=low % 12, low=low, down=down,
-                        onbeat=(not down) and (a - m['start']) % bl == 0))
+                        onbeat=(not down) and (a - g) % bl == 0))
+    return out
+
+
+def measure_offsets(tpqn, measures):
+    """小節ごとの「拍子どおりの小節の頭から、この小節の頭までの長さ」(tick)。拍子より短い小節の拍・半小節の位置を決めるため(T55)。
+    - 最初の小節が短い: 弱起。拍子どおりの小節の後ろの部分とみなす(オフセット = 足りない長さ)
+    - 短い小節の次の短い小節で、2 つを足すと拍子どおりの長さ: 繰り返しなどで 2 つに分けた小節の後ろの部分(オフセット = 前の小節の長さ)
+    - ほかの短い小節(曲の終わりなど)と、拍子どおりか長い小節: 0(小節の頭から数える)"""
+    out = []
+    for k, m in enumerate(measures):
+        full = m['beats'] * tpqn * 4 // m['beat_type']
+        off = 0
+        if m['length'] < full:
+            if k == 0:
+                off = full - m['length']
+            else:
+                p = measures[k - 1]
+                pfull = p['beats'] * tpqn * 4 // p['beat_type']
+                if p['length'] < pfull and out[-1] == 0 and p['length'] + m['length'] == full:
+                    off = p['length']
+        out.append(off)
     return out
 
 
 def score_units(tpqn, measures, unit):
-    """単位の区間の並び [(start, end, down)](tick)。unit は 'beat' / 'half' / 'measure'"""
+    """単位の区間の並び [(start, end, down)](tick)。unit は 'beat' / 'half' / 'measure'。
+    拍は拍子の拍(beat_len)。半小節は拍子の拍の数の半分(奇数なら前を長く。3/4 拍子は 2 拍 + 1 拍、6/8 は付点四分 1 つずつ)。
+    拍子は小節ごとの値(途中で変わる楽譜も小節ごと)。拍子より短い小節は measure_offsets で拍子どおりの小節の中の位置に合わせる
+    (弱起の 1 拍の小節は、拍では 1 つ、半小節では後ろの半分の一部)。拍子より長い小節の半小節は、実際の拍の数の半分"""
     out = []
-    for m in measures:
+    offs = measure_offsets(tpqn, measures)
+    for m, off in zip(measures, offs):
         s, e = m['start'], m['start'] + m['length']
         if e <= s:
             continue
         bl = beat_len(m, tpqn)
+        g = s - off   # 拍子どおりの小節の頭(仮想)
         if unit == 'measure':
             cuts = [s]
         elif unit == 'beat':
-            cuts = list(range(s, e, bl))
+            cuts = [s] + [t for t in range(g + bl, e, bl) if t > s]
         elif unit == 'half':
             nb = max(1, round(m['beats'] * 4 / m['beat_type'] * tpqn / bl))   # 小節の拍の数(複合拍子は付点四分の数)
-            # 弱起などで小節が短いときは、拍子どおりの小節の後ろの部分とみなす
-            full = nb * bl
-            first = s + (nb + 1) // 2 * bl - (full - (e - s))
+            if off == 0 and e - s > nb * bl:   # 拍子より長い小節: 実際の拍の数の半分
+                nb = -(-(e - s) // bl)
+            first = g + (nb + 1) // 2 * bl
             cuts = [s] + ([first] if s < first < e else [])
         else:
             raise ValueError(f'知らない単位: {unit}')
         cuts.append(e)
         for a, b in zip(cuts, cuts[1:]):
-            out.append((a, b, a == m['start']))
+            out.append((a, b, a == g))   # down: 拍子どおりの小節の頭(弱起の小節の頭は小節の頭ではない)
     return out
 
 

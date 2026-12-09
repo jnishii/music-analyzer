@@ -7,7 +7,8 @@
   python3 scripts/score/method_tsv.py lbdm [楽譜.xml ...]                 # 物差し: 句の境界だけ(LBDM。T37、baseline_methods.py)
   python3 scripts/score/method_tsv.py music21 [楽譜.xml ...]              # 物差し: 調・和声だけ(music21。T37)
   python3 scripts/score/method_tsv.py music21-simple [楽譜.xml ...]       # 同上で、拍の頭と長い音だけで和音を決めるもの
-  python3 scripts/score/method_tsv.py ha_direct[-<単位>][-<まとめ方>] [楽譜.xml ...]  # (b') 和音名を直接当てる DNN(T53、score_analysis/chord_dnn.py)
+  python3 scripts/score/method_tsv.py ha_direct[-<単位>][-<まとめ方>][-<1 音の切り口>] [--units [<フォルダ>]] [楽譜.xml ...]
+                                                                       # (b') 和音名を直接当てる DNN(T53、score_analysis/chord_dnn.py・chord_units.py)
   python3 scripts/score/method_tsv.py ha_rule_e[-<単位>] --result <Algorithm_E の出力のフォルダ> [楽譜.xml ...]   # (a) Algorithm E(T53)
   python3 scripts/score/method_tsv.py <手法名> --result <結果のファイルかフォルダ> [楽譜.xml ...]   # 外部の手法の結果
   楽譜を指定しなければ PEDB のすべての楽譜(演奏フォルダの *.xml)。--data で PEDB の場所を変えられる
@@ -19,6 +20,10 @@
 harmonic_analysis の和音名(T53。docs/score_analysis/harmonic_analysis.md の 5 節):
   単位(<単位>): slice(切り口)/ beat / half(半小節)/ measure(小節。省いたときの既定)。まとめ方(<まとめ方>、(b') だけ):
   prob(切り口ごとの確率 × 長さの和。既定)/ vote(切り口ごとに判定して長さの重みで多数決)/ pool(単位の中の音をまとめて 1 回判定)。例: ha_direct、ha_direct-half、ha_direct-slice、ha_rule_e
+  1 音の切り口(<1 音の切り口>、(b') だけ。T55): none1(まとめるときに除き、1 音だけの単位は和音なし。既定)/ carry1(同じく除き、前の和音を引き継ぐ)/
+  pool1(同じく除き、1 音だけの単位は中の音をまとめて判定)/ keep1(除かない。T53 の ha_direct と同じ)。--units を付けると、楽曲分析アプリで付けた楽譜ごとの単位の指定(<フォルダ>/<楽譜名>.units.tsv。
+  既定のフォルダは output/score_analysis)を使う(ファイルのない楽譜は手法名の単位・まとめ方)。判定は楽曲分析アプリと同じ score_analysis/chord_units.py で、
+  同じ指定なら同じ結果になる
   和音名(根音 + 種類)だけを出す手法なので、調は自作の自動分析(harmony.py)の局所の調を単位の頭で借り、ローマ数字はそれと単位の頭の最低音
   (和音の音のときだけ転回形にする)から harmony.roman_numeral で作る。TSV の chord の列は和音名(analysis_tsv.SYMBOL の書き方。
   music21 の B/o7 は Bm7b5、F#o は F#dim、B-M7 は Bbmaj7、C+ は C+)。終止・句は推定しない
@@ -46,7 +51,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'src'))
 from music_io import files, musicxml, pedb  # noqa: E402
-from score_analysis import chord_dnn, harmony  # noqa: E402
+from score_analysis import chord_dnn, chord_units, harmony  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import baseline_methods  # noqa: E402
@@ -84,15 +89,7 @@ def run_builtin(method, xml_path):
 
 # ---------------------------------------------------------------- 外部の手法の結果の読み込み
 
-def _key(s):
-    """'C', 'f#', 'C major', 'f# minor', 'C:', 'f#:' -> (主音, 短調か)。読めなければ None"""
-    s = (s or '').strip().rstrip(':').strip()
-    parts = s.split()
-    if len(parts) == 2 and parts[1].lower() in ('major', 'minor'):
-        name = parts[0]
-        s = name[0].lower() + name[1:] if parts[1].lower() == 'minor' else name[0].upper() + name[1:]
-    s = s.replace('-', 'b') if len(s) > 1 and s[1] == '-' else s   # music21 の綴り(B- = Bb)
-    return harmony.parse_key(s)
+_key = chord_units.parse_key_text   # 調の文字列(T55 で score_analysis/chord_units.py に移した)
 
 
 def read_labels(path, xml_path=None):
@@ -112,64 +109,49 @@ def is_ha(method):
     return method.split('-')[0] in (HA_DIRECT, HA_RULE_E)
 
 
+SINGLE_TOKENS = {'keep1': 'keep', 'none1': 'none', 'carry1': 'carry', 'pool1': 'pool'}
+
+
 def ha_options(method):
     """ha_direct-half-pool などの手法名 -> (単位, まとめ方)。単位の既定は小節、まとめ方の既定は prob"""
-    unit, how = 'measure', 'prob'
+    unit, how, _ = ha_options3(method)
+    return unit, how
+
+
+def ha_options3(method):
+    """手法名 -> (単位, まとめ方, 1 音の切り口の扱い)。1 音の切り口の扱いは -none1(既定)・-carry1・-pool1・-keep1(含める。T53)。chord_units"""
+    unit, how, single = 'measure', 'prob', chord_units.DEFAULT_SINGLE
     for part in method.split('-')[1:]:
         if part in chord_dnn.UNITS:
             unit = part
         elif part in chord_dnn.HOWS:
             how = part
+        elif part in SINGLE_TOKENS:
+            single = SINGLE_TOKENS[part]
         else:
             raise ValueError(f'手法名 {method} の「{part}」が読めません(単位 {"/".join(chord_dnn.UNITS)}、'
-                             f'まとめ方 {"/".join(chord_dnn.HOWS)})')
-    return unit, how
+                             f'まとめ方 {"/".join(chord_dnn.HOWS)}、1 音の切り口 {"/".join(SINGLE_TOKENS)})')
+    return unit, how, single
 
 
-def roman_of(cls, bass, key):
-    """クラス名(chord_dnn)と最低音の音高クラスと調 -> ローマ数字。最低音が和音の音でなければ基本形とみなす"""
-    p = chord_dnn.parse_class(cls)
-    if p is None or key is None:
-        return 'N'
-    r, q = p
-    t = chord_dnn.QUALITY[q]
-    base = 'M' if t == '+' else t
-    pcs = {(r + i) % 12 for i in harmony.CHORD_TYPES[base]}
-    rn, _ = harmony.roman_numeral(r, base, bass if bass in pcs else None, *key)
-    if t == '+':   # 増三和音: 長三和音の数字に + を付ける(III6 -> III+6)
-        i = len(rn) - len(rn.lstrip('b#'))
-        while i < len(rn) and rn[i] in 'IViv':
-            i += 1
-        rn = rn[:i] + '+' + rn[i:]
-    return rn
+# (b') の和音名を TSV の行にする道は、楽曲分析アプリと共有する(score_analysis/chord_units.py。T55)
+roman_of = chord_units.roman_of
+chord_rows = chord_units.chord_rows
+rows_to_harmony = chord_units.rows_to_harmony
 
 
-def chord_rows(xml_path, units, measures, tpqn):
-    """単位ごとの和音名 [dict(start, end, cls, bass)](tick は musicxml.read の値)-> ラベルの表の行。
-    調は自作の自動分析(harmony.analyze)の、単位の頭の局所の調"""
-    auto = harmony.analyze(xml_path)
-    first = measures[0]['start']
-    rows = []
-    for u in units:
-        seg = auto.at(u['start'] / tpqn)
-        key = seg['key'] if seg else None
-        p = chord_dnn.parse_class(u['cls'])
-        rows.append(dict(offset=str((u['start'] - first) / tpqn), key=harmony.key_name(*key) if key else '',
-                         roman=roman_of(u['cls'], u.get('bass'), key) if p else 'N',
-                         _chord=(p[0], chord_dnn.QUALITY[p[1]]) if p else None, _bass=u.get('bass') if p else None))
-    return rows
-
-
-def ha_direct_units(xml_path, method, model=None):
-    """(b') の単位ごとの和音名 [dict(start, end, cls, bass)](score_analysis/chord_dnn.py。重みは models/ha_direct_bcmcl.npz)"""
-    unit, how = ha_options(method)
+def ha_direct_units(xml_path, method, model=None, spec=None):
+    """(b') の単位ごとの和音名 [dict(start, end, cls, bass, ...)](chord_units.judge。重みは models/ha_direct_bcmcl.npz)。
+    spec(単位の指定。chord_units の形)を渡すと手法名の単位・まとめ方の代わりにそれを使う(楽曲分析アプリの指定と同じ結果になる)"""
+    unit, how, single = ha_options3(method)
     tpqn, notes, _, measures = musicxml.read(xml_path)
-    model = model or chord_dnn.Model.load()
-    return chord_dnn.analyze(tpqn, list(notes.values()), measures, model, unit, how), measures, tpqn
+    model = model or chord_units.load_model()
+    spec = spec or [dict(mi=0, unit=unit, how=how)]
+    return chord_units.judge(tpqn, list(notes.values()), measures, model, spec, single), measures, tpqn
 
 
-def ha_direct_rows(xml_path, method=HA_DIRECT, model=None):
-    units, measures, tpqn = ha_direct_units(xml_path, method, model)
+def ha_direct_rows(xml_path, method=HA_DIRECT, model=None, spec=None):
+    units, measures, tpqn = ha_direct_units(xml_path, method, model, spec)
     return chord_rows(xml_path, units, measures, tpqn)
 
 
@@ -234,58 +216,6 @@ CONVERTERS = {
 }
 
 
-def rows_to_harmony(rows, xml_path):
-    """行のリスト(位置・key・roman・cadence・phrase)を Harmony にする(harmony.read と同じ規則)"""
-    tpqn, _, _, measures = musicxml.read(xml_path)
-    if tpqn % 2:   # harmony.read と同じ(八分音符の位置を整数の tick で表す)
-        measures = [dict(m, start=m['start'] * 2, length=m['length'] * 2) for m in measures]
-        tpqn *= 2
-    by_num = {}
-    for m in measures:
-        by_num.setdefault(str(m['number']), m)
-    first = measures[0]['start']
-    pts = []
-    has_phrase = any('phrase' in r for r in rows)
-    for k, r in enumerate(rows):
-        if r.get('bar'):
-            if r['bar'] not in by_num:
-                raise ValueError(f'{k + 2} 行目: 小節 {r["bar"]} がありません')
-            start = by_num[r['bar']]['start'] + round((float(r.get('beat') or 1) - 1) * tpqn)
-        elif r.get('offset') not in (None, ''):
-            start = first + round(float(r['offset']) * tpqn)
-        else:
-            raise ValueError(f'{k + 2} 行目: 位置(bar と beat か offset)がありません')
-        key = _key(r['key']) if r.get('key') else None
-        if r.get('key') and key is None:
-            raise ValueError(f'{k + 2} 行目: 調が読めません: {r["key"]}')
-        # _chord・_bass は harmonic_analysis の手法だけが渡す(和音名と最低音。TSV の chord・bass の列。T53)
-        pts.append((start, k, key, r.get('roman', ''), (r.get('cadence') or '').upper(), bool(r.get('phrase')),
-                    r.get('_chord'), r.get('_bass')))
-    pts.sort(key=lambda x: x[:2])
-    segs, phrases, key, roman = [], set(), None, ''
-    end_all = measures[-1]['start'] + measures[-1]['length']
-    for start, _, k, rn, cad, ph, ch, bs in pts:
-        key, roman = k or key, rn or roman
-        if ph:
-            phrases.add(start)
-        if segs and segs[-1]['start'] == start:   # 同じ位置は後の行で上書き(終止・句は残す)
-            segs[-1].update(key=key, roman=roman, function=harmony.function_of(roman, *key) if key else '',
-                            cadence=cad or segs[-1]['cadence'], chord=ch, bass=bs)
-            continue
-        if segs and not cad and not ph and segs[-1]['key'] == key and segs[-1]['roman'] == roman and segs[-1]['chord'] == ch:
-            continue
-        m = max((x for x in measures if x['start'] <= start), key=lambda x: x['start'], default=measures[0])
-        segs.append(dict(start=start, end=end_all, bar=m['number'], beat=(start - m['start']) / tpqn + 1, key=key, roman=roman,
-                         function=harmony.function_of(roman, *key) if key else '', cadence=cad, chord=ch, bass=bs))
-    for a, b in zip(segs, segs[1:]):
-        a['end'] = b['start']
-    h = harmony.Harmony(tpqn, segs, source='file', phrases=sorted(phrases) if has_phrase else None)
-    # 手法が推定しないもの(TSV の頭に書き、compare_methods.py で「-」にする)
-    h.missing = [name for name, gone in (('調・和声', not any(r.get('key') for r in rows)),
-                                         ('終止', not any('cadence' in r for r in rows)), ('句', not has_phrase)) if gone]
-    return h
-
-
 def find_result(result, xml_path):
     """--result がフォルダなら、その中の <楽譜名>.*(tsv / csv / txt)か、<楽譜名>_*.xml(harmonic_analysis の出力。1 つだけのとき)"""
     if not os.path.isdir(result):
@@ -332,13 +262,16 @@ def main(argv=None):
     ap.add_argument('--out', default=DEFAULT_OUT, help='出力フォルダ(既定: output/score_analysis/methods)')
     ap.add_argument('--overwrite', action='store_true', help='人が直したファイルも書き直す(元は .bak に残す)')
     ap.add_argument('--model', help="(b') ha_direct の重み(既定: 環境変数 CHORD_DNN_MODEL か models/ha_direct_bcmcl.npz)")
+    ap.add_argument('--units', nargs='?', const='', default=None,
+                    help="(b') ha_direct の単位の指定(T55)を楽譜ごとのファイル <フォルダ>/<楽譜名>.units.tsv から読む(楽曲分析アプリで付けたもの。"
+                         'フォルダを省くと output/score_analysis)。ファイルのない楽譜は手法名の単位・まとめ方')
     a = ap.parse_args(argv)
     direct = a.method.split('-')[0] == HA_DIRECT
     if a.method.split('-')[0] == HA_RULE_E:
         a.format = HA_RULE_E
     if is_ha(a.method):
         try:
-            unit, how = ha_options(a.method)
+            unit, how, single = ha_options3(a.method)
         except ValueError as e:
             ap.error(str(e))
     if a.method not in BUILTIN and a.method not in BASELINE and not direct and not a.result:
@@ -346,10 +279,14 @@ def main(argv=None):
     paths = a.xml or sorted(glob.glob(os.path.join(pedb.data_dir(a.data), '*-p[0-9]', '*.xml')))
     model = None
     if direct:
-        model = chord_dnn.Model.load(a.model)
+        try:
+            model = chord_units.load_model(a.model)
+        except FileNotFoundError as e:
+            ap.error(str(e))
         meta = model.meta
         note = a.note or (f"(b') 和音名を直接当てる DNN(score_analysis/chord_dnn.py、重み {os.path.basename(chord_dnn.model_path(a.model))}、"
-                          f"{meta.get('created', '')} に BCMCL 全曲で学習)。単位 {unit}・まとめ方 {how}。調は自作の自動分析の局所の調")
+                          f"{meta.get('created', '')} に BCMCL 全曲で学習)。単位 {unit}・まとめ方 {how}・1 音の切り口 {single}"
+                          + ('(単位の指定のファイルがあればそれ)' if a.units is not None else '') + '。調は自作の自動分析の局所の調')
     elif is_ha(a.method):
         note = a.note or (f'(a) harmonic_analysis の Algorithm E(voice ごとのパートに分けた楽譜、split_voices.py)。単位 {unit}'
                           f'(切り口の和音名の長さの多数決)。調は自作の自動分析の局所の調')
@@ -365,7 +302,11 @@ def main(argv=None):
         if a.method in BUILTIN:
             h = run_builtin(a.method, x)
         elif direct:
-            h = rows_to_harmony(ha_direct_rows(x, a.method, model), x)
+            spec = None
+            if a.units is not None:
+                tpqn, _, _, measures = musicxml.read(x)
+                spec = chord_units.read_spec(chord_units.spec_path(x, a.units or None), measures, tpqn)
+            h = rows_to_harmony(ha_direct_rows(x, a.method, model, spec), x)
         elif a.format == HA_RULE_E:
             res = find_result(a.result, x)
             if res is None:

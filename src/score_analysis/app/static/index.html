@@ -72,8 +72,25 @@
         <div id="edit-msg" class="msg"></div>
         <div id="edit-note" class="muted small"></div>
       </div>
+      <h2>判定の単位 <span id="un-head" class="muted"></span></h2>
+      <div id="units" class="box edit">
+        <div class="row">
+          <label title="(b') ha_direct が和音を 1 つ決める長さ">単位 <select id="un-unit"></select></label>
+          <label title="単位の中の切り口の判定のまとめ方">まとめ方 <select id="un-how"></select></label>
+        </div>
+        <div class="row">
+          <button id="un-all" title="曲全体をこの単位・まとめ方にする">全曲に当てる</button>
+          <button id="un-range" title="選んだ範囲(和音をクリックするとその小節、Shift+クリックで広げる)をこの単位・まとめ方にする">選んだ範囲に当てる</button>
+          <button id="un-show" hidden title="和声の表示を (b') ha_direct にする">表示を (b') にする</button>
+        </div>
+        <div id="un-rtext" class="muted small"></div>
+        <ol id="un-list" class="list"></ol>
+        <div id="un-msg" class="msg"></div>
+        <div id="un-note" class="muted small"></div>
+      </div>
       <h2>凡例</h2>
       <div class="box legend">
+        <div><span class="sw un-a"></span><span class="sw un-b"></span> 判定の単位の区間(帯の一番上。押すとその区間を選ぶ) <span class="sw rng"></span> 選んだ範囲</div>
         <div><span class="sw fn-T"></span>T(主)<span class="sw fn-S"></span>S(下属)<span class="sw fn-D"></span>D(属)<span class="sw fn-"></span>なし</div>
         <div><span class="sw key-major"></span>長調 <span class="sw key-minor"></span>短調 <span class="cad-mark">PAC</span> 終止(到着の位置)</div>
         <div><span class="sw diff"></span> 比べる推定と違う所(赤い札は片方だけ)</div>

@@ -95,3 +95,33 @@
 - API: `POST /api/analysis` 本文 `{score, rows(和音の行), phrases(句の頭の位置), source(和音の元にした推定), psource(句の元にした推定。既定は source),
   compare, pcompare, base_mtime, overwrite}`。応答は GET と同じ形(表示は和声・句とも file)。GET の応答の `file_mtime` が base_mtime に使う TSV の更新時刻。
   `phrases` がなければ rows の phrase の印を句の頭にする(T41 の形)
+
+## 判定の単位(T55)
+
+(b') ha_direct(harmonic_analysis の (b') を作り直したもの。[harmonic_analysis.md](harmonic_analysis.md) の 5・6 節)の和音の判定の単位を、和声のタブで楽譜ごとに指定する。
+判定は score_analysis/chord_units.py(method_tsv.py と共通。同じ指定なら同じ結果)。重みは `models/ha_direct_bcmcl.npz`(`--chord-model` か環境変数 `CHORD_DNN_MODEL` で変えられる)。
+
+- 推定の一覧に `ha`「(b') ha_direct(単位の指定: 小節・prob ほか 2 区間。調は自作)」を自動(auto)の次に出す。その場で判定する(調は自作の局所の調を借り、終止・句は推定しない)。
+  重みがなければ「使えません: (b') ha_direct の重みがありません: <パス>(学習の環境で export_model.py で作り…)」として選べない項目にし、単位の欄も使えない。
+  指定のファイルが読めなければ同じく理由を出す
+- **指定**: 区間の並び。1 区間は「小節の頭から次の区間の頭(なければ曲の終わり)まで」の単位(measure 小節・half 半小節・beat 拍・slice 切り口)とまとめ方
+  (prob・vote・pool。切り口の単位では使わない)。全曲の指定は 1 区間。ファイルがなければ全曲が小節・prob(既定)。区間の頭は小節の頭だけ
+  (小節の途中で単位を変えると、単位の格子が小節の頭からずれるため)
+- **ファイル**: `<analysis>/<楽譜名>.units.tsv`(分析の TSV の隣。既定は output/score_analysis/。git の管理外)。頭に `#` の説明・`# 楽譜:`・`# 楽曲分析アプリで指定:`(日時)、
+  見出し `bar beat pos unit how`、1 行が 1 区間(bar は小節番号、beat は 1、pos は四分音符の位置。小節番号が重複する楽譜では bar・beat を空にして pos)。
+  人の指定なので自動では書かない。画面で変えるとき、読み込んだ後に別の所で書かれていれば(更新時刻が違えば)確かめる(409)。書くたびに 1 世代前を `.bak` に。
+  method_tsv.py は `--units [<フォルダ>]` で同じファイルを読む
+- **1 音の切り口**: 鳴っている音高クラスが 1 つの切り口は prob・vote の和から除き、1 音の切り口だけの単位は和音なし(既定。理由と数字は harmonic_analysis.md の 6.2)。
+  画面では変えない(method_tsv.py の `-keep1` などで T53 の扱いを選べる)
+- **画面**(和声のタブ、右の「判定の単位」): 単位とまとめ方を選び、「全曲に当てる」か「選んだ範囲に当てる」。範囲は、帯の和音か楽譜をクリックするとその和音の小節、
+  Shift+クリックでそこまで広げる(小節単位。Esc で解く)。区間の一覧を押すとその区間を選ぶ。帯の一番上に「単位」の段(区間ごとに色を替え、境目と「拍・pool」などの名前)を出し、
+  選んだ範囲を青い枠で示す。句・IDyOM のタブには単位の段を出さない
+- **判定し直す範囲**: 変わった区間(小節の範囲)だけ判定し直す。表示が `ha` なら表示を判定し直す(分析の TSV は書かない)。
+  表示が分析の TSV(人の修正)で、その頭の `# 元にした推定:` が (b') ha_direct なら、変わった範囲の**自動の和音**(前の指定での判定と位置・長さ・値が同じ行)だけを新しい判定に置き換え、
+  人が直した和音はその長さのまま残す(範囲の終わりをまたぐ自動の和音は、範囲の後ろを元の値で続ける)。句の頭は変えない。TSV は .bak を残して書く。
+  ほかの推定(自動・専門家・手法)を表示しているときは指定だけを書き、画面に「表示を (b') にする」ボタンを出す
+- **取り消し・やり直し**: 単位の変更も 1 本の履歴に〔和声〕として入る(「取り消す: 〔和声〕3〜6 小節の単位を拍・poolにした」)。取り消すと前の指定を送り直し、
+  分析の TSV を判定し直していたなら(和声・句とも分析の TSV を表示していたとき)TSV の中身も前のものに戻す。推定や楽譜を変えると履歴は消える(T41 と同じ)
+- API: GET `/api/analysis` の応答に `units`(enabled・model_error・read_error・spec[{mi, q, end, bar, last, unit, how}]・path・exists・mtime・single・follows(分析の TSV が (b') を元にしているか)・
+  units・hows・unit_ja・how_ja)。`POST /api/units` 本文 `{score, spec[{mi(小節の添字), unit, how}], base_mtime(units の mtime), file_mtime, restore({rows, phrases}。取り消し用), overwrite,
+  source, compare, psource, pcompare}`。応答は GET と同じ形に `units_result{regions(判定し直した範囲「9〜12 小節」), file(分析の TSV を書いたか), kept(残した人の和音の数)}`

@@ -155,6 +155,7 @@ python3 scripts/score/method_tsv.py auto                    # 手法ごとの結
 python3 scripts/score/method_tsv.py lbdm                    # 物差しの手法(依存なし): 句は lbdm、調・和声は music21 と music21-simple
 python3 scripts/score/method_tsv.py <手法> --result <結果> 楽譜.xml  # 外部の手法の結果(ラベルの表)を同じ形に
 python3 scripts/score/method_tsv.py ha_direct 楽譜.xml      # harmonic_analysis の (b') の和音名(重みは models/ha_direct_bcmcl.npz、既定は小節ごと。-half・-beat・-slice)
+python3 scripts/score/method_tsv.py ha_direct 楽譜.xml --units  # 楽曲分析アプリで指定した楽譜ごとの単位(<楽譜名>.units.tsv)で判定(T55。1 音の切り口は除く、-keep1 で T53 のまま)
 python3 scripts/score/method_tsv.py ha_rule_e --result <Algorithm_E の出力> 楽譜.xml  # (a) Algorithm E(外の環境で動かす。docs/score_analysis/harmonic_analysis.md)
 python3 scripts/score/compare_methods.py                   # methods/ の手法を DCML の注釈で並べて評価(手法ごと・曲ごと)
 #   手法が推定しないもの(句だけの手法の調・和声など)は「-」(TSV の頭の「# 推定しないもの:」の行)
@@ -260,7 +261,7 @@ python3 scripts/transcribe/annotator.py --dir ./data   # 「選ぶ…」の一�
 make analysis                                  # または python3 scripts/score/analysis_app.py(ブラウザで http://127.0.0.1:8767/ が開く)
 python3 scripts/score/analysis_app.py --dir ./data --methods output/score_analysis/methods
 # --port 8767  --host  --no-open  --browser は採譜の GUI と同じ。--analysis 分析の TSV の置き場所  --expert 専門家の注釈の置き場所
-# --idyom IDyOM の結果の置き場所(既定 <analysis>/idyom)
+# --idyom IDyOM の結果の置き場所(既定 <analysis>/idyom)  --chord-model (b') ha_direct の重み(既定 models/ha_direct_bcmcl.npz。和声のタブの判定の単位、T55)
 ```
 
 - 楽譜: 上の一覧(PEDB の楽譜。★ は専門家の注釈のある曲)か、「選ぶ…」で --dir のフォルダから MusicXML(.xml / .musicxml / .mxl)

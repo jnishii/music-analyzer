@@ -5,9 +5,16 @@
                 人が直したもの(auto-sha1 が合わない)は一覧の先頭、専門家の注釈から作ったもの・自動の出力のままは専門家の次
   expert        専門家の注釈(score_analysis/expert.py。分析の TSV が注釈から作ったものなら、そちらと同じなので出さない)
   auto          自作の自動分析(harmony.py。その場で求める)
+  ha            (b') ha_direct を楽譜ごとの単位の指定(<分析の置き場所>/<楽譜のファイル名>.units.tsv)どおりにその場で判定したもの(T55、
+                score_analysis/chord_units.py)。重み(models/ha_direct_bcmcl.npz)がなければ読めない推定として理由を出す。終止・句は推定しない
   method:<名前> 手法ごとの結果: <手法の置き場所>/<名前>/<楽譜のファイル名>.harmony.tsv(scripts/score/method_tsv.py)。
                 TSV の頭の「# 推定しないもの:」(調・和声 / 終止 / 句)は、画面で「推定しない」として出す
-使う順: 人の修正 > 専門家 > 分析の TSV(自動の出力) > 自動 > 手法ごとの結果
+使う順: 人の修正 > 専門家 > 分析の TSV(自動の出力) > 自動 > (b') ha_direct > 手法ごとの結果
+
+判定の単位(T55): 和声のタブで、全曲か範囲(小節の頭から)ごとに (b') の単位(小節・半小節・拍・切り口)とまとめ方(prob・vote・pool)を変える。
+指定は楽譜ごとの units.tsv に書く(set_units。人の指定なので、読み込んだ後に別の所で書かれていれば 409、1 世代前を .bak)。
+分析の TSV が (b') ha_direct を元に直したもの(頭の「元にした推定」が "(b') ha_direct" で始まる)なら、指定の変わった範囲だけ判定し直して
+TSV の和音を置き換える。人が直した和音(前の指定の判定と位置・長さ・値のどれかが違う行)は残す(rejudge)。
 
 タブ(T56): 和声のタブは source / compare、句のタブは psource / pcompare を表示する(推定を別々に選べる)。
 句の頭は和音と別に持つ(analysis_tsv の形式 2)ので、句の頭を置いても和音は分かれない。
@@ -25,7 +32,7 @@ import xml.etree.ElementTree as ET
 import numpy as np
 
 from music_io import analysis_tsv, files, musicxml
-from score_analysis import expert, harmony, phrase
+from score_analysis import chord_units, expert, harmony, phrase
 
 KIND_LABEL = {'edited': '人が直した', 'expert': '専門家の注釈から作った', 'file': '自動の出力', 'auto': '自動の出力'}
 MISSING_ALL = ('調・和声', '終止', '句')
@@ -75,8 +82,9 @@ def _methods(xml, methods_dir):
             if os.path.isfile(os.path.join(methods_dir, m, stem))]
 
 
-def sources(xml, analysis_dir=None, methods_dir=None, expert_dir=None):
-    """選べる推定の一覧 [{id, label, kind, path, missing}](使う順。kind: edited / expert / file / auto / method / error)"""
+def sources(xml, analysis_dir=None, methods_dir=None, expert_dir=None, chord_model=None):
+    """選べる推定の一覧 [{id, label, kind, path, missing}](使う順。kind: edited / expert / file / auto / ha / method / error)。
+    chord_model: (b') の重みのパス(None なら (b') ha_direct を出さない)"""
     tpqn, _, measures = read_score(xml)
     first, mid, out = [], [], []
     sp = shared_path(xml, analysis_dir)
@@ -95,16 +103,25 @@ def sources(xml, analysis_dir=None, methods_dir=None, expert_dir=None):
         out.append(dict(id='expert', kind='expert', path=info['path'], missing=[], label=f'専門家の注釈({info["rel"]})'))
     out = first + out + mid
     out.append(dict(id='auto', kind='auto', path=None, missing=[], label='自動(自作の規則、harmony.py)'))
+    if chord_model:
+        out.append(_ha_source(xml, analysis_dir, chord_model))
     for m, p in _methods(xml, methods_dir):
         out.append(dict(id='method:' + m, kind='method', path=p, missing=sorted(missing_of(p)), label=f'手法: {m}'))
     return out
 
 
-def load(xml, sid, analysis_dir=None, methods_dir=None, expert_dir=None):
+def load(xml, sid, analysis_dir=None, methods_dir=None, expert_dir=None, chord_model=None):
     """推定 sid の (Harmony, 推定しないものの集まり)"""
     tpqn, _, measures = read_score(xml)
     if sid == 'auto':
         return harmony.analyze(xml), set()
+    if sid == HA:
+        if not chord_model:
+            raise ValueError("(b') ha_direct は使えません(重みの場所がありません)")
+        spec, _, _, err = units_spec(xml, analysis_dir)
+        if err:
+            raise ValueError(err)
+        return ha_harmony(xml, spec, chord_model), set(HA_MISSING)
     if sid == 'expert':
         h = expert.harmony_for(xml, expert_dir)
         if h is None:
@@ -219,12 +236,13 @@ def _phrase_part(d):
     return dict(phrases=d['phrases'], phrase_source=d['phrase_source'], source=d['source'], missing=d['missing'])
 
 
-def get(xml, sid=None, compare=None, analysis_dir=None, methods_dir=None, expert_dir=None, psid=None, pcompare=None):
+def get(xml, sid=None, compare=None, analysis_dir=None, methods_dir=None, expert_dir=None, psid=None, pcompare=None,
+        chord_model=None):
     """画面の中身: 選べる推定・和声の推定(source。と比べる推定 compare)の和音の並び・句の推定(psource・pcompare。T56)・
     小節・音の始まり・鳴らす音・旋律の線。
     和声のタブ((a))は source と compare を、句のタブ((b))は psource と pcompare を表示して比べる(推定は別々に選べる)。
     psource の既定は source(句を推定しないものなら、句を推定する最初の推定)"""
-    srcs = sources(xml, analysis_dir, methods_dir, expert_dir)
+    srcs = sources(xml, analysis_dir, methods_dir, expert_dir, chord_model)
     ids = [s['id'] for s in srcs if s['kind'] != 'error']
     pids = [s['id'] for s in srcs if s['kind'] != 'error' and '句' not in s['missing']]
     sid = sid if sid in ids else ids[0]
@@ -234,7 +252,7 @@ def get(xml, sid=None, compare=None, analysis_dir=None, methods_dir=None, expert
 
     def data_of(x):
         if x not in cache:
-            h, miss = load(xml, x, *dirs)
+            h, miss = load(xml, x, *dirs, chord_model=chord_model)
             cache[x] = to_json(h, xml, miss)
         return cache[x]
     sp = shared_path(xml, analysis_dir)
@@ -247,6 +265,7 @@ def get(xml, sid=None, compare=None, analysis_dir=None, methods_dir=None, expert
     if pcompare and pcompare in pids and pcompare != psid:
         ph.update(compare=pcompare, compare_data=_phrase_part(data_of(pcompare)))
     res['phrase'] = ph
+    res['units'] = units_info(xml, analysis_dir, chord_model, srcs)
     return res
 
 
@@ -389,7 +408,7 @@ def _base(xml, sid, srcs, analysis_dir, methods_dir, expert_dir, part='harmony')
     return label, origin
 
 
-def save(xml, body, analysis_dir=None, methods_dir=None, expert_dir=None):
+def save(xml, body, analysis_dir=None, methods_dir=None, expert_dir=None, chord_model=None):
     """画面の修正を楽譜ごとの分析の TSV に書き、書いた後の画面の中身(get と同じ。表示は和声・句とも file)を返す。
     body: {rows(和音の行), phrases(句の頭の位置 [q]), source(和音の元にした推定), psource(句の頭の元にした推定。既定は source),
     compare, pcompare, base_mtime(読み込んだときの TSV の更新時刻。なければ null), overwrite}。
@@ -403,7 +422,7 @@ def save(xml, body, analysis_dir=None, methods_dir=None, expert_dir=None):
     phrases = body.get('phrases')
     if phrases is None:
         phrases = [r['q'] for r in rows if r.get('phrase')]
-    srcs = sources(xml, analysis_dir, methods_dir, expert_dir)
+    srcs = sources(xml, analysis_dir, methods_dir, expert_dir, chord_model)
     label, origin = _base(xml, sid, srcs, analysis_dir, methods_dir, expert_dir)
     plabel, porigin = _base(xml, psid, srcs, analysis_dir, methods_dir, expert_dir, part='phrase')
     text = build_text(xml, rows, phrases, label, origin or porigin, None if plabel == label else plabel)
@@ -427,4 +446,206 @@ def save(xml, body, analysis_dir=None, methods_dir=None, expert_dir=None):
     files.backup(path)   # 1 世代前(なければ何もしない)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     files.write_text(path, text, overwrite=True)
-    return get(xml, 'file', body.get('compare'), analysis_dir, methods_dir, expert_dir, 'file', body.get('pcompare'))
+    return get(xml, 'file', body.get('compare'), analysis_dir, methods_dir, expert_dir, 'file', body.get('pcompare'), chord_model)
+
+
+# ---- 判定の単位(T55)
+HA = 'ha'
+HA_MISSING = ('句', '終止')
+_ha_cache = {}
+
+
+def _ha_source(xml, analysis_dir, chord_model):
+    """推定の一覧の (b') ha_direct の項目(重みがない・単位の指定が読めないときは読めない推定として理由を出す)"""
+    path = chord_units.spec_path(xml, analysis_dir)
+    try:
+        chord_units.load_model(chord_model)
+    except FileNotFoundError as e:
+        return dict(id=HA, kind='error', path=None, missing=sorted(HA_MISSING), label=f'{chord_units.HA_LABEL}(使えません: {e})')
+    spec, _, _, err = units_spec(xml, analysis_dir)
+    if err:
+        return dict(id=HA, kind='error', path=path, missing=sorted(HA_MISSING), label=f'{chord_units.HA_LABEL}(単位の指定が読めません: {err})')
+    _, _, measures = read_score(xml)
+    return dict(id=HA, kind='ha', path=path, missing=sorted(HA_MISSING),
+                label=f'{chord_units.HA_LABEL}(単位の指定: {chord_units.label(spec, measures)}。調は自作)')
+
+
+def units_spec(xml, analysis_dir=None):
+    """楽譜の単位の指定: (spec(なければ全曲が小節・prob), ファイルのパス, 更新時刻(なければ None), 読めない理由(なければ None))"""
+    tpqn, _, measures = read_score(xml)
+    path = chord_units.spec_path(xml, analysis_dir)
+    try:
+        spec, err = chord_units.read_spec(path, measures, tpqn), None
+    except ValueError as e:
+        spec, err = None, str(e)
+    return spec or chord_units.default_spec(), path, (os.path.getmtime(path) if os.path.exists(path) else None), err
+
+
+def ha_harmony(xml, spec, chord_model):
+    """(b') を spec どおりに判定した Harmony(同じ楽譜・指定・重みは覚えておく)。重みがなければ FileNotFoundError"""
+    model = chord_units.load_model(chord_model)
+    mp = os.path.abspath(chord_model)
+    key = (os.path.abspath(xml), os.path.getmtime(xml), tuple((r['mi'], r['unit'], r['how']) for r in spec), mp, os.path.getmtime(mp))
+    if key not in _ha_cache:
+        if len(_ha_cache) > 16:
+            _ha_cache.clear()
+        h, _ = chord_units.harmony_of(xml, spec, model)
+        h.phrases = None
+        _ha_cache[key] = h
+    return _ha_cache[key]
+
+
+def follows_ha(path):
+    """分析の TSV が (b') ha_direct を元に直したものか(頭の「元にした推定」)"""
+    return bool(path) and os.path.exists(path) and header(path).get('元にした推定', '').startswith(chord_units.HA_LABEL)
+
+
+def units_info(xml, analysis_dir=None, chord_model=None, srcs=None):
+    """画面の単位の欄: 指定の区間 [{mi, q, end, bar, unit, how}]・ファイル・重みの有無・分析の TSV が (b') を元にしているか"""
+    tpqn, _, measures = read_score(xml)
+    spec, path, mtime, err = units_spec(xml, analysis_dir)
+    model_error = None
+    if not chord_model:
+        model_error = "(b') ha_direct は使えません(重みの場所がありません)"
+    else:
+        try:
+            chord_units.load_model(chord_model)
+        except FileNotFoundError as e:
+            model_error = str(e)
+    end = (measures[-1]['start'] + measures[-1]['length']) / tpqn
+    items = []
+    for a, b, unit, how in chord_units.ranges(spec, measures):
+        items.append(dict(mi=a, q=measures[a]['start'] / tpqn, end=measures[b]['start'] / tpqn if b < len(measures) else end,
+                          bar=str(measures[a]['number']), last=str(measures[b - 1]['number']), unit=unit, how=how))
+    return dict(enabled=model_error is None, model_error=model_error, read_error=err, spec=items, path=path, exists=mtime is not None,
+                mtime=mtime, single=chord_units.DEFAULT_SINGLE, single_ja=chord_units.SINGLE_JA[chord_units.DEFAULT_SINGLE],
+                follows=follows_ha(shared_path(xml, analysis_dir)), units=list(chord_units.UNITS), hows=list(chord_units.HOWS),
+                unit_ja=chord_units.UNIT_JA, how_ja=chord_units.HOW_JA)
+
+
+def _vals(r):
+    return (r['key'], r['roman'], r['function'], r['cadence'])
+
+
+def _sig(r):
+    return (round(r['q'], 6), round(r['end'], 6)) + _vals(r)
+
+
+def _subtract(lo, hi, cuts):
+    out = [(lo, hi)]
+    for a, b in cuts:
+        nxt = []
+        for x, y in out:
+            if b <= x + 1e-9 or a >= y - 1e-9:
+                nxt.append((x, y))
+                continue
+            if a > x + 1e-9:
+                nxt.append((x, a))
+            if b < y - 1e-9:
+                nxt.append((b, y))
+        out = nxt
+    return out
+
+
+def merge_region(rows, new_auto, auto_sigs, qa, qb, end_all):
+    """分析の TSV の和音の行 rows([{q, end, key, roman, function, cadence}]。位置の順)の [qa, qb) を判定し直す。
+    自動の行(前の指定の判定 auto_sigs と位置・長さ・値が同じ行)は新しい判定 new_auto に置き換え、人が直した行はその長さのまま残す。
+    qb より後は元のまま(qb をまたいでいた自動の行は qb から元の値で続ける)。返すのは (新しい行, 残した人の行の数)"""
+    eps = 1e-6
+    is_auto = lambda r: _sig(r) in auto_sigs  # noqa: E731
+    before = [r for r in rows if r['q'] < qa - eps]
+    inside = [r for r in rows if qa - eps <= r['q'] < qb - eps]
+    after = [r for r in rows if r['q'] >= qb - eps]
+    human = [r for r in before + inside if r['end'] > qa + eps and r['q'] < qb - eps and not is_auto(r)]
+    protected = [(max(r['q'], qa), min(r['end'], qb)) for r in human]
+    pieces = []
+    for sg in new_auto:
+        lo, hi = max(sg['q'], qa), min(sg['end'], qb)
+        if hi <= lo + eps:
+            continue
+        for x, y in _subtract(lo, hi, protected):
+            pieces.append(dict(q=x, end=y, key=sg['key'], roman=sg['roman'], function=sg['function'], cadence='', _new=True))
+    out = sorted(before + [r for r in inside if not is_auto(r)] + pieces, key=lambda r: r['q'])
+    old_b = next((r for r in reversed(rows) if r['q'] <= qb + eps), None)
+    if qb < end_all - eps and not (after and abs(after[0]['q'] - qb) < eps) and old_b is not None:
+        cur = next((r for r in reversed(out) if r['q'] <= qb + eps), None)
+        if cur is None or _vals(cur)[:3] != _vals(old_b)[:3]:
+            out.append(dict(old_b, q=qb, cadence='', _new=True))
+    final = []
+    for r in sorted(out + after, key=lambda r: r['q']):
+        if r.get('_new') and final and not r['cadence'] and _vals(final[-1])[:3] == _vals(r)[:3]:
+            continue
+        final.append(r)
+    for a, b in zip(final, final[1:]):
+        a['end'] = b['q']
+    if final:
+        final[-1]['end'] = end_all
+    return [{k: v for k, v in r.items() if k != '_new'} for r in final], len(human)
+
+
+def rejudge(xml, path, old, new, chord_model):
+    """(b') を元に直した分析の TSV を、指定の変わった範囲だけ新しい指定で判定し直した (和音の行, 句の頭, 変わった範囲, 残した人の行の数)"""
+    tpqn, _, measures = read_score(xml)
+    cur = to_json(harmony.read(path, tpqn, measures), xml)
+    end_all = (measures[-1]['start'] + measures[-1]['length']) / tpqn
+    rows = [dict(q=s['q'], end=s['end'], key=s['key'], roman=s['roman'], function=s['function'], cadence=s['cadence'])
+            for s in cur['segs']]
+    old_auto = to_json(ha_harmony(xml, old, chord_model), xml)['segs']
+    new_auto = to_json(ha_harmony(xml, new, chord_model), xml)['segs']
+    auto_sigs = {_sig(s) for s in old_auto}
+    kept, regions = 0, []
+    for a, b in chord_units.changed(old, new, measures):
+        qa = measures[a]['start'] / tpqn
+        qb = measures[b]['start'] / tpqn if b < len(measures) else end_all
+        rows, k = merge_region(rows, new_auto, auto_sigs, qa, qb, end_all)
+        kept += k
+        regions.append(f'{measures[a]["number"]}〜{measures[b - 1]["number"]} 小節')
+    return rows, cur['phrases'], regions, kept
+
+
+def set_units(xml, body, analysis_dir=None, methods_dir=None, expert_dir=None, chord_model=None):
+    """単位の指定を変える(T55)。body: {spec: [{mi, unit, how}](新しい指定の全部), base_mtime(読み込んだときの units.tsv の更新時刻),
+    file_mtime(分析の TSV の更新時刻), overwrite, restore({rows, phrases}: 取り消し・やり直しで分析の TSV をこの中身に戻す),
+    source, compare, psource, pcompare(返す画面の選び)}。
+    分析の TSV が (b') を元にしていれば、変わった範囲だけ判定し直して書く(人が直した和音は残す。restore があればその中身)。
+    確かめが要るときは files.FileExists(409)。返すのは get と同じ画面の中身と units_result(変わった範囲・TSV を書いたか・残した人の行の数)"""
+    if not chord_model:
+        raise ValueError("(b') ha_direct は使えません(重みの場所がありません)")
+    chord_units.load_model(chord_model)
+    tpqn, _, measures = read_score(xml)
+    old, upath, _, err = units_spec(xml, analysis_dir)
+    spec = body.get('spec')
+    if not isinstance(spec, list) or not spec:
+        raise ValueError('単位の指定(spec)がありません')
+    try:
+        new = chord_units.normalize([dict(mi=int(r['mi']), unit=str(r['unit']), how=str(r.get('how') or 'prob')) for r in spec],
+                                    len(measures))
+    except (KeyError, TypeError) as e:
+        raise ValueError(f'単位の指定の形が違います: {e}')
+    if err:
+        old = new   # 読めない指定を置き換えるとき: 判定し直す範囲はない(分析の TSV は変えない)
+    sp = shared_path(xml, analysis_dir)
+    overwrite = bool(body.get('overwrite'))
+    write_file, rows, phrases, regions, kept = follows_ha(sp), None, None, [], 0
+    if write_file:
+        fm = body.get('file_mtime')
+        if not overwrite and (fm is None or abs(float(fm) - os.path.getmtime(sp)) > 1e-6):
+            raise files.FileExists(sp, '分析の TSV が、読み込んだ後に別の所で書かれています。単位を変えて判定し直しますか(前のものは .bak に残します)',
+                                   suggestion=None)
+        if body.get('restore'):
+            rows, phrases = body['restore'].get('rows') or [], body['restore'].get('phrases') or []
+            regions = [f'{measures[a]["number"]}〜{measures[b - 1]["number"]} 小節' for a, b in chord_units.changed(old, new, measures)]
+        else:
+            rows, phrases, regions, kept = rejudge(xml, sp, old, new, chord_model)
+        hd = header(sp)
+        text = build_text(xml, rows, phrases, hd.get('元にした推定', ''), hd.get('expert'), hd.get('元にした句の推定'))
+    else:
+        regions = [f'{measures[a]["number"]}〜{measures[b - 1]["number"]} 小節' for a, b in chord_units.changed(old, new, measures)]
+    chord_units.write_spec(upath, new, measures, tpqn, body.get('base_mtime'), overwrite, chord_units.spec_notes(xml))
+    if write_file:
+        files.backup(sp)
+        files.write_text(sp, text, overwrite=True)
+    res = get(xml, body.get('source'), body.get('compare'), analysis_dir, methods_dir, expert_dir, body.get('psource'),
+              body.get('pcompare'), chord_model)
+    res['units_result'] = dict(regions=regions, file=write_file, kept=kept)
+    return res

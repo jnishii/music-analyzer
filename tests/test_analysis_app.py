@@ -74,6 +74,7 @@ def make(env):
     servers = []
 
     def f(**kw):
+        kw.setdefault('chord_model', False)   # (b') の重みは検査ごとに渡す(T55)
         app = server.App(data=env['data'], dir=env['dir'], analysis_dir=env['analysis'], expert_dir=env['analysis'], **kw)
         httpd = _serve(app)
         servers.append(httpd)
@@ -429,3 +430,62 @@ def test_旋律の線とIDyOMの結果の有無(make, env):
         f.write('x\n')
     st, r = c.api('/api/idyom', score='pedb:piece-o-p1')
     assert r['available'] and [os.path.basename(x) for x in r['files']] == ['piece.melody.tsv']
+
+
+# ---- 和音の判定の単位(T55)
+def _post_units(c, body):
+    conn = http.client.HTTPConnection('127.0.0.1', c.port, timeout=30)
+    conn.request('POST', '/api/units', body=json.dumps(body), headers={'Content-Type': 'application/json'})
+    r = conn.getresponse()
+    out = r.status, json.loads(r.read())
+    conn.close()
+    return out
+
+
+def test_判定の単位(make, env, tmp_path):
+    from test_chord_units import toy_model
+    model = str(tmp_path / 'toy.npz')
+    toy_model(model)
+    c = make(chord_model=model)
+    st, r = c.api('/api/analysis', score='pedb:piece-o-p1', source='ha')
+    assert st == 200 and r['source'] == 'ha'
+    U = r['units']
+    assert U['enabled'] and not U['exists'] and [(x['unit'], x['how']) for x in U['spec']] == [('measure', 'prob')]
+    n0 = len(r['data']['segs'])
+    # 表示が (b') のとき: 指定を書き、判定し直す(分析の TSV は作らない)
+    body = dict(score='pedb:piece-o-p1', spec=[dict(mi=0, unit='measure', how='prob'), dict(mi=2, unit='beat', how='prob')],
+                base_mtime=None, file_mtime=None, source='ha', psource='auto')
+    st, r2 = _post_units(c, body)
+    assert st == 200, r2
+    assert [(x['bar'], x['unit']) for x in r2['units']['spec']] == [('1', 'measure'), ('3', 'beat')]
+    assert r2['units_result']['file'] is False and len(r2['data']['segs']) >= n0
+    path = r2['units']['path']
+    assert os.path.exists(path) and not os.path.exists(harmony.default_path(env['xml'], env['analysis']))
+    # 読み込んだ後に別の所で書かれていれば 409。overwrite で書き、前のものは .bak に
+    st, e = _post_units(c, dict(body, spec=[dict(mi=0, unit='half', how='vote')], base_mtime=r2['units']['mtime'] - 10))
+    assert st == 409
+    st, r3 = _post_units(c, dict(body, spec=[dict(mi=0, unit='half', how='vote')], base_mtime=r2['units']['mtime'] - 10, overwrite=True))
+    assert st == 200 and os.path.exists(path + '.bak') and r3['units']['spec'][0]['unit'] == 'half'
+    # (b') を元に人が直した TSV: 変えた範囲の自動の和音だけ判定し直し、人の行は残す
+    rows = _rows(r3)
+    rows[1].update(roman='V7', function='D')
+    st, r4 = _post(c, dict(score='pedb:piece-o-p1', rows=rows, phrases=[], source='ha', psource='auto'))
+    assert st == 200 and r4['source'] == 'file' and r4['units']['follows'], r4
+    q1 = rows[1]['q']
+    st, r5 = _post_units(c, dict(score='pedb:piece-o-p1', spec=[dict(mi=0, unit='measure', how='prob')], base_mtime=r4['units']['mtime'],
+                                 file_mtime=r4['file_mtime'], source='file', psource='file'))
+    assert st == 200, r5
+    assert r5['units_result']['file'] and r5['units_result']['kept'] >= 1
+    assert any(abs(s['q'] - q1) < 1e-6 and s['roman'] == 'V7' for s in r5['data']['segs'])
+    # TSV が別の所で書かれていれば 409
+    st, e = _post_units(c, dict(score='pedb:piece-o-p1', spec=[dict(mi=0, unit='beat', how='prob')], base_mtime=r5['units']['mtime'],
+                                file_mtime=r5['file_mtime'] - 10, source='file', psource='file'))
+    assert st == 409
+
+
+def test_重みがなければ使えない推定(make, env, tmp_path):
+    c = make(chord_model=str(tmp_path / 'nai.npz'))
+    st, r = c.api('/api/analysis', score='pedb:piece-o-p1')
+    ha = next(s for s in r['sources'] if s['id'] == 'ha')
+    assert ha['kind'] == 'error' and '重みがありません' in ha['label']
+    assert not r['units']['enabled'] and '重みがありません' in r['units']['model_error']
