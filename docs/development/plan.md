@@ -73,7 +73,7 @@
 | T50 | 楽曲分析・演奏の分析 | 楽曲分析アプリの IDyOM のタブ(線の段・音符の色、和声・終止・句の結果を重ねて見る)と、音符ごとの表(note_table)の列 | T49, T56 | Sonnet | 未着手 |
 | T51 | 楽曲分析 | Python への書き換えの判断と、書き換える場合の実装(オリジナルとの一致で確かめる) | T49 | Opus | 未着手 |
 | T52 | 演奏の分析 | IDyOM を演奏に当てはめ、楽譜からの結果と比べる(何を演奏の出来事とするかは着手の前にユーザーと決める) | T50, T54 | Opus | 未着手 |
-| T53 | 楽曲分析 | harmonic_analysis(BCMCL の和音名を作ったプログラム)をリポジトリの外で動かせるようにし、BCMCL の再現を確かめ、楽譜の和音の解析に使う道を決める | — | Opus | 作業中 |
+| T53 | 楽曲分析 | harmonic_analysis(BCMCL の和音名を作ったプログラム)をリポジトリの外で動かせるようにし、BCMCL の再現を確かめ、楽譜の和音の解析に使う道を決める | — | Opus | 完了 |
 | T54 | 楽曲分析 | PEDB のバッハの曲(インヴェンション 1・2・8・15 番、平均律 1 巻 1 番の前奏曲)の IDyOM の解析(和声は T53 の和音名を使う) | T49, T53 | Opus | 未着手 |
 | T55 | 楽曲分析 | 和音の判定の単位: PEDB の曲は既定で小節ごとに判定し、画面で半小節・拍などを全曲・範囲ごとに指定できる | T53, T56 | Opus | 未着手 |
 | T56 | 楽曲分析 | 楽曲分析アプリのタブ分け: (a) 和声(和音・調・終止)、(b) 句、(c) IDyOM。楽譜・選曲・再生は共通で、(a)(b) の結果は (c) でも見られる | T41 | Opus | 未着手 |
@@ -1579,7 +1579,7 @@ SCRIPT_DIRS に dev_dashboard / scripts/dev を足す)。起動 scripts/dev/dev_
 完了条件
 - [x] BCMCL の再現の結果
 - [x] 数字付き低音なしの道の比較と、どれを使うかの判断((b') を主、(a) を物差し。2026-12-10)
-- [ ] PEDB のバッハの 5 曲の和音名が楽曲分析アプリで見られる
+- [x] PEDB のバッハの 5 曲の和音名が楽曲分析アプリで見られる
 
 作業記録
 - 2026-12-04 手順 1・2(Opus、9fa8139)。専用の環境 /Users/jun/git/8-Claude/harmonic_analysis-env(Python 3.8 + music21 5.1.0。numpy 1.21・matplotlib 3.5・scipy 1.7.3・pandas 1.4 は
@@ -1596,6 +1596,24 @@ SCRIPT_DIRS に dev_dashboard / scripts/dev を足す)。起動 scripts/dev/dev_
   前奏曲は半小節でまとめる必要)は docs/score_analysis/harmonic_analysis.md
 - 2026-12-10 ユーザーの決定: **(b') を主に、(a) Algorithm E を比べる物差し**として手順 3・4 を試す。完了条件の 2 つ目はこれで済み
 - 残した問題: (c') の書き戻しで約 2.6% を失う。組分けは自動の判定で人は確かめていない。手順 4 で (b') を score_analysis に入れる方法(scikit-learn を依存に足すか、重みを numpy で読むか)を決める
+- 2026-12-10 手順 3・4(Opus)。詳しくは docs/score_analysis/harmonic_analysis.md の 5 節
+  - モデルの選び方: (b') は BCMCL の 123 曲すべてで学習し直し(export_model.py、設定は train_models.py と同じ。25 回・30 秒、クラス 108)、重みを models/ha_direct_bcmcl.npz
+    (git の管理外、meta に出典・CC BY 4.0・版)に書いた。score_analysis/chord_dnn.py が numpy だけで順伝播する(**scikit-learn は依存に足さない**)。
+    scikit-learn の predict と同じになることを .npz に入れた見本 2,660 で確かめる(tests/test_chord_dnn.py。重みがなければ skip)
+  - 判定の単位: 切り口・拍・半小節・小節と、まとめ方 (i) 切り口ごとに判定して長さの重みで多数決(vote)・(i') 確率の和・(ii) まとめて 1 回判定(pool)・
+    (iii) まとめた入力で学習し直し、を BCMCL の交差検証で比べた(eval_units.py)。小節の完全一致は (i') 91.4%・(i) 89.3%・(iii) 69.0%・(ii) 25.0%(半小節・拍も同じ順)。
+    **既定は小節・(i') prob** にした(vote は ha_direct-vote で残す)。同点の決め方で正解と予測がそろう偏りを見つけて直した(正解は同点のすべて、予測は先に鳴った和音)
+  - (a): split_voices.py で voice ごとのパート(低音を最後、和音は 1 音、休符で埋める)に分け、規則の環境で 1 曲ずつ動かした。インヴェンションの 4 曲はそのまま動き、
+    前奏曲は曲の終わりで元のコードが IndexError で止まる(次の和音を探して最後の切り口を越える)ので、run_rules.py に --guard-end(その例外だけ和音名を付けずに進める)を足した。
+    1 声だけの切り口には和音名が付かない(inv002 の 1〜2 小節など)
+  - 取り込み: method_tsv.py に ha_direct(楽譜から直接)と ha_rule_e(CONVERTERS、Algorithm E の出力の MusicXML)。単位は手法名の -slice・-beat・-half(既定は小節)、
+    (b') の -pool。和音名は TSV の chord の列にリポジトリの記号(B/o7 -> Bm7b5 など)で、ローマ数字は**自作の局所の調**を借りて harmony.roman_numeral で作る。
+    output/score_analysis/methods/ に ha_direct・ha_direct-vote・ha_direct-half・ha_direct-beat・ha_direct-slice・ha_direct-pool・ha_rule_e・ha_rule_e-slice を 5 曲ずつ書き、
+    楽曲分析アプリで自作・ほかの手法と並べて見られることをヘッドレス Chrome で確かめた
+  - 結果(5 曲、小節。根音 / 三和音 / 完全): (b') と (a) 49/44/41%、(b') と自作 57/52/48%、(a) と自作 51/46/41%。バッハの曲には DCML の注釈がないので正解との一致は測れない。
+    明らかな誤り: (b') が 1 声の所で根拠の弱い和音を返す(inv002 の 1〜2 小節)、前奏曲で七の和音・減七を落とす(3・5・6・14・22 小節)
+  - 確かめていないこと: PEDB の 5 曲の和音名の正しさ(人が確かめた和音名がない)、(c') の PEDB への当てはめ、同梱の TF1 のモデル
+  - T55 に渡す論点: 1 声・1 音の切り口の扱い、分散和音の曲で範囲ごとにまとめ方も選ぶか、2 声に減らしたコラールでの学習、和音名の並びから調を決め直すか、評価用に人が直した TSV
 
 
 ## T54 PEDB のバッハの曲の IDyOM の解析

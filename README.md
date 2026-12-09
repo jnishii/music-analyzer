@@ -47,7 +47,7 @@ scripts/
   performance/           performance_app.py, score_viewer.py, make_note_tables.py, align_midi.py, eval_alignment.py, compare_note_tables.py,
                          check_musicxml.py, plot_tempo.py, eval_local_tempo.py, analyze_deviation.py
   score/                 analysis_app.py, analyze_harmony.py, eval_harmony.py, list_expert.py, method_tsv.py, compare_methods.py,
-                         baseline_methods.py(物差しの手法: LBDM と music21)
+                         baseline_methods.py(物差しの手法: LBDM と music21)、harmonic_analysis/(T53。外の環境で動かすものを含む)
   dev/                   dev_app.py(開発管理アプリ)
 docs/                    文書。分類と一覧は docs/README.md
   development/           工程表(plan.md)、評価の基準、開発管理アプリの概要、候補への印と質問(triage.json)
@@ -153,6 +153,8 @@ python3 scripts/score/eval_harmony.py                       # DCML の注釈と�
 python3 scripts/score/method_tsv.py auto                    # 手法ごとの結果 -> output/score_analysis/methods/<手法>/<楽譜名>.harmony.tsv
 python3 scripts/score/method_tsv.py lbdm                    # 物差しの手法(依存なし): 句は lbdm、調・和声は music21 と music21-simple
 python3 scripts/score/method_tsv.py <手法> --result <結果> 楽譜.xml  # 外部の手法の結果(ラベルの表)を同じ形に
+python3 scripts/score/method_tsv.py ha_direct 楽譜.xml      # harmonic_analysis の (b') の和音名(重みは models/ha_direct_bcmcl.npz、既定は小節ごと。-half・-beat・-slice)
+python3 scripts/score/method_tsv.py ha_rule_e --result <Algorithm_E の出力> 楽譜.xml  # (a) Algorithm E(外の環境で動かす。docs/score_analysis/harmonic_analysis.md)
 python3 scripts/score/compare_methods.py                   # methods/ の手法を DCML の注釈で並べて評価(手法ごと・曲ごと)
 #   手法が推定しないもの(句だけの手法の調・和声など)は「-」(TSV の頭の「# 推定しないもの:」の行)
 

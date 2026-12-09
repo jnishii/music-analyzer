@@ -44,12 +44,26 @@ def main():
     ap.add_argument('--input', default=None,
                     help='歌詞の楽譜のフォルダ(既定: <作業>/Bach_chorale_FB/FB_source/musicXML_master。write_fb.py の出力を渡すと推定した数字から和音名を付ける)')
     ap.add_argument('--log', default=None, help='元のコードの print をここに書く(既定: <作業>/run_<手順>.log)')
+    ap.add_argument('--guard-end', action='store_true',
+                    help='曲の終わりで「次の和音」を探して切り口の外に出る例外(IndexError)を、和音名を付けずに先へ進める'
+                         '(元のコードは書き換えず、replace_with_next_chord を包む。PEDB の平均律 1 番の前奏曲で要った。T53)')
     args = ap.parse_args()
 
     work = os.path.abspath(args.work)
     os.chdir(work)  # 元のコードは作業のフォルダからの相対パスを使う
     sys.path.insert(0, work)
     import FB2lyrics as fb  # noqa: E402  (読み込むと suspension.txt を開く)
+    if args.guard_end:
+        orig = fb.replace_with_next_chord
+
+        def guarded(*a, **k):
+            try:
+                return orig(*a, **k)
+            except IndexError:
+                print('(曲の終わりまで次の和音が見つからない。この切り口に和音名を付けない)')
+                return None
+
+        fb.replace_with_next_chord = guarded   # 再帰の呼び出しもモジュールの名前を引くので、これで包まれる
 
     path = os.path.abspath(args.input) if args.input else os.path.join('.', 'Bach_chorale_FB', 'FB_source', 'musicXML_master')
     no_instrument = False
