@@ -1,0 +1,255 @@
+"""楽譜から IDyOM の流れ(旋律・バス・和声・和音名)を作る(T48)
+
+流れ(stream):
+    melody   旋律(コラールはソプラノ)。重音は最高音
+    bass     バス(コラールはバスの声部)。重音は最低音
+    harmony  4 声の出来事(声部 1〜4)。IDyOM の :texture :harmony で切り口(新しい音が鳴るたびに鳴っている音すべて)にする
+    chord_a〜chord_d  BCMCL の和音をまとめた段の和音名(Algorithm A〜D)の並び。和音名を整数にして cpitch に入れる
+                      (IDyOM のデータベースに文字の列がないため。T47 の 3.6)。和音名のない切り口は飛ばす
+
+出来事の形は music_io.idyom(楽譜にも演奏にも使う共通の形)。時刻は四分音符を 1 とする Fraction。
+タイはつなぐ(music_io.musicxml.read がつなぐ)、装飾の音(前打音・後打音)は除いて数を記録する。
+
+BCMCL(https://github.com/juyaolongpaul/BCMCL、v1.0、CC BY 4.0。リポジトリの外、直下のリンク BCMCL/):
+    Algorithm_A〜D の楽譜は同じで、和音をまとめた段(最後のパート)の歌詞の 5 番(2 つ目の候補は 6 番)の和音名だけが違う。
+    パートの並びは曲で違う(器楽のパートが前にあるものが 18 曲)ので、名前が Voice のパート(最後のパートを除く)を上から S・A・T・B とする。
+コラールの組分け(交差検証で同じ組の曲を同じ分割に入れる): a/b の版と、ソプラノの音程の列が似ている(difflib の比が 0.7 以上)曲を
+同じ組にする。考え方と閾値は scripts/score/harmonic_analysis/train_models.py(T53)と同じ。
+"""
+import difflib
+import os
+import re
+from fractions import Fraction
+
+from music_io import musicxml
+from music_io.idyom import Event, Sequence, harmony_slices
+
+STREAMS = ('melody', 'bass', 'harmony', 'chord_a', 'chord_b', 'chord_c', 'chord_d')
+CHORD_ALGORITHMS = 'ABCD'
+GROUP_THRESHOLD = 0.7
+
+
+def piece_name(path):
+    """ファイル名からコラールの名前(BWV_10.07a など)"""
+    m = re.match(r'(BWV_[0-9]+(?:\.[0-9]+)?[ab]?)', os.path.basename(path))
+    return m.group(1) if m else os.path.splitext(os.path.basename(path))[0]
+
+
+def bcmcl_files(bcmcl_dir, algorithm='D'):
+    """BCMCL の Algorithm_<X>/ の MusicXML を曲名の順に {曲名: パス}"""
+    d = os.path.join(bcmcl_dir, f'Algorithm_{algorithm}')
+    if not os.path.isdir(d):
+        raise FileNotFoundError(f'BCMCL のフォルダがない: {d}(リポジトリ直下のリンク BCMCL/ か --bcmcl で指す)')
+    out = {piece_name(f): os.path.join(d, f) for f in os.listdir(d) if f.endswith('.xml')}
+    return dict(sorted(out.items()))
+
+
+def voice_parts(path):
+    """S・A・T・B のパートの番号(1 から。音符ID の P<番号>)と、和音をまとめた段の番号。
+    名前が Voice のパートのうち最後のパート(和音をまとめた段)を除いたものが 4 つであること"""
+    names = musicxml.part_names(path)
+    chordify = len(names)
+    voices = [i for i, (_, n) in enumerate(names[:-1], 1) if n.strip().lower() == 'voice']
+    if len(voices) != 4:
+        raise ValueError(f'{os.path.basename(path)}: 声のパートが 4 つでない({[n for _, n in names]})')
+    return voices, chordify
+
+
+def _line(notes, part, highest=True):
+    """パートの音を単旋律の出来事にする。同じ時刻の重音は最高音(highest=False なら最低音)。装飾の音は除く。
+    戻り値: (出来事の list(onset・dur は tick)、除いた装飾の音の数、重音で落とした音の数)"""
+    prefix = f'P{part}-'
+    ns = [n for i, n in notes.items() if i.startswith(prefix)]
+    grace = sum(1 for n in ns if n['kind'] != 'chord')
+    by_t = {}
+    for n in ns:
+        if n['kind'] == 'chord':
+            by_t.setdefault(n['stime'], []).append(n)
+    out, dropped = [], 0
+    for t in sorted(by_t):
+        group = sorted(by_t[t], key=lambda n: n['pitch'], reverse=highest)
+        dropped += len(group) - 1
+        out.append(group[0])
+    return out, grace, dropped
+
+
+def _mode(fifths, bass):
+    """調号とバスの音から長調(0)・短調(9)を仮に決める。BCMCL の MusicXML に mode がないため。
+    1) 終わりのバスの音が長調・短調の主音のどちらか、2) 初めのバスの音、3) バスでの長さの合計が長い方(T47 の 1・2 に 3 を足した)。
+    bass: [(音高, 長さ)]。戻り値: (mode, 決め方)"""
+    major = (fifths * 7) % 12
+    minor = (major + 9) % 12
+    for where, p in (('終わりのバス', bass[-1][0] if bass else None), ('初めのバス', bass[0][0] if bass else None)):
+        if p is None:
+            continue
+        if p % 12 == major:
+            return 0, where
+        if p % 12 == minor:
+            return 9, where
+    a = sum(d for p, d in bass if p % 12 == major)
+    b = sum(d for p, d in bass if p % 12 == minor)
+    return (9, 'バスの長さ') if b > a else (0, 'バスの長さ')
+
+
+def _phrases(line, fermata):
+    """句の印: フェルマータの音を句の終わり(-1)、その次の音と最初の音を句の頭(+1)。kern の IDyOM の取り込みと同じ"""
+    marks = [0] * len(line)
+    if line:
+        marks[0] = 1
+    for k, n in enumerate(line):
+        if fermata(n):
+            marks[k] = -1
+            if k + 1 < len(line):
+                marks[k + 1] = 1
+    return marks
+
+
+def _has_fermata(n):
+    return 'Fer' in (n.get('ornament') or '')
+
+
+def chorale(path, chord_paths=None):
+    """BCMCL の 1 曲から流れごとの Sequence を作る。chord_paths: {'A': Algorithm_A の同じ曲のパス, ...}(なければ和音名の流れは作らない)。
+    戻り値: dict(streams={流れ: Sequence}, info=記録(装飾の音・重音・調・切り口の照合))"""
+    tpqn, notes, _, measures = musicxml.read(path)
+    voices, chordify = voice_parts(path)
+    m0 = measures[0]
+    fifths, beats, beat_type = m0['fifths'], m0['beats'], m0['beat_type']
+    bar = Fraction(beats * 4, beat_type)                       # 四分音符の数
+    first_len = Fraction(m0['length'], tpqn)
+    offset = bar - first_len if 0 < first_len < bar else Fraction(0)   # 弱起: 1 小節目の頭が小節の長さの倍数になるよう前に空白
+    q = lambda t: Fraction(t, tpqn) + offset                  # noqa: E731
+    lines, info = {}, dict(parts=voices, chordify_part=chordify, grace=0, dropped=0, pickup=float(offset))
+    for k, part in enumerate(voices, 1):
+        line, grace, dropped = _line(notes, part, highest=(k != 4))
+        lines[k] = line
+        info['grace'] += grace
+        info['dropped'] += dropped
+    mode, how = _mode(fifths, [(n['pitch'], n['dur_ticks']) for n in lines[4]])
+    info.update(fifths=fifths, mode=mode, mode_rule=how, barlength=float(bar))
+
+    def seq(name, events):
+        return Sequence(name=name, events=events, keysig=fifths, mode=mode, barlength=bar, pulses=beats)
+
+    def events(line, voice=1):
+        marks = _phrases(line, _has_fermata)
+        return [Event(onset=q(n['stime']), dur=Fraction(n['dur_ticks'], tpqn), pitch=n['pitch'], note_ids=(n['note_id'],),
+                      voice=voice, phrase=ph) for n, ph in zip(line, marks)]
+
+    name = piece_name(path)
+    streams = dict(melody=seq(name, events(lines[1])), bass=seq(name, events(lines[4])),
+                   harmony=seq(name, [e for k in (1, 2, 3, 4) for e in events(lines[k], voice=k)]))
+    info['melody_fermatas'] = sum(1 for n in lines[1] if _has_fermata(n))
+    # 和音をまとめた段の切り口と、P1〜P4 から作った切り口の照合
+    _, elements = musicxml.note_elements(path)
+    cslices = _chordify_slices(elements, chordify, q)
+    mine = harmony_slices(streams['harmony'])
+    info['slices'] = len(mine)
+    info['chordify_slices'] = len(cslices)
+    a = [(s.onset, frozenset(p % 12 for p in s.pitches)) for s in mine]
+    b = [(t, pcs) for t, pcs in cslices]
+    info['slices_same_onsets'] = [x[0] for x in a] == [x[0] for x in b]
+    info['slices_same'] = a == b
+    info['slices_diff'] = _first_diff(a, b)
+    # 和音をまとめた段は、器楽・通奏低音を含むすべてのパートの切り口(BCMCL の全 123 曲で確かめた)
+    others = [n for i, n in notes.items() if n['kind'] == 'chord' and int(i.split('-')[0][1:]) < chordify]
+    ons = sorted({n['stime'] for n in others})
+    allp = [(q(t), frozenset(n['pitch'] % 12 for n in others if n['stime'] <= t < n['stime'] + n['dur_ticks'])) for t in ons]
+    info['slices_all_parts_same'] = allp == b
+    for alg in CHORD_ALGORITHMS:
+        p = (chord_paths or {}).get(alg)
+        if p:
+            streams[f'chord_{alg.lower()}'] = seq(name, chord_events(p, chordify, q))
+    return dict(streams=streams, info=info, tpqn=tpqn, measures=measures, offset=offset)
+
+
+def _first_diff(a, b):
+    for k, (x, y) in enumerate(zip(a, b)):
+        if x != y:
+            return f'{k} 番目: 声部から {float(x[0])} {sorted(x[1])} / まとめた段 {float(y[0])} {sorted(y[1])}'
+    if len(a) != len(b):
+        return f'数が違う({len(a)} と {len(b)})'
+    return ''
+
+
+def _chordify_slices(elements, part, q):
+    """和音をまとめた段の切り口: [(時刻, 音高クラスの集合)]。タイで続く音も含める(切り口の音として書かれているため)"""
+    out = {}
+    for e in elements:
+        if e['part'] == part and not e['grace']:
+            out.setdefault(q(e['stime']), set()).add(e['pitch'] % 12)
+    return [(t, frozenset(v)) for t, v in sorted(out.items())]
+
+
+def chord_events(path, chordify, q):
+    """和音をまとめた段の和音名(歌詞の 5 番。2 つ目の候補(6 番)は使わない)の出来事。和音名のない切り口は飛ばす。
+    pitch は 0(chord_codes で符号にする)、label に和音名、note_ids にその切り口の(歌詞の付いた)音符ID。
+    長さは次の和音名の切り口まで(最後は四分音符 1 つ。IDyOM の予測には使わない)"""
+    tpqn, els = musicxml.note_elements(path)
+    rows = sorted((e['stime'], e['note_id'], e['lyrics'].get('5', '')) for e in els if e['part'] == chordify and e['lyrics'])
+    rows = [(t, i, lab) for t, i, lab in rows if lab]
+    out = []
+    for k, (t, i, lab) in enumerate(rows):
+        nxt = rows[k + 1][0] if k + 1 < len(rows) else None
+        dur = Fraction(nxt - t, tpqn) if nxt is not None else Fraction(1)
+        out.append(Event(onset=q(t), dur=dur, pitch=0, note_ids=(i,), label=lab))
+    return out
+
+
+def chord_codes(seqs):
+    """和音名の流れの label を整数(1 から、名前の順)にして pitch に入れる。戻り値: {和音名: 整数}"""
+    labels = sorted({e.label for s in seqs for e in s.events})
+    code = {lab: k for k, lab in enumerate(labels, 1)}
+    for s in seqs:
+        for e in s.events:
+            e.pitch = code[e.label]
+    return code
+
+
+def soprano_intervals(pitches):
+    """同じ音の繰り返しを除いた音程の列(T53 の train_models.soprano_intervals と同じ)"""
+    return [b - a for a, b in zip(pitches, pitches[1:]) if a != b]
+
+
+def make_groups(sopranos, threshold=GROUP_THRESHOLD):
+    """同じ旋律・a/b の版を 1 つの組にする(union-find)。sopranos: {曲名: ソプラノの音高の列}。
+    T53(scripts/score/harmonic_analysis/train_models.py の make_groups)と同じ規則。戻り値: 組の list(曲名の list、名前の順)"""
+    names = sorted(sopranos)
+    parent = {n: n for n in names}
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    seqs = {n: soprano_intervals(sopranos[n]) for n in names}
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            if a.rstrip('ab') == b.rstrip('ab') or \
+                    difflib.SequenceMatcher(None, seqs[a], seqs[b], autojunk=False).ratio() >= threshold:
+                parent[find(a)] = find(b)
+    groups = {}
+    for n in names:
+        groups.setdefault(find(n), []).append(n)
+    return sorted(groups.values())
+
+
+def group_folds(names, groups, k=10):
+    """組を守った k 分割(scikit-learn の GroupKFold と同じ決め方: 大きい組から、いま最も曲の少ない分割に入れる)。
+    戻り値: 分割ごとの曲の番号(names の中の位置、0 から)の list"""
+    pos = {n: i for i, n in enumerate(names)}
+    order = sorted(groups, key=lambda g: (-len(g), g[0]))
+    folds = [[] for _ in range(k)]
+    for g in order:
+        f = min(range(k), key=lambda j: (len(folds[j]), j))
+        folds[f] += [pos[n] for n in g]
+    return [sorted(f) for f in folds]
+
+
+def random_folds(n, k=10, seed=0):
+    """組を守らない k 分割(比べるため)。曲の番号を乱数で並べ替えて順に配る"""
+    import random
+    idx = list(range(n))
+    random.Random(seed).shuffle(idx)
+    return [sorted(idx[j::k]) for j in range(k)]

@@ -43,7 +43,7 @@
 | [evaluation.md](score_analysis/evaluation.md) | 自作の和声・調・終止(T31)と句(T32)の方法の要約と評価(DCML の注釈との比較)、専門家の注釈を使う(T35) |
 | [phrase_estimation.md](score_analysis/phrase_estimation.md) | 自作の句の境界の推定方法の説明(手がかり・重み・動的計画法・既知の誤り) |
 | [methods.md](score_analysis/methods.md) | 既存手法の調査(比較表・推奨、T34)、手法を比べる仕組み、物差しの手法 LBDM と music21(T37) |
-| [idyom.md](score_analysis/idyom.md) | IDyOM(予期の統計モデル)の入れ方・動かし方と動作の確認(T47): 単旋律・和声・和音名の取り込みと解析、入力の形の結論、かかる時間 |
+| [idyom.md](score_analysis/idyom.md) | IDyOM(予期の統計モデル)の入れ方・動かし方と動作の確認(T47): 単旋律・和声・和音名の取り込みと解析、入力の形の結論、かかる時間。入出力と BCMCL の流れ(T48)、交差検証による設定の選択と曲集の見通し(T49) |
 | [chord_methods.md](score_analysis/chord_methods.md) | 和音(コード)の推定の手法のまとめ: 自作・専門家・music21・harmonic_analysis の (a)(b)(b')(c)(c') の入出力、元の論文・コードとの違い、数字(評価データの違い)、4 声を超える曲・声部に分けにくい曲への当てはめ、PEDB への予定 |
 | [harmonic_analysis.md](score_analysis/harmonic_analysis.md) | Ju らの harmonic_analysis(数字付き低音から和音名)の環境・BCMCL の再現・数字付き低音なしの道((a) Algorithm E、(b') 直接の DNN、(c') 数字の推定 -> 規則)の比較(T53) |
 

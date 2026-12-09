@@ -87,6 +87,32 @@ def _root(path):
 def read(path):
     """MusicXML(.mxl も可)を読み、(TPQN, 音符の辞書, 共有音の組, 小節のリスト) を返す。
     小節: dict(number, start(tick), length(tick), beats, beat_type, fifths)"""
+    return _read(path)
+
+
+def part_names(path):
+    """パートの (id, 名前) の並び(part 要素の順。音符ID の P<番号> はこの順の 1 から)"""
+    root = _root(path)
+    names = {sp.get('id'): (sp.findtext('part-name') or '') for sp in root.iter('score-part')}
+    return [(p.get('id'), names.get(p.get('id'), '')) for p in root.findall('part')]
+
+
+def note_elements(path):
+    """音のある note 要素すべて(read と同じ音符ID・楽譜時刻。read では音符にならないタイで続く音も含む)。
+    戻り値: (TPQN, [dict(note_id, part, stime, dur_ticks, pitch, grace, tie_stop, lyrics={歌詞の番号(文字列): 文字}), ...])。
+    和音をまとめた段の切り口(BCMCL)や歌詞の和音名を読むのに使う"""
+    elements = []
+    tpqn, _, _, _ = _read(path, elements)
+    return tpqn, elements
+
+
+def read_lyrics(path):
+    """歌詞の付いた音(note_elements のうち歌詞のあるもの)。戻り値: (TPQN, {音符ID: dict(part, stime, texts)})"""
+    tpqn, els = note_elements(path)
+    return tpqn, {e['note_id']: dict(part=e['part'], stime=e['stime'], texts=e['lyrics']) for e in els if e['lyrics']}
+
+
+def _read(path, elements=None):
     root = _root(path)
     if root.tag != 'score-partwise':
         raise ValueError('score-partwise 形式の MusicXML のみ対応')
@@ -156,6 +182,11 @@ def read(path):
                 ties = {t.get('type') for t in el.findall('tie')} | {t.get('type') for t in el.findall('notations/tied')}
                 stime = start + pos * tpqn // div
                 dticks = dur * tpqn // div
+                if elements is not None:
+                    elements.append(dict(note_id=nid, part=pi, stime=stime, dur_ticks=0 if is_grace else dticks, pitch=midi,
+                                         grace=is_grace, tie_stop='stop' in ties,
+                                         lyrics={ly.get('number', '1'): (ly.findtext('text') or '').strip()
+                                                 for ly in el.findall('lyric')}))
                 tkey = (staff, voice, midi)
                 if 'stop' in ties and tkey in open_ties and not is_grace:
                     # タイで続く音: 最初の音の長さに足し、自分は音符にしない
