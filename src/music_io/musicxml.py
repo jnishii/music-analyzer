@@ -99,7 +99,8 @@ def part_names(path):
 
 def note_elements(path):
     """音のある note 要素すべて(read と同じ音符ID・楽譜時刻。read では音符にならないタイで続く音も含む)。
-    戻り値: (TPQN, [dict(note_id, part, stime, dur_ticks, pitch, grace, tie_stop, lyrics={歌詞の番号(文字列): 文字}), ...])。
+    戻り値: (TPQN, [dict(note_id, part, stime, dur_ticks, pitch, grace, tie_stop, dots, tuplet, type,
+    lyrics={歌詞の番号(文字列): 文字}), ...])。dots は付点の数、tuplet は連符の (実際の数, 通常の数) か None、type は音符の種類(quarter など。T44)。
     和音をまとめた段の切り口(BCMCL)や歌詞の和音名を読むのに使う"""
     elements = []
     tpqn, _, _, _ = _read(path, elements)
@@ -110,6 +111,17 @@ def read_lyrics(path):
     """歌詞の付いた音(note_elements のうち歌詞のあるもの)。戻り値: (TPQN, {音符ID: dict(part, stime, texts)})"""
     tpqn, els = note_elements(path)
     return tpqn, {e['note_id']: dict(part=e['part'], stime=e['stime'], texts=e['lyrics']) for e in els if e['lyrics']}
+
+
+def _tuplet(el):
+    """連符の (実際の数, 通常の数)(<time-modification>。三連符なら (3, 2))。なければ None"""
+    tm = el.find('time-modification')
+    if tm is None:
+        return None
+    try:
+        return int(tm.findtext('actual-notes')), int(tm.findtext('normal-notes'))
+    except (TypeError, ValueError):
+        return None
 
 
 def _read(path, elements=None):
@@ -184,7 +196,8 @@ def _read(path, elements=None):
                 dticks = dur * tpqn // div
                 if elements is not None:
                     elements.append(dict(note_id=nid, part=pi, stime=stime, dur_ticks=0 if is_grace else dticks, pitch=midi,
-                                         grace=is_grace, tie_stop='stop' in ties,
+                                         grace=is_grace, tie_stop='stop' in ties, dots=len(el.findall('dot')),
+                                         tuplet=_tuplet(el), type=el.findtext('type') or '',
                                          lyrics={ly.get('number', '1'): (ly.findtext('text') or '').strip()
                                                  for ly in el.findall('lyric')}))
                 tkey = (staff, voice, midi)

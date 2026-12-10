@@ -7,7 +7,7 @@ import csv
 import numpy as np
 
 from music_io import idyom, pedb, roles
-from score_analysis import harmony, melody
+from score_analysis import harmony, melody, rhythm
 
 from alignment import align
 from performance_analysis import tempo
@@ -17,7 +17,7 @@ COLS = ['performance', 'note_id', 'bar', 'beat', 'staff', 'voice', 'pitch', 'pit
         'onset', 'offset', 'velocity', 'velocity_z', 'local_tempo_bpm', 'timing_dev_ms',
         'event_dev_ms', 'chord_async_ms', 'articulation',
         'key', 'roman', 'function', 'cadence', 'beats_to_cadence', 'next_cadence',
-        'phrase', 'phrase_pos', 'beats_from_phrase_start', 'beats_to_phrase_end'] + idyom.IDYOM_COLS
+        'phrase', 'phrase_pos', 'beats_from_phrase_start', 'beats_to_phrase_end'] + rhythm.RHYTHM_COLS + idyom.IDYOM_COLS
 # 楽譜分析(score_analysis/harmony.py)の列。key 局所の調 / roman ローマ数字 / function T S D /
 # cadence その音の位置に到着する終止(PAC IAC HC DC、なければ空) / beats_to_cadence 次の終止(その位置を含む)までの四分音符の数 /
 # next_cadence 次の終止の種類 /
@@ -25,6 +25,15 @@ COLS = ['performance', 'note_id', 'bar', 'beat', 'staff', 'voice', 'pitch', 'pit
 # beats_from_phrase_start 句の頭からの四分音符の数 / beats_to_phrase_end 次の句の頭(最後の句は曲の終わり)までの四分音符の数
 HARMONY_COLS = ['key', 'roman', 'function', 'cadence', 'beats_to_cadence', 'next_cadence',
                 'phrase', 'phrase_pos', 'beats_from_phrase_start', 'beats_to_phrase_end']
+# リズムの列(T44。score_analysis/rhythm.py、方法と出典は docs/score_analysis/rhythm.md。楽譜(MusicXML)があるときだけ):
+# metric_weight 拍子記号からの拍節の格子の重み(その位置を含む段の数。4/4 は 1 拍目 7・3 拍目 6・2 と 4 拍目 5・八分の裏 4・16 分 3。格子の外 0)/
+# metric_level その位置を含む最も上の段(bar 小節の頭・group 拍のまとまり・beat 拍・div1〜div4 拍の分割・off)/
+# syncopation シンコペーションの強さ(Longuet-Higgins & Lee 型。声部ごとに、弱い位置で始まり休符なしに越えた最も強い位置の重み − 始まりの重み。なければ 0)/
+# ima_weight 内的拍節分析の metric weight W_{2,2}(Volk 2008。全パートの発音から)/ ima_spectral spectral weight SW_{2,2} /
+# ima_norm ima_weight を曲の最大で割ったもの(0〜1)/ ima_rank_diff IMA の重みの順位(0〜1)− 拍節の重みの順位(0〜1)(正なら拍子記号より強い)/
+# ioi_beats 同じ声部の次の発音までの四分音符の数 / ioi_ratio その IOI ÷ 前の IOI / dur_ratio_prev 音の長さ ÷ 同じ声部の前の発音の音の長さ /
+# dots 付点の数 / tuplet 連符('3:2' など。なければ空)。装飾音は空
+RHYTHM_COLS = rhythm.RHYTHM_COLS
 # IDyOM の列(T50。music_io/idyom.py の IDYOM_COLS): idyom_melody_ic・idyom_melody_entropy(旋律の出来事のその音符の IC・エントロピー、bit)、
 # idyom_bass_*(バス)、idyom_harmony_*(その音の発音の位置を含む切り口・和音の値。流れは HARMONY_STREAM = chord_d_rel =
 # 和音名 D を主音からの相対にしたもの。T49 の勧め)。結果の TSV(<分析の置き場所>/idyom/<組>/<楽譜のファイル名>.<流れ>.tsv)がなければ空。
@@ -41,6 +50,7 @@ def analyze(root, perf, half_beats=4.0, tempo_method='adaptive', harmony_dir=Non
     rows, summ = analyze_match(perf, tpqn, score, dups, match, missing, half_beats, tempo_method)
     if f['xml']:
         add_harmony(rows, harmony.load_or_analyze(f['xml'], out_dir=harmony_dir))
+        add_rhythm(rows, f['xml'])
         add_idyom(rows, f['xml'], idyom_dir or idyom.default_dir(harmony_dir))
     return rows, summ
 
@@ -56,6 +66,7 @@ def analyze_midi(perf, fmt3x_path, notes, half_beats=4.0, params=None, tempo_met
     rows, summ = analyze_match(perf, tpqn, score, dups, match, missing, half_beats, tempo_method)
     if xml_path:
         add_harmony(rows, harmony.load_or_analyze(xml_path, out_dir=harmony_dir))
+        add_rhythm(rows, xml_path)
         add_idyom(rows, xml_path, idyom_dir or idyom.default_dir(harmony_dir))
     return rows, summ, (match, missing)
 
@@ -64,6 +75,14 @@ def add_harmony(rows, h):
     """行(beat は曲頭からの四分音符)に楽譜分析の列を足す。h: score_analysis.harmony.Harmony"""
     for r in rows:
         r.update(h.note_columns(r['beat']))
+    return rows
+
+
+def add_rhythm(rows, xml_path):
+    """行にリズムの列(RHYTHM_COLS。score_analysis/rhythm.py)を足す。楽譜の音符 ID で引く(装飾音など、ない音は空)"""
+    vals = rhythm.note_columns(xml_path)
+    for r in rows:
+        r.update(vals.get(r['note_id'], {}))
     return rows
 
 
