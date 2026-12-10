@@ -21,6 +21,7 @@
 |---|---|---|---|
 | 演奏 MIDI と楽譜の対応付け(DTW・音高ごとの割り当て・抜け・余分・装飾の判定) | 済 | — | [alignment_evaluation.md](alignment_evaluation.md) |
 | 音符ごとの表(note_table: 局所テンポ・timing_dev_ms・velocity_z・和音内の時間差・音の長さの比と、楽譜の役割・和声・句の列) | 済 | T30, T31 | README の「使い方」、CLAUDE.md の設計の要点 |
+| note_table の作成を速く(和声の自動分析を楽譜の中身で覚える・演奏ごとにプロセスで並べる。出力はバイト単位で同じ。100 演奏で match 15.5 -> 2.4 秒、midi 22.9 -> 3.6 秒) | 済 | T60 | [mac_speed.md](../development/mac_speed.md) の 9.3・9.4 |
 | 局所テンポの推定(adaptive。fixed も選べる) | 済 | T29 | [local_tempo_evaluation.md](local_tempo_evaluation.md) |
 | 目的 3 の最初の分析(終止・和音の最高音・和声の機能・奏者・曲) | 済 | T33 | [deviation_analysis.md](deviation_analysis.md) |
 | 演奏の選択(PEDB match / 同時記録 MIDI / annotator のプロジェクト / パス指定) | 済 | T42 | [app_spec.md](app_spec.md) の入力 |

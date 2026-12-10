@@ -127,6 +127,7 @@ python3 scripts/transcribe/report_kong.py                   # Kong の詳しい�
 python3 scripts/performance/make_note_tables.py             # 人手の match から -> output/note_tables/
 python3 scripts/performance/make_note_tables.py --source kong   # 録音 -> Kong -> 自動の対応付け -> output/note_tables_kong/
 python3 scripts/performance/make_note_tables.py --tempo fixed --out output/note_tables_fixed   # 以前の局所テンポ(前後4拍の固定の窓)
+#   演奏ごとの処理は CPU の数だけ並べる(--jobs N で変える。出力は並べ方によらずバイト単位で同じ。100 演奏で 15 秒 -> 2.4 秒)
 python3 scripts/performance/align_midi.py --midi 演奏.mid --fmt3x 楽譜_fmt3x.txt --out 出力   # 任意の MIDI を対応付け
 python3 scripts/performance/eval_alignment.py --source midi --split test    # 対応付けの評価
 python3 scripts/performance/compare_note_tables.py output/note_tables_kong  # 自動の表と人手の表の比較
@@ -241,6 +242,9 @@ python3 scripts/transcribe/annotator.py --dir ./data   # 「選ぶ…」の一�
 
 - 採譜は `transcribe_to_midi.py --method kong` と同じモデル・同じしきい値。違いは、フレームごとの出力も残して、
   再調整・見落としの候補・しきい値だけの採譜し直しに使うこと
+- 採譜の時間(M2 Pro、mps): 録音の長さの約 6.5%(全 100 録音・229 分でモデルの部分が 14.5 分。96 秒の録音で約 7 秒、364 秒で約 21 秒)。
+  mps では特徴量の STFT を torch.stft で求め、10 秒の区間を 16 ずつまとめる(T60。以前の 3.1 倍。結果は丸めの範囲で同じ。docs/development/mac_speed.md の 9.2)。
+  環境変数 `KONG_STFT=conv`・`KONG_BATCH=8` で以前の方法に戻せる
 - 楽譜の提案は自動では当てはめない(検証での正しさが 73〜91% で、黙って直せる水準ではないため)
 - 作業の単位は「プロジェクト」(`output/annotator/<名前>/`)。録音・楽譜・出発点の MIDI はここに複製して使い、元のファイルは書き換えない。
   人の修正・判定・確認は project.json に、処理条件と修正の件数は meta.json に残る

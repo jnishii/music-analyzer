@@ -280,8 +280,10 @@ project.json の `judgments_history`(`{score_name, replaced_at, judgments}` の�
 ## 採譜し直す
 
 発音のしきい値(既定 0.3。下げると弱い音も音符になる)・見落としの候補のしきい値(既定 0.1)・デバイス(cpu / mps / cuda の
-うち使えるもの)を変えて採譜し直す。デバイスの既定は cuda > mps > cpu。GPU(cuda・mps)では 10 秒の区間を 8 つずつまとめてモデルに送る
-(kong.py の BATCH。環境変数 KONG_BATCH で変えられる。結果はまとめ方によらず同じ。M2 Pro の 96 秒の録音で 48.5 秒 -> 20.1 秒)。デバイスを変えなければ、model.npz のフレームごとの出力から、しきい値だけで決め直す
+うち使えるもの)を変えて採譜し直す。デバイスの既定は cuda > mps > cpu。GPU では 10 秒の区間をまとめてモデルに送る(cuda は 8 つ、mps は 16 ずつ。
+kong.py の BATCH。環境変数 KONG_BATCH で変えられる。結果はまとめ方によらず同じ。M2 Pro の 96 秒の録音で 1 つずつ 48.5 秒 -> 8 つずつ 20.1 秒(T21))。
+mps では特徴量の STFT を torch.stft で求める(T60。kong.py の STFT、環境変数 KONG_STFT。96 秒の録音で 17.8 -> 6.9 秒、全 100 録音で音符・ペダル・ベロシティは同じ。
+docs/development/mac_speed.md の 9.2)。採譜の条件として meta.json の transcription に stft・batch を残す。デバイスを変えなければ、model.npz のフレームごとの出力から、しきい値だけで決め直す
 (採譜モデルを走らせないので数秒。float16 で残した出力でも、同じしきい値なら発音時刻の差は 0.1ms 未満)。
 
 未保存の変更があれば先に「保存してから続ける / 保存せずに続ける / やめる」を、保存してある修正があれば
