@@ -128,7 +128,7 @@ def test_食い違いの検査(tmp_path):
     p = os.path.join(root, 'docs', 'performance', 'overview.md')
     text = open(p, encoding='utf-8').read()
     text = re.sub(r'(T\d+)\s*まで', 'T30 まで', text, count=1)
-    text = text.replace('| 局所テンポのグラフ(1本) | 済 | T42 |', '| 局所テンポのグラフ(1本) | 予定 | T42 |')
+    text = text.replace('| 済 | T42, T43 | [app_spec.md](app_spec.md) の画面 |', '| 予定 | T42, T43 | [app_spec.md](app_spec.md) の画面 |')
     open(p, 'w', encoding='utf-8').write(text)
     msgs = [(c['kind'], c['message']) for c in dashboard.Dashboard(root).checks()['items']]
     assert ('一覧にない文書', 'docs/performance/extra.md が docs/README.md の一覧にない') in msgs
@@ -136,7 +136,7 @@ def test_食い違いの検査(tmp_path):
     assert any(k == 'リンク切れ' and '#nai' in m for k, m in msgs)
     assert sum(1 for k, m in msgs if k == 'リンク切れ' and 'extra.md' in m) == 2
     assert any(k == '最終更新' and 'performance/overview.md' in m and 'T42' in m for k, m in msgs)
-    assert any(k == '機能の状態' and '局所テンポのグラフ' in m for k, m in msgs)
+    assert any(k == '機能の状態' and 'グラフの段' in m for k, m in msgs)
 
 
 def test_markdownの変換():

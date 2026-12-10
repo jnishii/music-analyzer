@@ -113,6 +113,9 @@ def test_予測の発音とずれ(files):
     assert abs((d['measures'][1]['t0'] - d['measures'][0]['t0']) - 2.0) < 0.1
     # 楽譜にない音(音高 90)は sid なし
     assert [n for n in d['notes'] if n['pitch'] == 90][0]['sid'] is None
+    # 音の間の伸び縮み(T43): 120 BPM の等間隔なので、遅らせた音の前後を除いて 0 の付近(最初と最後の出来事は None)
+    assert all('stretch' in s for s in d['score_notes']) and by[0.0]['stretch'] is None
+    assert d['perf_idyom']['available'] is False
     # 楽曲分析の TSV がなければ帯なし(自動推定は走らせない)
     assert d['harmony'] is None and 'ありません' in d['harmony_reason']
     # 1段の楽譜の元は、音符に id が付いている

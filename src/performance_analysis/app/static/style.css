@@ -84,8 +84,32 @@ label:has(input[type=radio]:disabled) { opacity: .45; }
 #roll { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; cursor: grab; }
 #roll.drag { cursor: grabbing; }
 #graph { flex: none; background: #fff; border-top: 1px solid var(--border); }
-#graph .graph-head { display: flex; align-items: center; gap: 10px; padding: 2px 8px; }
-#graph .graph-head select { padding: 1px 6px; }
-#graph-canvas { display: block; width: 100%; height: 130px; }
+#graph .graph-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; padding: 2px 8px; }
+#graph-ic-opts { display: inline-flex; flex-wrap: wrap; gap: 2px 10px; }
+#graph-panels { max-height: 40vh; overflow-y: auto; }
+#graph-panels canvas { display: block; width: 100%; height: 96px; border-top: 1px solid var(--surface-2); }
+#graph-panels .gp[data-gp=tempo] canvas { height: 110px; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-left: 4px; }
 #status { padding: 4px 12px; border-top: 1px solid var(--border); color: var(--text-2); font-size: 12px; background: #fff;
           white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+
+/* タブ(タイムライン・重ね描き・分析) */
+#tabs { display: flex; gap: 2px; margin-right: 6px; }
+#tabs button { border-radius: 6px 6px 0 0; border-bottom: 2px solid transparent; background: transparent; color: var(--text-2); }
+#tabs button.on { border-bottom-color: var(--model); color: var(--text); font-weight: 600; background: var(--surface-2); }
+/* 重ね描き */
+#overlay, #analysis { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: #fff; }
+#ov-bar, #an-bar, #an-idy-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 5px 12px; border-bottom: 1px solid var(--border); }
+#ov-perfs { display: inline-flex; flex-wrap: wrap; gap: 2px 10px; }
+#ov-perfs label { display: inline-flex; align-items: center; gap: 4px; }
+#ov-perfs svg { width: 30px; height: 10px; }
+#ov-note, #an-note, #an-idy-note { padding: 2px 12px; }
+#ov-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.ovp { flex: 1; min-height: 70px; position: relative; border-top: 1px solid var(--surface-2); }
+.ovp.ruler { flex: none; height: 24px; min-height: 24px; }
+.ovp canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+#analysis { overflow-y: auto; }
+#an-box { display: block; width: 100%; height: 330px; flex: none; }
+#an-idy-wrap { display: flex; flex: none; }
+#an-scatter { width: 55%; height: 330px; display: block; }
+#an-forest { width: 45%; height: 330px; display: block; border-left: 1px solid var(--border); }

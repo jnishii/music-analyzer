@@ -165,6 +165,32 @@ def event_times(by_id):
     return st, np.array([np.median(ev[s]) for s in st])
 
 
+def event_series(rows):
+    """表の行から、出来事(同じ拍位置に始まる音のまとまり)ごとの [拍, 出来事の時刻(秒), 局所テンポ(BPM)] を拍の順に返す(T43)。
+    対象は status ok・装飾音でない・発音時刻と局所テンポのある音。出来事の時刻 = 発音時刻 − chord_async_ms の中央値
+    (analyze_match が出来事の時刻に和音の中の差を足した列なので、元の出来事の時刻に戻る)"""
+    ev = {}
+    for r in rows:
+        if (r.get('status') == 'ok' and not r.get('ornament') and r.get('onset') not in (None, '')
+                and r.get('local_tempo_bpm') not in (None, '') and r.get('chord_async_ms') not in (None, '')):
+            ev.setdefault(round(float(r['beat']), 6), []).append((float(r['onset']) - float(r['chord_async_ms']) / 1000,
+                                                                  float(r['local_tempo_bpm'])))
+    return [[b, float(np.median([t for t, _ in v])), v[0][1]] for b, v in sorted(ev.items())]
+
+
+def ioi_stretch(rows):
+    """音の間の伸び縮み(T43): 直前の出来事からの演奏の間隔が、楽譜の間隔 × その出来事の局所テンポの 1 拍の長さに対して何 % 長いか
+    (100 × 自然対数。+20 ≒ 22% 長い。T52 の ioi_stretch_local と同じ定義)。局所テンポ(前後 4 拍の平滑化)を除いた、間の取り方の揺れ。
+    {拍: 値}。最初の出来事と最後の出来事(曲線の端)は含めない。表の列にはしない(列から求められるので、既存の表のまま使える)"""
+    ev = event_series(rows)
+    out = {}
+    for k in range(1, len(ev) - 1):
+        db, dt = ev[k][0] - ev[k - 1][0], ev[k][1] - ev[k - 1][1]
+        if db > 0 and dt > 0 and ev[k][2] > 0:
+            out[ev[k][0]] = 100 * float(np.log(dt / (db * 60 / ev[k][2])))
+    return out
+
+
 def fmt(v):
     if v is None:
         return ''

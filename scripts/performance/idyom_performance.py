@@ -180,7 +180,9 @@ def cmd_regress(a):
     # 記述: 位置ごとの数
     desc = dict(notes={line: len([d for d in notes if d['line'] == line]) for line in ip.LINES}, events=len(events),
                 performances=list(perfs), clusters=len({d['cluster'] for d in notes}))
-    jdump(dict(created=datetime.datetime.now().isoformat(timespec='seconds'), desc=desc, models=out), os.path.join(a.work, 'regress.json'))
+    res = dict(created=datetime.datetime.now().isoformat(timespec='seconds'), desc=desc, models=out)
+    jdump(res, os.path.join(a.work, 'regress.json'))
+    jdump(res, os.path.join(a.out, 'regress.json'))   # 演奏の分析アプリ(T43)が結果の置き場所から読む
     for r in out:
         x = r['all']
         if x is None:

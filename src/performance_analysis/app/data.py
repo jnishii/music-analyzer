@@ -160,7 +160,32 @@ def idyom_stamp(spec, analysis_dir=None, idyom_dir=None):
     return tuple(os.path.getmtime(p) for r in idyom.find_results(idyom_dir_of(analysis_dir, idyom_dir), stem) for p in r['streams'].values())
 
 
-def build(spec, analysis_dir=None, half_beats=4.0, tempo_method='adaptive', idyom_dir=None):
+PERF_IDYOM_KINDS = (('rhythm_perf', '演奏の発音間隔'), ('rhythm_score', '楽譜の音価'))
+PERF_IDYOM_MODEL = 'ltm'   # T52 の主結果(ほかの曲の演奏で学習した LTM)
+
+
+def perf_idyom_series(name, perf_dir):
+    """T52 の演奏のリズムの IC(PEDB の演奏名で探す。<演奏名>.<旋律|バス>_rhythm_<perf|score>_ltm.tsv)。
+    戻り値: dict(available, dir, series: {キー: dict(label, pts [[音符ID, IC]])})。なければ available=False(読むだけ)"""
+    out = dict(available=False, dir=perf_dir, series={})
+    if not perf_dir or not os.path.isdir(perf_dir):
+        return out
+    for line, ja in (('melody', '旋律'), ('bass', 'バス')):
+        for kind, kja in PERF_IDYOM_KINDS:
+            path = os.path.join(perf_dir, f'{name}.{line}_{kind}_{PERF_IDYOM_MODEL}.tsv')
+            if not os.path.isfile(path):
+                continue
+            try:
+                _, res = idyom.read_result(path)
+            except (ValueError, OSError):
+                continue
+            pts = [[r['note_ids'][0], _num(r['ic'], 3)] for r in res if r['note_ids'] and r['ic'] is not None]
+            out['series'][f'{line}_{kind}'] = dict(label=f'{ja}の{kja}', pts=pts)
+    out['available'] = bool(out['series'])
+    return out
+
+
+def build(spec, analysis_dir=None, half_beats=4.0, tempo_method='adaptive', idyom_dir=None, perf_idyom_dir=None):
     """画面のデータ。1段の楽譜の SVG は描かず、その元(strip_xml: 音符に id を付けた MusicXML)と楽譜全体の長さ(span 秒)を返す
     (Verovio は描画のスレッドで呼ぶので、サーバーが描く)"""
     xml_tpqn, _, _, measures = musicxml.read(spec['xml'])
@@ -208,6 +233,7 @@ def build(spec, analysis_dir=None, half_beats=4.0, tempo_method='adaptive', idyo
         except (ValueError, OSError):
             pass
 
+    stretch = note_table.ioi_stretch(rows)   # 音の間の伸び縮み(出来事ごと。T43)
     snotes = []
     for r in rows:
         q, dq = float(r['beat']), float(r['dur_beats'] or 0)
@@ -216,7 +242,7 @@ def build(spec, analysis_dir=None, half_beats=4.0, tempo_method='adaptive', idyo
                            dur=_num(float(bt(q + dq)) - p0), pred=_num(p0), status=r['status'],
                            on=_num(r.get('onset')), off=_num(r.get('offset')), vel=r.get('velocity'),
                            vz=_num(r.get('velocity_z'), 3), dev=_num(r.get('timing_dev_ms'), 1),
-                           tempo=_num(r.get('local_tempo_bpm'), 1), melody=r['melody'], role=r.get('chord_role'),
+                           tempo=_num(r.get('local_tempo_bpm'), 1), stretch=_num(stretch.get(round(q, 6)), 2), melody=r['melody'], role=r.get('chord_role'),
                            ornament=r['ornament'], key=r.get('key', ''), roman=r.get('roman', ''),
                            function=r.get('function', ''), phrase=r.get('phrase'),
                            idyom={w: [_num(r.get(f'idyom_{w}_ic'), 3), _num(r.get(f'idyom_{w}_entropy'), 3)] for w in ('melody', 'bass', 'harmony')
@@ -242,7 +268,8 @@ def build(spec, analysis_dir=None, half_beats=4.0, tempo_method='adaptive', idyo
                    median_abs_dev_ms=_num(np.median(np.abs(devs)), 1) if len(devs) else None)
     return dict(name=spec['name'], desc=spec['desc'], score=os.path.basename(spec['xml']), score_name=spec['score_name'],
                 audio=bool(spec['audio']), duration=_num(duration), notes=pnotes, score_notes=snotes, tempo=tempo,
-                measures=ms, harmony=harm, harmony_reason=harm_reason, harmony_path=hpath, idyom=idy, summary=summary,
+                measures=ms, harmony=harm, harmony_reason=harm_reason, harmony_path=hpath, idyom=idy,
+                perf_idyom=perf_idyom_series(spec['name'], perf_idyom_dir), summary=summary,
                 strip_xml=musicxml.colored(spec['xml'], colors, ids=True),
                 span=float(ms[-1]['t1'] - ms[0]['t0']) if ms else 0.0)
 

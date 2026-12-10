@@ -2,13 +2,17 @@
 
 楽譜の情報(和声・句など)が演奏表現にどう反映されているかを見る。演奏のデータは直さない(読むだけ。何も書かない)。
 画面は採譜 GUI(annotator)に近い横のタイムライン: 上から 1段の楽譜、和声・句の帯、MIDI ロール
-(楽譜に従って予測した発音と実際の発音のずれ)、グラフ(今は局所テンポ)。データの作り方は data.py。
+(楽譜に従って予測した発音と実際の発音のずれ)、グラフ(局所テンポ・ずれ・強さ・伸び縮み・IDyOM の IC)。
+タブ「重ね描き」「分析」は同じ曲の演奏を集めた画面(T43。音符ごとの表の CSV を読む。compare.py)。データの作り方は data.py。
 
 起動: python3 scripts/performance/performance_app.py [--port 8768]
 API
   GET /api/options                      選べる演奏(PEDB・採譜 GUI のプロジェクト)
   GET /api/performance?perf=...         画面のデータ(file のときは midi=・score=・audio= のパス)
   GET /api/audio?perf=...               演奏の録音(あるときだけ)
+  GET /api/pieces                       同じ曲ごとの PEDB の演奏(重ね描き・分析の画面の曲の選択。T43)
+  GET /api/overlay?piece=...            同じ曲の演奏を楽譜の拍で重ねるデータ(局所テンポ・伸び縮み・ずれ・強さ)
+  GET /api/analysis?piece=...           位置の区分ごとの演奏の分布(箱ひげ)と IDyOM の IC とずれの対応
 安全: Host ヘッダが localhost・IP 以外の要求は 403(music_io/webutil.py)。外部に公開しない(127.0.0.1 で待ち受ける)前提。
 """
 import json
@@ -23,7 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from alignment import notation
 from music_io import pedb, webutil
 
-from performance_analysis.app import data
+from performance_analysis.app import compare, data
 
 STATIC = os.path.abspath(os.path.join(os.path.dirname(__file__), 'static'))
 CACHE_SIZE = 4
@@ -31,11 +35,14 @@ CACHE_SIZE = 4
 
 class App:
     def __init__(self, data_dir=None, projects='output/annotator', analysis_dir=None, half_beats=4.0, tempo_method='adaptive',
-                 idyom_dir=None):
+                 idyom_dir=None, tables='output/note_tables/notes', perf_idyom='output/performance_analysis/idyom'):
         self.root = pedb.data_dir(data_dir)
         self.projects = os.path.abspath(projects) if projects else None
         self.analysis_dir = analysis_dir   # 楽曲分析の TSV の置き場所(None なら music_io.analysis_tsv.DEFAULT_DIR)
         self.idyom_dir = idyom_dir         # IDyOM の結果の置き場所(None なら <analysis_dir>/idyom。T50)
+        self.tables = os.path.abspath(tables)        # 音符ごとの表の CSV(T43 の重ね描き・分析。読むだけ)
+        self.perf_idyom = os.path.abspath(perf_idyom)  # T52 の演奏の IDyOM の結果(regress.json と演奏のリズムの IC)
+        self.compare = compare.Compare(self.root, self.tables, analysis_dir, idyom_dir, self.perf_idyom)
         self.half_beats, self.tempo_method = half_beats, tempo_method
         self.cache, self.lock = {}, threading.Lock()
         self.render_thread = notation.RENDER_THREAD   # Verovio は1本のスレッドで(annotator・viewer と共有)
@@ -56,7 +63,7 @@ class App:
             if key in self.cache:
                 return self.cache[key]
         t0 = time.time()
-        res = data.build(spec, self.analysis_dir, self.half_beats, self.tempo_method, self.idyom_dir)
+        res = data.build(spec, self.analysis_dir, self.half_beats, self.tempo_method, self.idyom_dir, self.perf_idyom)
         xml, span = res.pop('strip_xml'), res.pop('span')
         res['strip_svg'] = self.render_thread.submit(notation.render_strip, xml, span,
                                                      (spec['xml'], os.path.getmtime(spec['xml']))).result()
@@ -106,6 +113,12 @@ def make_handler(app, extra_hosts=()):
                     return self._send(200, app.options())
                 if u.path == '/api/performance':
                     return self._send(200, app.performance(q))
+                if u.path == '/api/pieces':
+                    return self._send(200, dict(pieces=app.compare.pieces(), tables=app.tables, perf_idyom=app.perf_idyom))
+                if u.path == '/api/overlay':
+                    return self._send(200, app.compare.overlay(q.get('piece', '')))
+                if u.path == '/api/analysis':
+                    return self._send(200, app.compare.analysis(q.get('piece', '')))
                 if u.path == '/api/audio':
                     path = app.audio_path(q)
                     ctype = mimetypes.guess_type(path)[0] or 'application/octet-stream'
@@ -127,8 +140,9 @@ def make_handler(app, extra_hosts=()):
 
 
 def serve(port=8768, data_dir=None, projects='output/annotator', analysis_dir=None, host='127.0.0.1',
-          open_browser=True, browser=None, idyom_dir=None):
-    app = App(data_dir, projects, analysis_dir, idyom_dir=idyom_dir)
+          open_browser=True, browser=None, idyom_dir=None, tables='output/note_tables/notes',
+          perf_idyom='output/performance_analysis/idyom'):
+    app = App(data_dir, projects, analysis_dir, idyom_dir=idyom_dir, tables=tables, perf_idyom=perf_idyom)
     httpd = webutil.bind_server(ThreadingHTTPServer, host, port, make_handler(app, extra_hosts=(host,)))
     url = f'http://{host}:{port}/'
     print(f'演奏の分析: {url}  終了は Ctrl+C', flush=True)

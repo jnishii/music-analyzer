@@ -9,6 +9,12 @@
 <body>
 <header>
   <h1>演奏の分析<span class="ro" title="演奏のデータは直しません(読むだけ)">見るだけ</span></h1>
+  <nav id="tabs" role="tablist">
+    <button data-tab="timeline" class="on" title="1 つの演奏を、時刻を横軸にして見る(楽譜・和声・ロール・グラフ)">タイムライン</button>
+    <button data-tab="overlay" title="同じ曲の複数の演奏を、楽譜の位置(拍)を横軸にして重ねる">重ね描き</button>
+    <button data-tab="analysis" title="位置ごとのずれの集計と、IDyOM との関係">分析</button>
+  </nav>
+  <span id="perf-ctl">
   <label>演奏 <select id="perf"></select></label>
   <label id="how-wrap" hidden title="PEDB の演奏の、楽譜との対応付け">対応付け
     <select id="how"><option value="match">人手の対応付け(match)</option><option value="midi">同時記録 MIDI(自動)</option></select>
@@ -19,6 +25,8 @@
     <input id="file-audio" type="text" placeholder="録音のパス(任意)" size="20">
     <button id="file-open" class="primary">開く</button>
   </span>
+  </span>
+  <label id="piece-wrap" hidden title="同じ楽譜(曲)の演奏を集める。PEDB の演奏名の規則(<曲>-<解釈 o/s など>-<奏者 p1/p2>)で分ける">曲 <select id="piece"></select></label>
   <div class="spacer"></div>
   <div id="summary"></div>
 </header>
@@ -53,7 +61,7 @@
     <label title="1段の楽譜を出す(楽譜の位置は、局所テンポの曲線で求めた予測の時刻に置く)"><input id="show-strip" type="checkbox" checked>1段の楽譜</label>
     <label title="楽曲分析(局所の調・ローマ数字・機能・終止・句の頭)の帯を出す"><input id="show-harm" type="checkbox" checked>和声・句</label>
     <label title="IDyOM の IC(予期しにくさ)の帯を出す。楽譜の結果(楽曲分析アプリの IDyOM のタブと同じファイル)があるときだけ"><input id="show-idy" type="checkbox" checked>IDyOM</label>
-    <label title="局所テンポのグラフを出す"><input id="show-graph" type="checkbox" checked>グラフ</label>
+    <label title="グラフの段(局所テンポ・ずれ・強さ・伸び縮み・IDyOM の IC。中の選択は段の見出し)を出す"><input id="show-graph" type="checkbox" checked>グラフ</label>
   </div>
   <div class="tgroup">
     <span class="cap">ロール</span>
@@ -91,12 +99,75 @@
   <div id="roll-wrap"><canvas id="roll" tabindex="0"></canvas></div>
   <div id="graph" hidden>
     <div class="graph-head"><span class="cap">グラフ</span>
-      <select id="graph-kind" title="グラフの中身(今は局所テンポだけ。ほかは後日)"><option value="tempo">局所テンポ(BPM)</option></select>
-      <span class="note">局所テンポ = 拍位置ごとの出来事の時刻に当てた曲線の傾き(note_table・tempo.py)</span></div>
-    <canvas id="graph-canvas"></canvas>
+      <label title="局所テンポ(BPM)。拍位置ごとの出来事の時刻に当てた曲線の傾き(note_table・tempo.py)"><input type="checkbox" data-gp="tempo" checked>局所テンポ</label>
+      <label title="音ごとの timing_dev(実際の発音 − 予測の発音)の点"><input type="checkbox" data-gp="dev">ずれ(点)</label>
+      <label title="音ごとの velocity_z(演奏の中で標準化したベロシティ)の点"><input type="checkbox" data-gp="vz">強さ(点)</label>
+      <label title="音の間の伸び縮み: 直前の出来事からの間隔 ÷(楽譜の間隔 × 局所テンポの 1 拍)。局所テンポを除いた間の取り方(100 × 自然対数)"><input type="checkbox" data-gp="stretch">音の間の伸び縮み</label>
+      <label title="IDyOM の IC。楽譜の旋律・バス・和声と、T52 の演奏のリズム(結果があるとき)"><input type="checkbox" data-gp="ic">IDyOM の IC</label>
+      <span id="graph-roles" class="legend" hidden title="点の色(役割)"><i class="dot" style="background:#2a78d6"></i>旋律 <i class="dot" style="background:#eb6834"></i>上段の伴奏 <i class="dot" style="background:#1b9468"></i>下段</span>
+      <span id="graph-ic-opts" hidden>
+        <label><input type="checkbox" data-ic="score:melody" checked>楽譜 旋律</label>
+        <label><input type="checkbox" data-ic="score:bass">楽譜 バス</label>
+        <label><input type="checkbox" data-ic="score:harmony">楽譜 和声</label>
+        <label title="T52: 演奏の発音間隔の比の段階の IC(ほかの曲の演奏で学習した LTM)。破線"><input type="checkbox" data-ic="rhythm_perf:melody">演奏のリズム 旋律</label>
+        <label><input type="checkbox" data-ic="rhythm_perf:bass">演奏のリズム バス</label>
+        <label title="T52: 同じ出来事を楽譜の時刻(音価)で作った流れの IC。点線。演奏のリズムと比べる"><input type="checkbox" data-ic="rhythm_score:melody">楽譜のリズム 旋律</label>
+        <label><input type="checkbox" data-ic="rhythm_score:bass">楽譜のリズム バス</label>
+      </span>
+      <span id="graph-note" class="note"></span>
+    </div>
+    <div id="graph-panels">
+      <div class="gp" data-gp="tempo"><canvas id="graph-canvas"></canvas></div>
+      <div class="gp" data-gp="dev" hidden><canvas id="graph-dev"></canvas></div>
+      <div class="gp" data-gp="vz" hidden><canvas id="graph-vz"></canvas></div>
+      <div class="gp" data-gp="stretch" hidden><canvas id="graph-stretch"></canvas></div>
+      <div class="gp" data-gp="ic" hidden><canvas id="graph-ic"></canvas></div>
+    </div>
   </div>
+</main>
+<main id="overlay" hidden>
+  <div id="ov-bar">
+    <span class="cap">重ね描き</span>
+    <span id="ov-perfs"></span>
+    <label title="局所テンポの縦軸: BPM(そのまま)か、その演奏の中央値に対する相対(100 × 自然対数)"><select id="ov-tempo"><option value="tempo">局所テンポ BPM</option><option value="tempo_rel">局所テンポ 相対</option></select></label>
+    <label title="ずれ・強さを、出来事の全部の音の平均にするか、旋律(上段の最高音)の音だけにするか"><select id="ov-notes"><option value="">ずれ・強さ: 全部の音の平均</option><option value="_m">ずれ・強さ: 旋律の音だけ</option></select></label>
+    <label title="色 = 奏者(p1 青・p2 橙)、線の種類 = 解釈(o 実線・s 破線など)"><input id="ov-lines" type="checkbox" checked>個々の演奏</label>
+    <label title="表示している演奏の平均(太い黒線)と、標準偏差の帯(2 演奏以上の拍)"><input id="ov-mean" type="checkbox" checked>平均と帯</label>
+    <label><input id="ov-struct" type="checkbox" checked title="小節線・終止・句の頭">楽譜の構造</label>
+    <button id="ov-zoom-out" title="拡大・縮小は Ctrl/⌘ + ホイール">－</button><button id="ov-zoom-in">＋</button><button id="ov-fit">全体</button>
+  </div>
+  <div id="ov-note" class="note"></div>
+  <div id="ov-wrap">
+    <div class="ovp ruler"><canvas id="ov-ruler"></canvas></div>
+    <div class="ovp"><canvas data-m="tempo"></canvas></div>
+    <div class="ovp"><canvas data-m="stretch"></canvas></div>
+    <div class="ovp"><canvas data-m="dev"></canvas></div>
+    <div class="ovp"><canvas data-m="vz"></canvas></div>
+  </div>
+</main>
+<main id="analysis" hidden>
+  <div id="an-bar">
+    <span class="cap">位置ごとの集計</span>
+    <label>区分 <select id="an-group"></select></label>
+    <label>指標 <select id="an-metric">
+      <option value="stretch">音の間の伸び縮み(局所テンポを除く)</option><option value="tempo_rel">局所テンポ(相対)</option>
+      <option value="dev">ずれ timing_dev(ms)</option><option value="vz">強さ velocity_z</option></select></label>
+    <span id="an-legend" class="legend"></span>
+  </div>
+  <div id="an-note" class="note"></div>
+  <canvas id="an-box"></canvas>
+  <div id="an-idy-bar">
+    <span class="cap">IDyOM との関係(T52)</span>
+    <label>流れ <select id="an-line"><option value="melody">旋律</option><option value="bass">バス</option></select></label>
+    <label>横軸 <select id="an-x"><option value="ic">IC</option><option value="entropy">エントロピー</option></select></label>
+    <label>縦軸 <select id="an-y"><option value="dev">ずれ timing_dev(ms)</option><option value="stretch">音の間の伸び縮み</option><option value="vz">強さ velocity_z</option></select></label>
+    <label title="T52 の回帰の係数: 位置(終止・句の頭・小節の頭など)と音価を入れた版か、入れない版か"><select id="an-ctl"><option value="">係数: 位置・音価を入れた版</option><option value="(位置なし)">係数: 入れない版</option></select></label>
+  </div>
+  <div id="an-idy-note" class="note"></div>
+  <div id="an-idy-wrap"><canvas id="an-scatter"></canvas><canvas id="an-forest"></canvas></div>
 </main>
 <footer id="status">演奏を選んでください。ホイール: 横にずらす(ロールでは縦) / ⌘・Ctrl + ホイール: 拡大縮小 / ドラッグ: 動かす / 目盛りをクリック: そこへ移る / スペース: 再生</footer>
 <script src="app.js"></script>
+<script src="compare.js"></script>
 </body>
 </html>

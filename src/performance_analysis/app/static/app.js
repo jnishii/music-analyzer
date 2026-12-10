@@ -479,31 +479,60 @@ function drawIdy() {
   if (xc >= KEYW && xc <= w) { hg.fillStyle = player.playing ? COLOR.play : COLOR.text; hg.fillRect(Math.round(xc), 0, 1.5, h); }
 }
 
-// ---- グラフ(下の段)。今は局所テンポの曲線(出来事ごとの値を線で結ぶ)。中身は T43 で検討する
-const GRAPH_H = 130, GPAD = 10;
-function drawGraph() {
-  if ($('graph').hidden) return;
-  const c = $('graph-canvas'), dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = GRAPH_H;
+// ---- グラフ(下の段、T43)。選んで出す段: 局所テンポ(線)・ずれ timing_dev(点)・強さ velocity_z(点、役割で色分け)・音の間の伸び縮み・IDyOM の IC。
+// 横軸はロールと同じ時刻(音の点は実際の発音の時刻に置く)。段の縦の範囲は値から自動で決める。
+const GPAD = 10, GP_H = { tempo: 110, dev: 96, vz: 96, stretch: 96, ic: 110 };
+const ROLE_COLOR = { melody: '#2a78d6', upper: '#eb6834', low: '#1b9468' };
+const roleOf = (n) => (n.melody ? 'melody' : n.staff === 2 ? 'low' : 'upper');
+const GRAPH_IDS = { tempo: 'graph-canvas', dev: 'graph-dev', vz: 'graph-vz', stretch: 'graph-stretch', ic: 'graph-ic' };
+const GP = { pts: {}, ev: [] };   // 点の当たり判定(段ごとの [x, y, 楽譜の音])と、出来事ごとの [拍, 時刻, 伸び縮み]
+const gpOn = (k) => !!document.querySelector(`#graph input[data-gp="${k}"]`).checked;
+const icOpts = () => [...document.querySelectorAll('#graph-ic-opts input:checked')].filter((e) => !e.disabled).map((e) => e.dataset.ic);
+const niceStep = (range, n = 5) => {
+  const raw = range / n, e = Math.pow(10, Math.floor(Math.log10(raw))), m = raw / e;
+  return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * e;
+};
+const quantile = (a, k) => { const v = [...a].sort((x, y) => x - y); return v.length ? v[Math.min(v.length - 1, Math.max(0, Math.round(k * (v.length - 1))))] : 0; };
+
+function setGraph() {
+  const d = S.data;
+  $('graph').hidden = !(d && $('show-graph').checked);
+  for (const el of document.querySelectorAll('#graph .gp')) el.hidden = !gpOn(el.dataset.gp);
+  $('graph-roles').hidden = !(gpOn('dev') || gpOn('vz'));
+  $('graph-ic-opts').hidden = !gpOn('ic');
+  const pi = d && d.perf_idyom;
+  for (const e of document.querySelectorAll('#graph-ic-opts input')) {
+    const [kind, line] = e.dataset.ic.split(':');
+    if (kind === 'score') e.disabled = !(d && d.idyom && d.idyom.available && d.score_notes.some((n) => n.idyom && n.idyom[line]));
+    else e.disabled = !(pi && pi.series[`${line}_${kind}`]);
+    e.parentElement.style.opacity = e.disabled ? 0.45 : 1;
+  }
+  const notes = [];
+  if (gpOn('ic') && d) {
+    if (!(d.idyom && d.idyom.available)) notes.push('楽譜の IC なし(IDyOM の結果がない)');
+    if (!(pi && pi.available)) notes.push(`演奏のリズムの IC なし(T52 の結果がない: ${pi ? pi.dir : ''}。PEDB のバッハの演奏だけ)`);
+  }
+  $('graph-note').textContent = notes.join(' / ');
+  if (d) {   // 出来事ごと(同じ拍位置)の時刻と伸び縮み
+    const by = new Map();
+    for (const n of d.score_notes) if (n.on != null && n.status !== 'missing') { if (!by.has(n.q)) by.set(n.q, []); by.get(n.q).push(n); }
+    GP.ev = [...by.entries()].sort((a, b) => a[0] - b[0]).map(([q, ns]) => [q, quantile(ns.map((n) => n.on), 0.5), ns[0].stretch, ns[0]]);
+  }
+}
+// 段の枠(背景・目盛り・小節の線・左の名前)を描いて、描く道具を返す。lo..hi が縦の範囲(外は端に貼り付く)
+function gbegin(k, label, lo, hi, opt = {}) {
+  const c = $(GRAPH_IDS[k]), dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = GP_H[k];
   if (c.height !== Math.round(h * dpr) || c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
   const gg = c.getContext('2d');
   gg.setTransform(dpr, 0, 0, dpr, 0, 0);
-  gg.clearRect(0, 0, w, h);
   gg.fillStyle = '#fff'; gg.fillRect(0, 0, w, h);
-  const pts = S.data.tempo.filter((p) => p[2] != null);
-  if (!pts.length) return;
-  // 縦の範囲: 曲全体の 2〜98% の値に余裕を付ける(極端な値は端に貼り付く)
-  const vals = pts.map((p) => p[2]).sort((a, b) => a - b);
-  const qt = (k) => vals[Math.min(vals.length - 1, Math.max(0, Math.round(k * (vals.length - 1))))];
-  let lo = qt(0.02), hi = qt(0.98);
-  const pad = Math.max(2, (hi - lo) * 0.15); lo -= pad; hi += pad;
-  const yv = (b) => GPAD + (h - 2 * GPAD) * (1 - (Math.max(lo, Math.min(hi, b)) - lo) / (hi - lo));
-  // 目盛り
-  const step = [1, 2, 5, 10, 20, 50].find((s) => (hi - lo) / s <= 6) || 100;
+  const yv = (v) => GPAD + (h - 2 * GPAD) * (1 - (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo));
+  const step = niceStep(hi - lo, 4);
   gg.font = '10px "Hiragino Sans", sans-serif'; gg.textBaseline = 'middle';
-  for (let b = Math.ceil(lo / step) * step; b <= hi; b += step) {
+  for (let b = Math.ceil(lo / step) * step; b <= hi + 1e-9; b += step) {
     const y = Math.round(yv(b)) + 0.5;
-    gg.fillStyle = COLOR.grid; gg.fillRect(KEYW, y, w - KEYW, 1);
-    gg.fillStyle = COLOR.text2; gg.fillText(String(b), 6, y);
+    gg.fillStyle = Math.abs(b) < 1e-9 && opt.zero ? '#b9b8b2' : COLOR.grid; gg.fillRect(KEYW, y, w - KEYW, 1);
+    gg.fillStyle = COLOR.text2; gg.fillText(String(+b.toFixed(2)), 6, y);
   }
   gg.save(); gg.beginPath(); gg.rect(KEYW, 0, w - KEYW, h); gg.clip();
   const t0 = S.view.t0, t1 = tOf(W);
@@ -511,20 +540,156 @@ function drawGraph() {
     if (m.t0 < t0 || m.t0 > t1) continue;
     gg.fillStyle = 'rgba(98, 80, 214, .18)'; gg.fillRect(Math.round(xOf(m.t0)), 0, 1, h);
   }
-  gg.strokeStyle = COLOR.score; gg.lineWidth = 1.75; gg.lineJoin = 'round';
-  gg.beginPath();
-  let started = false;
-  for (const [, t, b] of pts) {
-    const x = xOf(t);
-    if (x < KEYW - 200 || x > w + 200) { started = false; continue; }
-    if (!started) { gg.moveTo(x, yv(b)); started = true; } else gg.lineTo(x, yv(b));
-  }
-  gg.stroke();
+  gg.fillStyle = COLOR.text2; gg.font = '10px "Hiragino Sans", sans-serif'; gg.textBaseline = 'top';
+  gg.fillText(label, KEYW + 6, 2);
+  return { gg, w, h, yv, k };
+}
+function gend(c) {
+  const { gg, w, h } = c;
   gg.restore();
   gg.fillStyle = COLOR.grid; gg.fillRect(KEYW - 1, 0, 1, h);
   const xc = xOf(S.cursor);
   if (xc >= KEYW && xc <= w) { gg.fillStyle = player.playing ? COLOR.play : COLOR.text; gg.fillRect(Math.round(xc), 0, 1.5, h); }
 }
+function symRange(vals, floor) { const m = Math.max(floor, quantile(vals.map(Math.abs), 0.98) * 1.1); return [-m, m]; }
+
+function drawGraph() {
+  if ($('graph').hidden || !S.data) return;
+  GP.pts = {};
+  const t0 = S.view.t0, t1 = tOf(W);
+  if (gpOn('tempo')) drawTempoPanel();
+  for (const [k, label, floor] of [['dev', 'ずれ timing_dev(ms。+ は予測より遅い)', 30], ['vz', '強さ velocity_z(演奏の中で標準化)', 1.5]]) {
+    if (!gpOn(k)) continue;
+    const ns = S.data.score_notes.filter((n) => n[k] != null && n.on != null);
+    const [lo, hi] = symRange(ns.map((n) => n[k]), floor);
+    const c = gbegin(k, label, lo, hi, { zero: true }), gg = c.gg;
+    GP.pts[k] = [];
+    for (const n of ns) {
+      if (n.on < t0 - 0.1 || n.on > t1 + 0.1) continue;
+      const x = xOf(n.on), y = c.yv(n[k]);
+      gg.globalAlpha = 0.75; gg.fillStyle = ROLE_COLOR[roleOf(n)];
+      gg.beginPath(); gg.arc(x, y, S.sel === n.id ? 4 : 2.4, 0, 6.2832); gg.fill();
+      if (S.sel === n.id) { gg.globalAlpha = 1; gg.strokeStyle = COLOR.text; gg.lineWidth = 1.5; gg.stroke(); }
+      gg.globalAlpha = 1;
+      GP.pts[k].push([x, y, n]);
+    }
+    gend(c);
+  }
+  if (gpOn('stretch')) {
+    const ev = GP.ev.filter((e) => e[2] != null);
+    const [lo, hi] = symRange(ev.map((e) => e[2]), 10);
+    const c = gbegin('stretch', '音の間の伸び縮み(+ は直前の出来事からの間隔が、局所テンポで予想する長さより長い。100 × 対数)', lo, hi, { zero: true }), gg = c.gg;
+    gg.strokeStyle = COLOR.score; gg.lineWidth = 1.2; gg.beginPath();
+    let started = false;
+    for (const e of ev) {
+      const x = xOf(e[1]);
+      if (x < KEYW - 200 || x > c.w + 200) { started = false; continue; }
+      started ? gg.lineTo(x, c.yv(e[2])) : gg.moveTo(x, c.yv(e[2])); started = true;
+    }
+    gg.stroke();
+    gg.fillStyle = COLOR.score;
+    GP.pts.stretch = [];
+    for (const e of ev) {
+      const x = xOf(e[1]);
+      if (x < KEYW - 4 || x > c.w + 4) continue;
+      const y = c.yv(e[2]);
+      gg.beginPath(); gg.arc(x, y, 2.2, 0, 6.2832); gg.fill();
+      GP.pts.stretch.push([x, y, e[3]]);
+    }
+    gend(c);
+  }
+  if (gpOn('ic')) drawIcPanel();
+}
+function drawTempoPanel() {
+  const pts = S.data.tempo.filter((p) => p[2] != null);
+  if (!pts.length) return;
+  // 縦の範囲: 曲全体の 2〜98% の値に余裕を付ける(極端な値は端に貼り付く)
+  const vals = pts.map((p) => p[2]);
+  let lo = quantile(vals, 0.02), hi = quantile(vals, 0.98);
+  const pad = Math.max(2, (hi - lo) * 0.15); lo -= pad; hi += pad;
+  const c = gbegin('tempo', '局所テンポ(BPM。拍位置ごとの出来事の時刻に当てた曲線の傾き)', lo, hi), gg = c.gg;
+  gg.strokeStyle = COLOR.score; gg.lineWidth = 1.75; gg.lineJoin = 'round';
+  gg.beginPath();
+  let started = false;
+  for (const [, t, b] of pts) {
+    const x = xOf(t);
+    if (x < KEYW - 200 || x > c.w + 200) { started = false; continue; }
+    if (!started) { gg.moveTo(x, c.yv(b)); started = true; } else gg.lineTo(x, c.yv(b));
+  }
+  gg.stroke();
+  gend(c);
+}
+// IDyOM の IC の段: 楽譜の旋律・バス・和声(実線と丸)、T52 の演奏のリズム(破線・四角)と楽譜のリズム(点線・丸)。横位置は実際の発音の時刻
+function icSeries() {
+  const d = S.data, out = [], pi = d.perf_idyom;
+  for (const o of icOpts()) {
+    const [kind, line] = o.split(':');
+    let pts, label;
+    if (kind === 'score') {
+      pts = idyPoints(line).map((p) => { const n = S.byId.get(p[3]); return [n && n.on != null ? n.on : beatTime(p[0]), p[1]]; });
+      label = `楽譜の${IDY_JA[line]}`;
+    } else {
+      const sr = pi && pi.series[`${line}_${kind}`];
+      if (!sr) continue;
+      pts = sr.pts.map(([id, ic]) => { const n = S.byId.get(id); return n && n.on != null ? [n.on, ic] : null; }).filter(Boolean);
+      label = `${sr.label}(LTM)`;
+    }
+    pts.sort((a, b) => a[0] - b[0]);
+    out.push({ kind, line, label, pts, color: IDY_COLOR[line] || '#52514e' });
+  }
+  return out;
+}
+function drawIcPanel() {
+  const ser = icSeries(), all = ser.flatMap((s) => s.pts.map((p) => p[1]));
+  const hi = Math.max(3, Math.ceil(quantile(all, 0.99) + 0.5));
+  const c = gbegin('ic', 'IDyOM の IC(bit。予期しにくさ)', 0, hi), gg = c.gg;
+  const t0 = S.view.t0, t1 = tOf(W);
+  ser.forEach((s, i) => {
+    gg.strokeStyle = s.color; gg.fillStyle = s.color; gg.lineWidth = 1.25;
+    gg.setLineDash(s.kind === 'rhythm_perf' ? [5, 3] : s.kind === 'rhythm_score' ? [1.5, 2.5] : []);
+    gg.globalAlpha = s.kind === 'rhythm_score' ? 0.7 : 1;
+    gg.beginPath(); let started = false;
+    for (const [t, ic] of s.pts) {
+      const x = xOf(t);
+      if (x < KEYW - 200 || x > c.w + 200) { started = false; continue; }
+      started ? gg.lineTo(x, c.yv(ic)) : gg.moveTo(x, c.yv(ic)); started = true;
+    }
+    gg.stroke(); gg.setLineDash([]);
+    for (const [t, ic] of s.pts) {
+      if (t < t0 - 0.1 || t > t1 + 0.1) continue;
+      const x = xOf(t), y = c.yv(ic);
+      if (s.kind === 'rhythm_perf') gg.fillRect(x - 2, y - 2, 4, 4); else { gg.beginPath(); gg.arc(x, y, 2, 0, 6.2832); gg.fill(); }
+    }
+    gg.globalAlpha = 1;
+    gg.font = '10px "Hiragino Sans", sans-serif'; gg.textBaseline = 'top'; gg.textAlign = 'right';
+    gg.fillStyle = s.color; gg.fillText((s.kind === 'rhythm_perf' ? '▪ ' : '● ') + s.label, c.w - 6, 2 + 12 * i);
+    gg.textAlign = 'left';
+  });
+  if (!ser.length) {
+    gg.fillStyle = COLOR.text2; gg.font = '11px "Hiragino Sans", sans-serif'; gg.textBaseline = 'middle';
+    gg.fillText('出す系列を選んでください(結果のない系列は選べません)', KEYW + 12, c.h / 2);
+  }
+  gend(c);
+}
+// グラフの上の操作: ホバーで最も近い点の音を状態欄に出す、クリックで点の音を選ぶ(点がなければ再生位置を移す)
+function nearestPt(k, x, y) {
+  let best = null, bd = 8 * 8;
+  for (const p of GP.pts[k] || []) { const d = (p[0] - x) ** 2 + (p[1] - y) ** 2; if (d < bd && p[2]) { bd = d; best = p; } }
+  return best;
+}
+for (const [k, id] of Object.entries(GRAPH_IDS)) {
+  const cv = $(id);
+  cv.addEventListener('pointermove', (e) => {
+    const r = cv.getBoundingClientRect(), p = nearestPt(k, e.clientX - r.left, e.clientY - r.top);
+    if (p) status(describe({ note: null, s: p[2] }) + (p[2].stretch != null ? ` | 伸び縮み ${p[2].stretch}` : ''));
+  });
+  cv.addEventListener('click', (e) => {
+    const r = cv.getBoundingClientRect(), x = e.clientX - r.left, p = nearestPt(k, x, e.clientY - r.top);
+    if (p) { selectNote(p[2], false); return; }
+    if (x >= KEYW) { S.cursor = Math.max(0, tOf(x)); draw(); if (player.playing) player.play(S.cursor); }
+  });
+}
+for (const el of document.querySelectorAll('#graph input[data-gp], #graph-ic-opts input')) el.onchange = () => { setGraph(); resize(); };
 
 // ---- 当たり判定と、音の情報
 function hit(x, y) {
@@ -613,7 +778,7 @@ function onWheel(e, roll) {
   clampView(); draw();
 }
 canvas.addEventListener('wheel', (e) => onWheel(e, true), { passive: false });
-for (const id of ['strip', 'harm-band', 'graph-canvas']) $(id).addEventListener('wheel', (e) => onWheel(e, false), { passive: false });
+for (const id of ['strip', 'harm-band', 'idy-band', ...Object.values(GRAPH_IDS)]) $(id).addEventListener('wheel', (e) => onWheel(e, false), { passive: false });
 
 // ---- 再生(演奏 MIDI の合成音と録音。合成音の作り方は annotator と同じ)
 let actx = null, audioGain = null, synthGain = null;
@@ -774,12 +939,12 @@ async function loadPerformance() {
     history.replaceState(null, '', '?' + q);
     document.body.classList.remove('nodata');
     $('empty').hidden = true;
-    $('graph').hidden = !$('show-graph').checked;
     const sm = d.summary;
     $('summary').textContent = `${d.desc} | 楽譜 ${d.score}(${sm.n_score_notes} 音)| 演奏 ${sm.n_perf_notes} 音・余分 ${sm.extra}・抜け ${sm.missing}` +
       `・音高の誤り ${sm.pitch_errors} | 平均テンポ ${sm.mean_tempo_bpm} BPM | ずれの絶対値の中央値 ${sm.median_abs_dev_ms ?? '-'}ms`;
     setHarm();
     setIdy();
+    setGraph();
     resize();       // 帯の出し入れでロールの高さが変わる
     setStrip();
     resize();
@@ -812,7 +977,7 @@ $('show-strip').onchange = () => { setStrip(); resize(); };
 $('show-harm').onchange = () => { setHarm(); resize(); };
 $('show-idy').onchange = () => { setIdy(); resize(); };
 $('idy-stream').onchange = draw;
-$('show-graph').onchange = (e) => { $('graph').hidden = !e.target.checked || !S.data; resize(); };
+$('show-graph').onchange = () => { setGraph(); resize(); };
 $('show-pred').onchange = draw;
 $('color-by').onchange = (e) => { $('legend-dev').hidden = e.target.value !== 'dev'; $('legend-vel').hidden = e.target.value !== 'vel'; draw(); };
 window.addEventListener('keydown', (e) => {
