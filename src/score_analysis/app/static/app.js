@@ -8,12 +8,15 @@
 // 取り消し・やり直しは全体で 1 本の履歴。項目にどのタブの修正かを持ち、別のタブの修正を戻すときはそのタブに切り替えて見せる。
 // 判定の単位(T55): 和声のタブで (b') ha_direct の単位(小節・半小節・拍・切り口)とまとめ方を、全曲か範囲(小節単位)ごとに変える。
 // 範囲は和音をクリックするとその和音の小節、Shift+クリックで広げる。区間は帯の一番上の「単位」の段に出す。変更は履歴に〔和声〕で入る。
+// (d) リズムのタブ(T44): 拍節の強さ・IMA・シンコペーションの段を帯の下に出す(読むだけ)。(e) 手法のタブ(T44): 手法の一覧・作る・消す・
+// 注釈との一致。どちらも和声・句の帯は読むだけ(押すとそのタブに移る)。
 'use strict';
 const $ = (id) => document.getElementById(id);
 const S = { score: '', svgKey: '', R: null, geo: null, sel: -1, selCmp: -1, posQ: null, accuracy: null, undo: [], redo: [],
-            busy: false, tab: 'harmony', moving: null, idyom: null, range: null, anchor: null };
-const TABS = ['harmony', 'phrase', 'idyom'];
-const TAB_JA = { harmony: '和声', phrase: '句', idyom: 'IDyOM' };
+            busy: false, tab: 'harmony', moving: null, idyom: null, range: null, anchor: null, rhythm: null, me: null, meSel: null, job: null };
+const TABS = ['harmony', 'phrase', 'idyom', 'rhythm', 'methods'];
+const TAB_JA = { harmony: '和声', phrase: '句', idyom: 'IDyOM', rhythm: 'リズム', methods: '手法' };
+const RO_TABS = ['idyom', 'rhythm', 'methods'];   // 和声・句の帯を読むだけで出すタブ(押すとそのタブに移る)
 const KIND_JA = { edited: '人の修正', expert: '専門家', file: '自動の出力', auto: '自動', ha: "(b') 単位の指定", method: '手法', error: '読めない' };
 const GAP = 4, BAND_TOP = 18;
 const near = (a, b) => Math.abs(a - b) < 1e-6;
@@ -41,6 +44,8 @@ function setTab(tab, push = true) {
   $('btn-chord').textContent = tab === 'phrase' ? '♪ 句だけ' : '♪ 和音だけ';
   if (changed || !S.geo) { drawOverlay(); renderSide(); renderAccuracy(); }
   if (tab === 'idyom') loadIdyom();
+  if (tab === 'rhythm') loadRhythm();
+  if (tab === 'methods') loadMethods();
 }
 
 // ---- 楽譜の一覧と選択
@@ -66,6 +71,7 @@ async function openScore(score, sel = {}) {
   stop();
   status('楽譜の描画と分析の読み込み中…');
   S.score = score; S.sel = -1; S.selCmp = -1; S.posQ = null; S.accuracy = null; S.idyom = null; S.moving = null; S.range = null; S.anchor = null;
+  S.rhythm = null;
   clearHistory();
   try {
     const [rend] = await Promise.all([getJSON(`/api/render?score=${encodeURIComponent(score)}`), loadAnalysis(sel, false)]);
@@ -77,6 +83,8 @@ async function openScore(score, sel = {}) {
     status(`${rend.score}(${rend.path})。描画 ${rend.seconds} 秒。帯か楽譜をクリックして位置を選び、スペースで鳴らす`);
     loadAccuracy();
     if (S.tab === 'idyom') loadIdyom();
+    if (S.tab === 'rhythm') loadRhythm();
+    if (S.tab === 'methods') loadMethods();
   } catch (e) { status('開けませんでした: ' + e.message); }
 }
 
@@ -231,7 +239,8 @@ function relayout() {
 function bandRows() {
   const R = S.R, t = S.tab;
   const size = { harmony: { un: 12, ch: 17, key: 12, cad: 13, ph: 9 }, phrase: { ch: 10, key: 7, cad: 9, ph: 18 },
-                 idyom: { ch: 11, key: 7, cad: 8, ph: 9 } }[t];
+                 idyom: { ch: 11, key: 7, cad: 8, ph: 9 }, rhythm: { ch: 11, key: 7, cad: 8, ph: 9 },
+                 methods: { ch: 14, key: 9, cad: 10, ph: 9 } }[t];
   const thick = (k) => (t === 'harmony' && k !== 'ph') || (t === 'phrase' && k === 'ph');
   const main = [], cmp = [];
   let y = 0;
@@ -244,6 +253,13 @@ function bandRows() {
     y += 3;
     const h = laneHeight(shown.length, y);
     for (const st of shown) { main.push({ k: 'ic:' + st, y, h, thick: true }); y += h; }
+  }
+  // リズムのタブ(T44): 拍節の強さ・IMA・シンコペーションの段
+  const rl = t === 'rhythm' ? rhythmShown() : [];
+  if (rl.length) {
+    y += 3;
+    const h = laneHeight(rl.length, y);
+    for (const k of rl) { const hh = k === 'sync' ? Math.min(h, 16) : h; main.push({ k: 'rh:' + k, y, h: hh, thick: true }); y += hh; }
   }
   const cmpKinds = t === 'harmony' && R && R.compare_data ? ['ch', 'key', 'cad'] : t === 'phrase' && R && R.phrase.compare_data ? ['ph'] : [];
   if (cmpKinds.length) {
@@ -341,6 +357,7 @@ function drawOverlay() {
   if (rows.cmp.length && S.tab === 'phrase') phraseRow(frag, pcmp, rowOf(rows.cmp, 'ph'), 'cmp', pmain);
   unitsRow(frag, rowOf(rows.main, 'un'));
   idyomLanes(frag, rows);
+  rhythmLanes(frag, rows);
   // 選んだ範囲(判定の単位を変える範囲。和声のタブ)
   const rg = S.tab === 'harmony' && R.units && R.units.enabled ? rangeSel() : null;
   if (rg) {
@@ -352,7 +369,7 @@ function drawOverlay() {
   // 段の左の名前
   const NAME = { un: '単位', ch: '和音', key: '調', cad: '終止', ph: '句' };
   for (const s of S.geo.systems) {
-    for (const r of rows.main) if (r.h >= 9) frag.appendChild(div('rowlbl' + (r.thick ? '' : ' thin'), 0, s.band + r.y + (r.h - 9) / 2, s.left - 6, 9, NAME[r.k] || STREAM_SHORT[r.k.slice(3)] || ''));
+    for (const r of rows.main) if (r.h >= 9) frag.appendChild(div('rowlbl' + (r.thick ? '' : ' thin'), 0, s.band + r.y + (r.h - 9) / 2, s.left - 6, 9, NAME[r.k] || RH_SHORT[r.k] || STREAM_SHORT[r.k.slice(3)] || ''));
     if (rows.cmp.length) {
       const r = rows.cmp[0];
       frag.appendChild(div('rowlbl', 0, s.band + r.y + (r.h - 9) / 2, s.left - 6, 9, '比べる'));
@@ -371,7 +388,7 @@ function harmonyRows(frag, d, lane, which, other) {
   const sy = S.geo.systems;
   const row = (k) => lane.find((r) => r.k === k);
   const rc = row('ch'), rk = row('key'), rd = row('cad');
-  const ro = S.tab === 'idyom';   // IDyOM のタブ: 読むだけ(押すと和声のタブへ)
+  const ro = RO_TABS.includes(S.tab);   // IDyOM・リズム・手法のタブ: 読むだけ(押すと和声のタブへ)
   const harmMissing = d.missing.includes('調・和声');
   const oc = other && !other.missing.includes('終止') ? cadsOf(other) : null;
   let lastKey = null;
@@ -438,7 +455,7 @@ function unitsRow(frag, r) {
 function phraseRow(frag, pd, r, which, other) {
   if (!r || !pd) return;
   const sy = S.geo.systems, ph = pd.phrases, end = scoreEnd();
-  const ro = S.tab === 'idyom';
+  const ro = RO_TABS.includes(S.tab);
   const selI = S.posQ !== null ? phraseAt(ph, S.posQ) : -1;
   const thin = r.thick ? '' : (ro ? ' ro' : ' thin');
   const click = (p) => (e) => {
@@ -592,6 +609,7 @@ function renderSide(lists = true) {
   renderSelInfo();
   renderPhraseInfo();
   if (S.tab === 'idyom') renderIdyom();
+  if (S.tab === 'rhythm') renderRhythmSel();
   if (!lists) { markPhraseList(); return; }
   renderCadenceList();
   renderPhraseList();
@@ -1081,12 +1099,15 @@ async function undoRedo(redo) {
   renderHistory();
 }
 
-function askChoice(msg, detail, okLabel) {
+// altLabel を渡すと 3 つ目の選び('alt' を返す。手法を作り直すときの「人が直したものは飛ばす」など)
+function askChoice(msg, detail, okLabel, altLabel = '') {
   return new Promise((resolve) => {
     const dlg = $('confirm');
     $('confirm-msg').textContent = msg; $('confirm-detail').textContent = detail || ''; $('confirm-ok').textContent = okLabel;
+    $('confirm-alt').hidden = !altLabel; $('confirm-alt').textContent = altLabel;
     const done = (v) => { dlg.close(); resolve(v); };
     $('confirm-ok').onclick = () => done(true);
+    $('confirm-alt').onclick = () => done('alt');
     $('confirm-cancel').onclick = () => done(false);
     dlg.oncancel = (e) => { e.preventDefault(); done(false); };
     dlg.showModal();
@@ -1238,6 +1259,7 @@ function icColor(t) {
 function applyNoteColors() {
   for (const el of coloredNotes) { el.style.color = ''; el.style.fill = ''; el.style.stroke = ''; }
   coloredNotes = [];
+  if (S.tab === 'rhythm') { rhythmNoteColors(); return; }
   const I = S.idyom;
   if (S.tab !== 'idyom' || !I || !I.colorBy || !I.streams || !I.streams[I.colorBy] || I.streams[I.colorBy].error) return;
   const st = I.streams[I.colorBy], vals = Object.values(st.notes).sort((a, b) => a - b);
@@ -1383,6 +1405,405 @@ function renderIdyom() {
   renderIdyomMeta();
 }
 
+// ---- リズムのタブ(T44)
+// 拍節の強さ(拍子記号の格子)・IMA(Volk 2008 の metric weight と spectral weight)・シンコペーション(LHL 型、声部ごと)を
+// 帯の下の段に出す。音符をシンコペーション・IMA などで色分けできる。読むだけ(score_analysis/rhythm.py、GET /api/rhythm)
+const RH_SHORT = { 'rh:metric': '拍節', 'rh:ima': 'IMA', 'rh:sync': 'シンコ' };
+const RH_COLOR = { metric: '#52514e', grid: '#cfcdc6', ima: '#d9541f', spec: '#8a5cd6', sync: '#e34948' };
+
+async function loadRhythm() {
+  if (!S.score) { $('rh-stats').textContent = '楽譜を選んでください。'; return; }
+  if (S.rhythm && S.rhythm.score === S.score) { if (S.tab === 'rhythm') { drawOverlay(); renderRhythm(); } return; }
+  const score = S.score;
+  $('rh-stats').textContent = '計算中…';
+  try {
+    const r = await getJSON(`/api/rhythm?score=${encodeURIComponent(score)}`);
+    if (score !== S.score) return;
+    S.rhythm = { ...r, score };
+  } catch (e) { S.rhythm = { score, error: e.message }; }
+  if (S.tab === 'rhythm') { drawOverlay(); renderRhythm(); }
+}
+
+function rhythmShown() {
+  const R = S.rhythm;
+  if (!R || R.error) return [];
+  return ['metric', 'ima', 'sync'].filter((k) => $('rh-' + k).checked && (k !== 'ima' || R.stats.ima_max));
+}
+const rhLevel = (k) => (S.rhythm && S.rhythm.level_ja[k]) || k;
+
+function rhythmLanes(frag, rows) {
+  const R = S.rhythm;
+  if (S.tab !== 'rhythm' || !R || R.error) return;
+  const maxW = Math.max(1, ...R.grid.map((g) => g[1]), ...R.onsets.map((o) => o.w));
+  for (const r of rows.main) {
+    if (!r.k.startsWith('rh:')) continue;
+    const kind = r.k.slice(3), h = r.h;
+    S.geo.systems.forEach((s, si) => {
+      const ms = S.geo.ms.filter((m) => m.sys === si);
+      if (!ms.length) return;
+      const q0 = ms[0].q0, q1 = ms[ms.length - 1].q1, w = s.right - s.left;
+      const inSys = (q) => q >= q0 - 1e-6 && q < q1 - 1e-6;
+      const X = (q) => (q >= q1 - 1e-6 ? w : qx(q).x - s.left);
+      const box = div('rhl', s.left, s.band + r.y, w, h);
+      const svg = document.createElementNS(NS, 'svg');
+      svg.setAttribute('width', w); svg.setAttribute('height', h);
+      const add = (tag, attrs, parent = svg) => {
+        const el = document.createElementNS(NS, tag);
+        for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+        parent.appendChild(el);
+        return el;
+      };
+      const tip = (el, text) => { add('title', {}, el).textContent = text; };
+      add('rect', { x: 0, y: 0, width: w, height: h, fill: '#fafaf8', stroke: '#e6e5df', 'stroke-width': 1 });
+      const Y = (v) => h - 1.5 - Math.max(0, Math.min(1, v)) * (h - 4);
+      if (kind === 'metric') {
+        for (const [q, wt] of R.grid) if (inSys(q)) add('line', { x1: X(q), x2: X(q), y1: h - 1, y2: Y(wt / maxW), stroke: RH_COLOR.grid, 'stroke-width': 1 });
+        for (const o of R.onsets) {
+          if (!inSys(o.q)) continue;
+          const x = X(o.q);
+          const l = add('line', { x1: x, x2: x, y1: h - 1, y2: Y(o.w / maxW), stroke: RH_COLOR.metric, 'stroke-width': 2, class: 'hit' });
+          tip(l, `${posText(o.q)}: 拍節の強さ ${o.w}(${rhLevel(o.level)})`);
+          l.addEventListener('click', (ev) => { ev.stopPropagation(); selectPos(o.q); });
+        }
+      } else if (kind === 'ima') {
+        const pts = R.spectral.filter((p) => inSys(p[0])).map((p) => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(' ');
+        if (pts) add('polyline', { points: pts, fill: 'none', stroke: RH_COLOR.spec, 'stroke-opacity': .55, 'stroke-width': 1 });
+        for (const o of R.onsets) {
+          if (!inSys(o.q) || o.ima === null) continue;
+          const x = X(o.q);
+          add('line', { x1: x, x2: x, y1: h - 1, y2: Y(o.ima), stroke: RH_COLOR.ima, 'stroke-opacity': .5, 'stroke-width': 1.5 });
+          const c = add('circle', { cx: x, cy: Y(o.ima), r: 2.2, fill: RH_COLOR.ima, class: 'hit' });
+          tip(c, `${posText(o.q)}: IMA ${o.ima_w}(${o.ima.toFixed(2)})・spectral ${o.sw}・順位の差 ${o.rank_diff >= 0 ? '+' : ''}${o.rank_diff.toFixed(2)}`);
+          c.addEventListener('click', (ev) => { ev.stopPropagation(); selectPos(o.q); });
+        }
+      } else if (kind === 'sync') {
+        const seen = new Set();
+        for (const [q, to, st] of R.syncopations) {
+          const key = `${q}|${to}|${st}`;
+          if (seen.has(key) || !(inSys(q) || (q < q0 && to > q0))) continue;
+          seen.add(key);
+          const xa = q < q0 ? 0 : X(q), xb = X(Math.min(to, q1)), y = h / 2;
+          const g = add('g', { class: 'hit' });
+          add('line', { x1: xa, x2: xb, y1: y, y2: y, stroke: RH_COLOR.sync, 'stroke-width': 2, 'stroke-opacity': .7 }, g);
+          if (to < q1 - 1e-6) add('line', { x1: xb, x2: xb, y1: 2, y2: h - 2, stroke: RH_COLOR.sync, 'stroke-width': 1.5 }, g);
+          if (inSys(q)) {
+            add('circle', { cx: xa, cy: y, r: 3, fill: RH_COLOR.sync }, g);
+            if (h >= 12) add('text', { x: xa + 4, y: y - 2, 'font-size': 8, fill: RH_COLOR.sync }, g).textContent = st;
+          }
+          tip(g, `${posText(q)} から ${posText(to)} を越える: 強さ ${st}`);
+          g.addEventListener('click', (ev) => { ev.stopPropagation(); selectPos(q); });
+        }
+      }
+      if (S.posQ !== null && inSys(S.posQ)) {
+        const x = X(S.posQ);
+        add('line', { x1: x, x2: x, y1: 0, y2: h, stroke: '#0b0b0b', 'stroke-width': 1, 'stroke-opacity': .7 });
+      }
+      box.appendChild(svg);
+      frag.appendChild(box);
+    });
+  }
+}
+
+function rhythmNoteColors() {
+  const R = S.rhythm, mode = $('rh-color').value;
+  if (!R || R.error || !mode) return;
+  const maxW = Math.max(1, ...R.onsets.map((o) => o.w));
+  for (const [id, v] of Object.entries(R.notes)) {
+    const [w, sy, ima, diff] = v;
+    let c = null;
+    if (mode === 'sync') c = sy > 0 ? RH_COLOR.sync : null;
+    else if (mode === 'ima') c = ima === null ? null : icColor(ima);
+    else if (mode === 'diff') c = diff === null ? null : icColor(0.5 + diff);
+    else if (mode === 'metric') c = icColor(w / maxW);
+    if (!c) continue;
+    const el = document.getElementById('n-' + id);
+    if (!el) continue;
+    el.style.color = c; el.style.fill = c; el.style.stroke = c;
+    coloredNotes.push(el);
+  }
+}
+
+const fmt2 = (x) => (x === null || x === undefined ? '-' : (+x).toFixed(2));
+function renderRhythm() {
+  const R = S.rhythm;
+  if (!R) { $('rh-stats').textContent = '読み込み中…'; return; }
+  if (R.error) { $('rh-stats').textContent = '求められませんでした: ' + R.error; $('rh-levels').textContent = '-'; $('rh-sync-list').innerHTML = ''; return; }
+  const st = R.stats;
+  const strength = Object.entries(st.sync_strength).map(([k, n]) => `強さ ${k}: ${n}`).join('、');
+  $('rh-head').textContent = `(拍節の格子 ${R.grid.length} 点)`;
+  $('rh-stats').innerHTML = '<table>' +
+    `<tr><th>音符 / 発音の位置</th><td>${st.n_notes} / ${st.n_onsets}</td></tr>` +
+    `<tr><th>シンコペーションの音</th><td>${st.n_sync_notes}(${st.n_notes ? (100 * st.n_sync_notes / st.n_notes).toFixed(1) : 0}%)</td></tr>` +
+    (strength ? `<tr><th></th><td class="small">${esc(strength)}</td></tr>` : '') +
+    (st.ima_skipped ? `<tr><th>IMA</th><td class="small">${esc(st.ima_skipped)}</td></tr>`
+      : `<tr><th>IMA の格子 / 局所の拍節</th><td>${st.ima_grid ?? '-'}(${R.grid_unit ?? '-'} 拍)/ ${st.local_meters ?? '-'}</td></tr>` +
+        `<tr><th>拍節の強さと IMA の相関</th><td>${fmt2(st.corr_pearson)}(順位 ${fmt2(st.corr_spearman)})</td></tr>` +
+        `<tr><th>拍節の強さと spectral の相関</th><td>${fmt2(st.corr_spectral)}</td></tr>`) +
+    '</table><div class="muted small">IMA は W<sub>' + st.ima_l + ',' + st.ima_p + '</sub>(Volk 2008)。相関は発音の位置ごと。IMA の重みがすべて同じ(等間隔だけの曲)なら相関は出ない。</div>';
+  $('rh-levels').innerHTML = '<table><tr><th>段</th><th>位置</th><th>IMA の平均</th><th>シンコペーション</th></tr>' +
+    st.by_level.map((l) => `<tr><th>${esc(l.name)}</th><td>${l.n}</td><td>${fmt2(l.ima)}</td><td>${l.sync}</td></tr>`).join('') +
+    '</table><div class="muted small">IMA は曲の最大で割った 0〜1。シンコペーションはその段で始まる音のある位置の数。</div>';
+  const byQ = new Map();
+  for (const [q, to, s] of R.syncopations) {
+    const k = `${q}|${to}`;
+    const o = byQ.get(k) || { q, to, s: 0, n: 0 };
+    o.s = Math.max(o.s, s); o.n++;
+    byQ.set(k, o);
+  }
+  const items = [...byQ.values()];
+  $('rh-sync-count').textContent = `(${items.length} か所)`;
+  const ol = $('rh-sync-list');
+  ol.innerHTML = '';
+  for (const it of items) {
+    const li = document.createElement('li');
+    li.textContent = `${posText(it.q)} → ${posText(it.to)} 強さ ${it.s}(${it.n} 音)`;
+    li.onclick = () => selectPos(it.q, true);
+    ol.appendChild(li);
+  }
+  renderRhythmSel();
+}
+
+function renderRhythmSel() {
+  const R = S.rhythm, box = $('rh-sel');
+  if (!R || R.error || S.posQ === null) { box.textContent = '帯か楽譜を押すと位置を選べます。'; return; }
+  let o = null;
+  for (const x of R.onsets) if (x.q <= S.posQ + 1e-6) o = x;
+  if (!o) { box.textContent = posText(S.posQ); return; }
+  const here = near(o.q, S.posQ);
+  const syn = R.syncopations.filter((s) => near(s[0], o.q));
+  box.innerHTML = '<table>' +
+    `<tr><th>位置</th><td>${esc(posText(S.posQ))}${here ? '' : `(直前の発音 ${esc(posText(o.q))})`}</td></tr>` +
+    `<tr><th>拍節の強さ</th><td>${o.w}(${esc(rhLevel(o.level))})</td></tr>` +
+    `<tr><th>IMA</th><td>${o.ima_w ?? '-'}(${fmt2(o.ima)})・spectral ${o.sw ?? '-'}</td></tr>` +
+    `<tr><th>順位の差</th><td>${o.rank_diff === null ? '-' : (o.rank_diff >= 0 ? '+' : '') + o.rank_diff.toFixed(2)}<span class="muted small">(IMA の順位 − 拍節の順位)</span></td></tr>` +
+    `<tr><th>音</th><td>${o.ids.length}</td></tr>` +
+    (syn.length ? `<tr><th>シンコペーション</th><td>${syn.map((s) => `${esc(s[3])}: ${esc(posText(s[1]))} を越える(強さ ${s[2]})`).join('<br>')}</td></tr>` : '') +
+    '</table>';
+}
+
+// ---- 手法のタブ(T44)
+// 手法の一覧(GET /api/methods)・作る(POST /api/methods/run。別のスレッドの処理を GET /api/job で見る)・消す(POST /api/methods/delete)。
+// 人が直した結果を作り直す・消すときは確かめる(409。上書きは .bak、作り直すときは「飛ばす」も選べる)。注釈との一致は全楽譜の処理
+async function loadMethods() {
+  try {
+    const r = await getJSON('/api/methods' + (S.score ? `?score=${encodeURIComponent(S.score)}` : ''));
+    S.me = r;
+    if (!S.meSel || !r.methods.some((m) => m.name === S.meSel)) S.meSel = r.methods.length ? r.methods[0].name : null;
+    if (!$('me-unit').options.length) {
+      const ja = { measure: '小節', half: '半小節', beat: '拍', slice: '切り口', prob: '確率の和', vote: '多数決', pool: 'まとめて判定',
+                   none: '除く(既定)', carry: '前を引き継ぐ', keep: '含める(T53)' };
+      const opts = (xs, def) => xs.map((x) => `<option value="${x}" ${x === def ? 'selected' : ''}>${ja[x] || x}</option>`).join('');
+      $('me-unit').innerHTML = opts(r.ha.units, 'measure'); $('me-how').innerHTML = opts(r.ha.hows, 'prob');
+      $('me-single').innerHTML = opts(r.ha.singles, 'none').replace('value="pool">まとめて判定', 'value="pool">まとめて判定(1 音)');
+    }
+    if (r.job && (!S.job || S.job.id !== r.job.id || S.job.state !== 'running')) { S.job = r.job; pollJob(); }
+  } catch (e) { $('methods-pane').textContent = '手法の一覧を読めませんでした: ' + e.message; return; }
+  renderMethods();
+}
+
+const est = (m, k) => (m.estimates.includes(k) ? '○' : '<span class="no">-</span>');
+function renderMethods() {
+  const M = S.me;
+  if (!M) return;
+  const cur = { '': '<span class="no">なし</span>', auto: 'あり', edited: '<span class="ed">人が直した</span>' };
+  $('methods-pane').innerHTML = `<table><tr><th>手法</th><th>系統</th><th>調・和声</th><th>終止</th><th>句</th>` +
+    `<th>この楽譜${M.score ? '' : '(未選択)'}</th><th>全楽譜(${M.n_scores})</th><th>作った日時</th><th>説明</th></tr>` +
+    M.methods.map((m) => `<tr class="m${m.name === S.meSel ? ' on' : ''}" data-m="${esc(m.name)}">` +
+      `<td><b>${esc(m.name)}</b>${m.runnable ? '' : ' <span class="cant" title="' + esc(m.reason) + '">(コマンドで)</span>'}</td>` +
+      `<td>${esc(m.family)}</td><td>${est(m, '調・和声')}</td><td>${est(m, '終止')}</td><td>${est(m, '句')}</td>` +
+      `<td>${M.score ? cur[m.current] : '-'}</td>` +
+      `<td>${m.have ? m.have : '<span class="no">0</span>'}${m.edited ? ` <span class="ed">(人が直した ${m.edited})</span>` : ''}` +
+      `${m.files > m.have ? ` <span class="muted">+ほか ${m.files - m.have}</span>` : ''}</td>` +
+      `<td>${esc(m.created_text) || '<span class="no">-</span>'}</td><td class="note">${esc(m.note)}</td></tr>`).join('') +
+    `</table><div class="muted small" style="padding:4px 8px">置き場所: ${esc(M.methods_dir)}。「この楽譜」「全楽譜」は結果のファイルの有無(全楽譜は PEDB の楽譜のファイル名の数)。` +
+    '推定は 人の修正 &gt; 専門家 &gt; 自動 &gt; 手法 の順で、手法の結果を元に直すのは和声・句のタブ。</div>';
+  for (const tr of $('methods-pane').querySelectorAll('tr.m')) tr.onclick = () => { S.meSel = tr.dataset.m; renderMethods(); };
+  renderMethodSide();
+}
+
+const jobRunning = () => !!(S.job && S.job.state === 'running');
+function renderMethodSide() {
+  const M = S.me, m = M && M.methods.find((x) => x.name === S.meSel);
+  const busy = jobRunning();
+  if (!m) { $('me-info').textContent = '左の表で手法を選んでください。'; }
+  else {
+    $('me-info').innerHTML = `<b>${esc(m.name)}</b> <span class="badge">${esc(m.family)}</span>` +
+      `<div class="small">${esc(m.note)}</div>` +
+      `<div class="small muted">推定するもの: ${m.estimates.map(esc).join('・') || '-'}</div>` +
+      (m.header_note ? `<div class="small muted">結果の頭の記録: ${esc(m.header_note)}</div>` : '') +
+      (m.runnable ? '' : `<div class="small cant">アプリからは作れません: ${esc(m.reason)}</div>`);
+  }
+  const can = m && m.runnable && !busy;
+  $('me-run').disabled = !can || !S.score;
+  $('me-run-all').disabled = !can || !M.n_scores;
+  $('me-del').disabled = !m || busy || !S.score || !m.current;
+  $('me-del-all').disabled = !m || busy || !m.files;
+  $('me-show').disabled = !m || !m.current || !m.estimates.includes('調・和声');
+  $('me-pshow').disabled = !m || !m.current || !m.estimates.includes('句');
+  $('me-run').textContent = m && m.current ? 'この楽譜で作り直す' : 'この楽譜で作る';
+  const haOk = M && M.methods.some((x) => x.name === 'ha_direct' && x.runnable);
+  $('me-ha-run').disabled = !haOk || busy || !S.score;
+  $('me-ha-run-all').disabled = !haOk || busy || !M.n_scores;
+  const ha = M && M.methods.find((x) => x.name === 'ha_direct');
+  $('me-ha-msg').textContent = ha && !ha.runnable ? ha.reason : '';
+  $('me-acc').disabled = busy || !(M && M.accuracy);
+  if (M && !M.accuracy) $('me-acc-table').textContent = '精度の計算(compare_methods)が使えません(scripts/score/analysis_app.py から起動すると使えます)。';
+  renderHaName();
+  renderJob();
+}
+
+function haSel() { return { unit: $('me-unit').value, how: $('me-how').value, single: $('me-single').value }; }
+function haName(h) {   // score_analysis/methods.ha_name と同じ
+  const p = ['ha_direct'];
+  if (h.unit !== 'measure') p.push(h.unit);
+  if (h.how !== 'prob' && h.unit !== 'slice') p.push(h.how);
+  if (h.single !== 'none') p.push(h.single + '1');
+  return p.join('-');
+}
+function renderHaName() {
+  if (!$('me-unit').options.length) return;
+  $('me-how').disabled = $('me-unit').value === 'slice';
+  $('me-haname').textContent = haName(haSel());
+}
+
+function postJSON(url, body) {
+  return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+}
+
+async function runMethod(body) {
+  const msg = body.ha ? $('me-ha-msg') : $('me-msg');
+  msg.textContent = '';
+  const name = body.method || haName(body.ha);
+  body = { ...body, score: S.score };
+  try {
+    let res = await postJSON('/api/methods/run', body);
+    if (res.status === 409) {
+      const info = await res.json();
+      const go = await askChoice(info.error, (info.edited || []).join('\n'), '上書きする(前のものは .bak に)', '人が直したものは飛ばす');
+      if (!go) { status(`${name}: 作りませんでした。`); return; }
+      res = await postJSON('/api/methods/run', { ...body, ...(go === 'alt' ? { skip_edited: true } : { overwrite: true }) });
+    }
+    const j = await res.json();
+    if (!res.ok) throw new Error(j.error || res.statusText);
+    S.job = j;
+    if (body.ha) S.meSel = name;
+    status(`${j.label}: 始めました。`);
+    renderMethodSide();
+    pollJob();
+  } catch (e) { msg.textContent = e.message; status('作れませんでした: ' + e.message); }
+}
+
+async function deleteMethod(scope) {
+  const M = S.me, m = M && M.methods.find((x) => x.name === S.meSel);
+  if (!m) return;
+  const what = scope === 'all' ? `全楽譜の結果(${m.files} 個)` : `この楽譜(${M.score})の結果`;
+  if (!(await askChoice(`${m.name} の${what}を消しますか`, `${M.methods_dir}/${m.name}/`, '消す'))) return;
+  const body = { method: m.name, scope, score: S.score };
+  try {
+    let res = await postJSON('/api/methods/delete', body);
+    if (res.status === 409) {
+      const info = await res.json();
+      if (!(await askChoice(info.error, (info.edited || []).join('\n'), '消す(人が直したものは .bak に残す)'))) { status('消しませんでした。'); return; }
+      res = await postJSON('/api/methods/delete', { ...body, confirm: true });
+    }
+    const j = await res.json();
+    if (!res.ok) throw new Error(j.error || res.statusText);
+    status(`${m.name}: ${j.deleted} 個の結果を消しました` + (j.backed_up.length ? `(人が直した ${j.backed_up.length} 個は .bak に)` : '') + '。');
+    await afterMethodsChanged();
+  } catch (e) { $('me-msg').textContent = e.message; status('消せませんでした: ' + e.message); }
+}
+
+// 手法の結果が変わったら、一覧と推定の選び(和声・句のタブ)を読み直す。表示していた手法の結果がなくなれば、その推定は先頭に戻る
+async function afterMethodsChanged() {
+  await loadMethods();
+  if (S.score && S.R) {
+    const R = S.R, ids = new Set();
+    try {
+      const r = await getJSON(`/api/analysis?score=${encodeURIComponent(S.score)}`);
+      for (const s of r.sources) ids.add(s.id);
+    } catch (e) { return; }
+    const keep = (x) => (x && ids.has(x) ? x : '');
+    await loadAnalysis({ source: keep(R.source), compare: keep(R.compare), psource: keep(R.phrase.source), pcompare: keep(R.phrase.compare) })
+      .then(() => relayout()).catch(() => {});
+  }
+}
+
+function showMethod(tab) {
+  const m = S.meSel;
+  if (!m || !S.R) return;
+  const id = 'method:' + m;
+  const sel = tab === 'phrase' ? { psource: id, pcompare: S.R.phrase.compare === id ? '' : S.R.phrase.compare }
+    : { source: id, compare: S.R.compare === id ? '' : S.R.compare };
+  setTab(tab);
+  reload(sel);
+}
+
+let jobTimer = null;
+async function pollJob() {
+  clearTimeout(jobTimer);
+  const J = S.job;
+  if (!J) return;
+  try {
+    const j = await getJSON(`/api/job?id=${encodeURIComponent(J.id)}`);
+    S.job = j;
+  } catch (e) { S.job = { ...J, state: 'error', message: e.message }; }
+  renderJob();
+  if (S.job.state === 'running') { jobTimer = setTimeout(pollJob, 400); return; }
+  const j = S.job;
+  status(`${j.label}: ${j.state === 'done' ? '終わりました' : j.state === 'stopped' ? '止めました' : '失敗しました'}(${j.seconds} 秒)。${j.message}`);
+  if (j.kind === 'run') await afterMethodsChanged();
+  else if (j.kind === 'accuracy' && j.result) { S.acc = j.result; renderAccTable(); renderMethodSide(); }
+  else renderMethodSide();
+}
+
+function renderJob() {
+  const j = S.job, box = $('me-job');
+  if (!j) { box.textContent = '動いている処理はありません。'; return; }
+  const pct = j.total ? Math.round(100 * j.done / j.total) : 0;
+  const stateJa = { running: '動いています', done: '終わりました', stopped: '止めました', error: '失敗しました' }[j.state] || j.state;
+  box.className = 'box';
+  box.innerHTML = `<div><b>${esc(j.label)}</b> <span class="muted">${stateJa}(${j.seconds} 秒)</span></div>` +
+    `<div class="bar"><i style="width:${j.state === 'running' ? pct : 100}%"></i></div>` +
+    `<div class="small muted">${j.done}/${j.total}${j.current ? ' ・ ' + esc(j.current) : ''}</div>` +
+    (j.message ? `<div class="small">${esc(j.message)}</div>` : '') +
+    (j.log && j.log.length ? `<div class="log">${j.log.map(esc).join('<br>')}</div>` : '') +
+    (j.state === 'running' ? '<div class="row"><button id="me-stop" title="今の楽譜が終わったら止める">止める</button></div>' : '');
+  const b = $('me-stop');
+  if (b) b.onclick = async () => { b.disabled = true; await postJSON('/api/job/stop', { id: j.id }).catch(() => {}); };
+}
+
+async function startAccuracy() {
+  try {
+    const res = await postJSON('/api/methods/accuracy', {});
+    const j = await res.json();
+    if (!res.ok) throw new Error(j.error || res.statusText);
+    S.job = j;
+    $('me-acc-table').textContent = '計算中…';
+    renderMethodSide();
+    pollJob();
+  } catch (e) { $('me-acc-table').textContent = '計算できませんでした: ' + e.message; }
+}
+
+function renderAccTable() {
+  const A = S.acc, sel = $('me-acc-scope');
+  if (!A) return;
+  const scopes = ['TEST 合計', 'DEV 合計', ...A.pieces.map((p) => p.piece)];
+  if (sel.hidden || sel.options.length !== scopes.length) {
+    const keep = sel.value;
+    sel.innerHTML = scopes.map((s) => `<option value="${esc(s)}">${esc(s)}${A.pieces.some((p) => p.piece === s && p.dev) ? '(DEV)' : ''}</option>`).join('');
+    sel.value = scopes.includes(keep) ? keep : scopes[0];
+    sel.hidden = false;
+  }
+  const rows = A.rows.filter((r) => r.scope === sel.value);
+  if (!rows.length) { $('me-acc-table').textContent = '比べられる結果がありません(注釈のある楽譜で手法の結果を作ると出ます)。'; return; }
+  $('me-acc-table').className = 'accuracy small-table';
+  $('me-acc-table').innerHTML = `<table><tr><th>手法</th>${A.head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr>` +
+    rows.map((r) => `<tr class="${r.method === S.meSel ? 'cur' : ''}"><td>${esc(r.method)}${r.complete === false ? ' <span class="muted">(結果のない曲がある)</span>' : ''}</td>` +
+      r.cells.map((c) => `<td>${esc(c)}</td>`).join('') + '</tr>').join('') + '</table>' +
+    `<div class="muted small">注釈のある ${A.pieces.length} 曲(DEV: ${A.pieces.filter((p) => p.dev).map((p) => esc(p.piece)).join('・') || '-'})。` +
+    'compare_methods.py と同じ数え方。TEST の数字を見て手法を調整しないこと(docs/development/evaluation_policy.md)。</div>';
+}
+
 // ---- 鳴らす(合成音。四分音符の位置をテンポで秒にする)
 let actx = null, master = null;
 function ensureAudio() {
@@ -1518,6 +1939,18 @@ $('compare-sel').onchange = (e) => reload({ compare: e.target.value });
 $('psource-sel').onchange = (e) => reload({ psource: e.target.value, pcompare: S.R.phrase.compare === e.target.value ? '' : S.R.phrase.compare });
 $('pcompare-sel').onchange = (e) => reload({ pcompare: e.target.value });
 $('show-melody').onchange = () => drawMelody();
+for (const id of ['rh-metric', 'rh-ima', 'rh-sync', 'rh-color']) $(id).onchange = () => { drawOverlay(); };
+$('me-run').onclick = () => runMethod({ method: S.meSel, scope: 'score' });
+$('me-run-all').onclick = () => runMethod({ method: S.meSel, scope: 'all' });
+$('me-del').onclick = () => deleteMethod('score');
+$('me-del-all').onclick = () => deleteMethod('all');
+$('me-show').onclick = () => showMethod('harmony');
+$('me-pshow').onclick = () => showMethod('phrase');
+for (const id of ['me-unit', 'me-how', 'me-single']) $(id).onchange = () => renderHaName();
+$('me-ha-run').onclick = () => runMethod({ ha: haSel(), scope: 'score' });
+$('me-ha-run-all').onclick = () => runMethod({ ha: haSel(), scope: 'all' });
+$('me-acc').onclick = startAccuracy;
+$('me-acc-scope').onchange = renderAccTable;
 for (const b of document.querySelectorAll('#tabbar .tab')) b.onclick = () => setTab(b.dataset.tab);
 window.addEventListener('hashchange', () => setTab(tabFromHash(), false));
 $('btn-play').onclick = playFromSel;

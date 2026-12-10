@@ -8,6 +8,7 @@
         起動するとブラウザで http://127.0.0.1:8767/ を開く(--no-open で開かない)
         推定は 分析の TSV(<analysis>/<楽譜名>.harmony.tsv)・専門家の注釈・自動分析・手法ごとの結果(<methods>/<手法>/)
         注釈のある曲では、推定ごとの精度を compare_methods.py と同じ数え方で表にする
+        手法のタブ(T44)では手法の一覧・作る・消すと、全楽譜の注釈との一致(compare_methods と同じ数え方)。リズムのタブ(T44)は読むだけ
 依存: verovio(ページの楽譜の描画)
 """
 import argparse
@@ -36,6 +37,43 @@ def evaluate(xml, info, items):
                 dev=info['piece'] in compare_methods.DEV)
 
 
+def summarize(entries, names):
+    """手法のタブ(T44): 注釈のある曲ごとに手法の結果を注釈と比べ、曲ごとと DEV・TEST の合計の表にする(compare_methods.main と同じ数え方)。
+    entries: [{xml, info, items: [{id, label, h, missing}]}]、names: 手法の名前(結果のフォルダ)。同じ曲の楽譜が複数あれば 1 つにする"""
+    # 同じ曲の楽譜が PEDB に複数あれば(奏者ごとの版など)、compare_methods.PIECES の楽譜を使う(compare_methods と同じ曲の数え方)
+    pick = {}
+    for e in entries:
+        piece = e['info']['piece']
+        want = compare_methods.PIECES.get(piece, ('',))[0]
+        if piece not in pick or (want and e['xml'].replace(os.sep, '/').endswith(want)):
+            pick[piece] = e
+    order = list(compare_methods.PIECES)
+    entries = sorted(pick.values(), key=lambda e: order.index(e['info']['piece']) if e['info']['piece'] in order else len(order))
+    res, pieces = {}, []
+    for e in entries:
+        info = e['info']
+        tpqn, notes, measures = analysis.read_score(e['xml'])
+        ref, gold_ph = expert.load_dcml(info['path'], measures, tpqn, expert.barmap_for(info, measures))
+        pieces.append(dict(piece=info['piece'], title=info['title'], dev=info['piece'] in compare_methods.DEV))
+        for it in e['items']:
+            r = compare_methods.evaluate(it['h'], tpqn, list(notes.values()), measures, ref, gold_ph)
+            if '終止' in it['missing']:
+                r['cad'] = None
+            res[it['label'], info['piece']] = r
+    rows = []
+    for m in names:
+        if not any((m, p['piece']) in res for p in pieces):
+            continue
+        for p in pieces:
+            rows.append(dict(method=m, scope=p['piece'], cells=compare_methods.row(m, p['piece'], res.get((m, p['piece'])))[2:]))
+        for part, dev in (('DEV 合計', True), ('TEST 合計', False)):
+            rs = [res.get((m, p['piece'])) for p in pieces if p['dev'] == dev]
+            ok = rs and all(r is not None for r in rs)
+            rows.append(dict(method=m, scope=part, complete=bool(ok),
+                             cells=compare_methods.row(m, part, compare_methods.total(rs) if ok else None)[2:]))
+    return dict(head=compare_methods.HEAD[2:], pieces=pieces, rows=rows)
+
+
 ap = argparse.ArgumentParser()
 ap.add_argument('--port', type=int, default=8767)
 ap.add_argument('--host', default='127.0.0.1')
@@ -53,4 +91,5 @@ a = ap.parse_args()
 if not os.path.isdir(a.dir):
     ap.error(f'--dir のフォルダがありません: {a.dir}')
 server.serve(a.port, a.host, not a.no_open, a.browser, data=a.data, dir=a.dir, analysis_dir=a.analysis,
-             methods_dir=a.methods, expert_dir=a.expert, evaluate=evaluate, idyom_dir=a.idyom, chord_model=a.chord_model)
+             methods_dir=a.methods, expert_dir=a.expert, evaluate=evaluate, idyom_dir=a.idyom, chord_model=a.chord_model,
+             summarize=summarize)

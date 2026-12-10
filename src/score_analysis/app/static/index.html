@@ -28,6 +28,8 @@
     <button class="tab" data-tab="harmony" role="tab" title="和音・調・機能・終止(#harmony)">和声</button>
     <button class="tab" data-tab="phrase" role="tab" title="句の頭・旋律の線(#phrase)">句</button>
     <button class="tab" data-tab="idyom" role="tab" title="IDyOM の解析(#idyom)。旋律・バス・和声の IC とエントロピー">IDyOM</button>
+    <button class="tab" data-tab="rhythm" role="tab" title="リズムの情報(#rhythm)。拍節の強さ・IMA・シンコペーション。読むだけ">リズム</button>
+    <button class="tab" data-tab="methods" role="tab" title="手法の管理(#methods)。手法ごとの結果を作る・消す、注釈との一致">手法</button>
   </div>
   <div class="tabctl" data-for="harmony">
     <label>表示 <select id="source-sel"></select></label>
@@ -43,10 +45,21 @@
   <div class="tabctl" data-for="idyom">
     <span class="muted">和声・句の帯は読むだけ(押すとそのタブに移る)。線の段は IC(点を押すとその位置を選ぶ)</span>
   </div>
+  <div class="tabctl" data-for="rhythm">
+    <label title="拍子記号からの拍節の格子の重み(灰色の目盛りは拍の分割までの格子)"><input id="rh-metric" type="checkbox" checked>拍節の強さ</label>
+    <label title="内的拍節分析の metric weight(発音の棒)と spectral weight(線)"><input id="rh-ima" type="checkbox" checked>IMA</label>
+    <label title="シンコペーションの音(始まりから越えた強い位置まで)"><input id="rh-sync" type="checkbox" checked>シンコペーション</label>
+    <label>音符の色 <select id="rh-color"><option value="">しない</option><option value="sync" selected>シンコペーション</option>
+      <option value="ima">IMA の重み</option><option value="diff">IMA と拍節の順位の差</option><option value="metric">拍節の強さ</option></select></label>
+  </div>
+  <div class="tabctl" data-for="methods">
+    <span class="muted">手法ごとの結果(methods/&lt;手法&gt;/)を作る・消す。帯は今の和声・句の推定で読むだけ</span>
+  </div>
 </nav>
 <main>
   <section class="pane">
     <div id="diff-summary"></div>
+    <div id="methods-pane" class="mpane"></div>
     <div class="sheet" id="sheet"><div id="svg"></div><div id="overlay"></div></div>
   </section>
   <aside>
@@ -142,6 +155,65 @@
       <h2>設定・学習データ</h2>
       <div id="idyom-meta" class="box muted">-</div>
     </div>
+    <!-- (d) リズムのタブ(T44) -->
+    <div class="side" data-for="rhythm">
+      <h2>選んだ位置(読むだけ)</h2>
+      <div id="rh-sel" class="box muted">帯か楽譜を押すと位置を選べます。</div>
+      <h2>まとめ <span id="rh-head" class="muted"></span></h2>
+      <div id="rh-stats" class="box muted accuracy">-</div>
+      <h2>拍節の段ごと</h2>
+      <div id="rh-levels" class="box muted accuracy">-</div>
+      <h2>シンコペーション <span id="rh-sync-count" class="muted"></span></h2>
+      <ol id="rh-sync-list" class="list"></ol>
+      <h2>凡例・方法</h2>
+      <div class="box legend small-legend">
+        <div><span class="sw rh-m"></span> 拍節の強さ(拍子記号の格子。灰色の目盛りは格子の点) <span class="sw rh-i"></span> IMA の metric weight(曲の最大で 0〜1) <span class="sw rh-s"></span> spectral weight</div>
+        <div><span class="sw rh-y"></span> シンコペーション(始まり → 越えた強い位置。数字は強さ = 重みの差)</div>
+        <div class="muted">拍節の強さ: 小節 &gt; 拍のまとまり &gt; 拍 &gt; 拍の分割 4 段(複合拍子は 3・2・2・2)。シンコペーション: Longuet-Higgins &amp; Lee 型を声部ごとに(休符によるものは数えない)。
+          IMA: Volk(2008)の W<sub>2,2</sub>・SW<sub>2,2</sub>(全パートの発音)。詳しくは docs/score_analysis/rhythm.md</div>
+      </div>
+    </div>
+    <!-- (e) 手法のタブ(T44) -->
+    <div class="side" data-for="methods">
+      <h2>選んだ手法</h2>
+      <div id="me-info" class="box muted">左の表で手法を選んでください。</div>
+      <div id="me-actions" class="box edit">
+        <div class="row">
+          <button id="me-run" title="今の楽譜でこの手法を走らせ、結果を作る(自動の出力は書き直す)">この楽譜で作る</button>
+          <button id="me-run-all" title="PEDB のすべての楽譜で作る(時間がかかる)">全楽譜で作る</button>
+        </div>
+        <div class="row">
+          <button id="me-del" title="今の楽譜の結果を消す(人が直したものは確かめ、.bak に残す)">この楽譜の結果を消す</button>
+          <button id="me-del-all" title="この手法のすべての結果を消す">全楽譜の結果を消す</button>
+        </div>
+        <div class="row">
+          <button id="me-show" title="和声のタブの表示をこの手法にする">和声のタブで見る</button>
+          <button id="me-pshow" title="句のタブの表示をこの手法にする">句のタブで見る</button>
+        </div>
+        <div id="me-msg" class="msg"></div>
+      </div>
+      <h2>(b') ha_direct を単位・まとめ方を選んで作る</h2>
+      <div class="box edit">
+        <div class="row">
+          <label>単位 <select id="me-unit"></select></label>
+          <label>まとめ方 <select id="me-how"></select></label>
+          <label title="1 音の切り口の扱い(T55)">1 音 <select id="me-single"></select></label>
+        </div>
+        <div class="row"><span class="muted">手法名 <b id="me-haname"></b></span></div>
+        <div class="row">
+          <button id="me-ha-run">この楽譜で作る</button>
+          <button id="me-ha-run-all">全楽譜で作る</button>
+        </div>
+        <div id="me-ha-msg" class="msg"></div>
+      </div>
+      <h2>処理</h2>
+      <div id="me-job" class="box muted">動いている処理はありません。</div>
+      <h2>専門家の注釈との一致(全楽譜)</h2>
+      <div class="box">
+        <div class="row"><button id="me-acc">計算する</button> <select id="me-acc-scope" hidden></select></div>
+        <div id="me-acc-table" class="muted accuracy small-table">注釈(DCML)のある PEDB の楽譜で、手法ごとの結果を compare_methods と同じ数え方で比べます。</div>
+      </div>
+    </div>
   </aside>
 </main>
 <footer id="status">楽譜を選んでください。</footer>
@@ -156,7 +228,7 @@
 <dialog id="confirm">
   <div class="dlg-head"><b id="confirm-msg"></b></div>
   <div class="dlg-path muted" id="confirm-detail"></div>
-  <div class="dlg-foot"><button id="confirm-cancel">やめる</button> <button id="confirm-ok">置き換える</button></div>
+  <div class="dlg-foot"><button id="confirm-cancel">やめる</button> <button id="confirm-alt" hidden></button> <button id="confirm-ok">置き換える</button></div>
 </dialog>
 <script src="app.js"></script>
 </body>

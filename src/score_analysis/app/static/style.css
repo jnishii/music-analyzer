@@ -93,10 +93,12 @@ button:disabled, select:disabled, input:disabled { opacity: .5; cursor: default;
 #tabbar .tabctl label { color: var(--text-2); display: flex; align-items: center; gap: 5px; }
 #tabbar .tabctl select { max-width: 340px; }
 body[data-tab="harmony"] #tabbar .tabctl[data-for="harmony"], body[data-tab="phrase"] #tabbar .tabctl[data-for="phrase"],
-body[data-tab="idyom"] #tabbar .tabctl[data-for="idyom"] { display: flex; }
+body[data-tab="idyom"] #tabbar .tabctl[data-for="idyom"], body[data-tab="rhythm"] #tabbar .tabctl[data-for="rhythm"],
+body[data-tab="methods"] #tabbar .tabctl[data-for="methods"] { display: flex; }
 aside .side { display: none; }
 body[data-tab="harmony"] .side[data-for="harmony"], body[data-tab="phrase"] .side[data-for="phrase"],
-body[data-tab="idyom"] .side[data-for="idyom"] { display: block; }
+body[data-tab="idyom"] .side[data-for="idyom"], body[data-tab="rhythm"] .side[data-for="rhythm"],
+body[data-tab="methods"] .side[data-for="methods"] { display: block; }
 /* 帯: 今のタブで直すものは太く、ほかは薄く読むだけ */
 .thin { opacity: .45; pointer-events: none; }
 .ro { cursor: pointer; }
@@ -140,3 +142,32 @@ body[data-tab="idyom"] .side[data-for="idyom"] { display: block; }
 #idyom-meta summary { cursor: pointer; }
 #idyom-stats th { font-weight: normal; }
 #idyom-stats td { text-align: right; white-space: nowrap; }
+
+/* リズムのタブ(T44) */
+.rhl { z-index: 2; }
+.rhl svg { display: block; overflow: visible; }
+.rhl .hit { cursor: pointer; }
+.sw.rh-m { background: #52514e; } .sw.rh-i { background: #d9541f; } .sw.rh-s { background: #8a5cd6; } .sw.rh-y { background: #e34948; }
+#rh-stats td, #rh-levels td { text-align: right; white-space: nowrap; }
+#rh-stats th, #rh-levels th { font-weight: normal; }
+
+/* 手法のタブ(T44) */
+.mpane { display: none; max-height: 42vh; overflow: auto; border-bottom: 1px solid var(--border); background: #fff; }
+body[data-tab="methods"] .mpane { display: block; }
+.mpane table { border-collapse: collapse; width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; }
+.mpane th, .mpane td { padding: 3px 8px; text-align: left; border-bottom: 1px solid #eeede9; white-space: nowrap; }
+.mpane th { position: sticky; top: 0; background: #fafaf8; color: var(--text-2); font-weight: 600; z-index: 1; }
+.mpane tr.m { cursor: pointer; }
+.mpane tr.m:hover td { background: #f6f5f1; }
+.mpane tr.m.on td { background: #fdf3de; }
+.mpane td.note { white-space: normal; color: var(--text-2); min-width: 18em; }
+.mpane .no { color: #b9b8b2; }
+.mpane .cant { color: #8a5a00; }
+.mpane .ed { color: #7a4a00; }
+.bar { height: 8px; background: #eeede9; border-radius: 4px; overflow: hidden; margin: 4px 0; }
+.bar i { display: block; height: 100%; background: #2a78d6; }
+#me-job .log { max-height: 90px; overflow: auto; font-size: 11px; color: var(--text-2); }
+.small-table table { font-size: 11px; }
+.small-table td { white-space: nowrap; }
+#confirm-detail { white-space: pre-line; max-height: 40vh; overflow: auto; }
+.small-legend div { display: block; }

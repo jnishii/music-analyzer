@@ -9,22 +9,29 @@
       タブ(T56): (a) 和声(和音・調・終止)、(b) 句(句の頭・旋律の線)、(c) IDyOM(T50。結果は <analysis>/idyom/<組>/<楽譜名>.<流れ>.tsv、GET /api/idyom)
       和音の判定の単位(T55): (b') ha_direct を楽譜ごとの単位の指定(<analysis>/<楽譜名>.units.tsv)どおりに判定する推定 'ha' と、
       指定を変える POST /api/units(和声のタブ。分析の TSV が (b') を元にしていれば、変わった範囲だけ判定し直す)
+      手法のタブ(T44): 手法の一覧 GET /api/methods、手法を走らせる POST /api/methods/run(画面を止めないように別のスレッドの処理。
+      進み具合は GET /api/job?id=、止めるのは POST /api/job/stop)、結果を消す POST /api/methods/delete、
+      専門家の注釈との一致(全楽譜。compare_methods と同じ数え方)は POST /api/methods/accuracy の処理で求める
+      リズムのタブ(T44): GET /api/rhythm(score_analysis/rhythm.py。読むだけ)
 安全の約束は annotator・viewer と同じ: Host ヘッダが localhost・IP 以外の要求は 403(music_io/webutil.py)。
-書くのは分析の TSV と単位の指定だけ。music_io/files.py の上書きしない書き込みを使う(確かめが要るときは 409、前のものは .bak)
+書くのは分析の TSV と単位の指定と、手法のタブで作る・消す手法ごとの結果(<methods>/<手法>/)だけ。music_io/files.py の
+上書きしない書き込みを使う(確かめが要るときは 409、前のものは .bak。人が直した手法の結果を作り直す・消すときも同じ)
 依存: music_io と score_analysis だけ(採譜・演奏の分析のコードは使わない)。描画に verovio
 """
 import concurrent.futures
 import glob
+import itertools
 import json
 import mimetypes
 import os
+import threading
 import time
 import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from music_io import files, musicxml, pedb, webutil
-from score_analysis import chord_dnn, expert, harmony
+from score_analysis import chord_dnn, expert, harmony, methods, rhythm
 from score_analysis.app import analysis
 
 STATIC = os.path.abspath(os.path.join(os.path.dirname(__file__), 'static'))
@@ -47,9 +54,26 @@ def render_svg(data, options=None):
     return ''.join(tk.renderToSVG(p) for p in range(1, tk.getPageCount() + 1))
 
 
+class Job:
+    """別のスレッドで動く処理(手法を走らせる・注釈との一致を求める)。画面は GET /api/job で進み具合を見る"""
+    _ids = itertools.count(1)
+
+    def __init__(self, kind, label):
+        self.id = str(next(Job._ids))
+        self.kind, self.label = kind, label
+        self.state, self.done, self.total, self.current, self.message = 'running', 0, 0, '', ''
+        self.log, self.result, self.stop = [], None, False
+        self.started, self.finished = time.time(), None
+
+    def to_json(self):
+        return dict(id=self.id, kind=self.kind, label=self.label, state=self.state, done=self.done, total=self.total,
+                    current=self.current, message=self.message, log=self.log[-20:], result=self.result,
+                    seconds=round((self.finished or time.time()) - self.started, 1))
+
+
 class App:
     def __init__(self, data=None, dir=None, analysis_dir=None, methods_dir=None, expert_dir=None, evaluate=None, idyom_dir=None,
-                 chord_model=None):
+                 chord_model=None, summarize=None):
         self.root = pedb.data_dir(data)
         self.dir = os.path.abspath(os.path.expanduser(dir or os.getcwd()))
         self.analysis_dir = os.path.abspath(analysis_dir or harmony.DEFAULT_DIR)
@@ -60,6 +84,9 @@ class App:
         self.svg_cache = {}
         # (b') ha_direct の重み(T55): None なら chord_dnn.model_path() の順(--chord-model > CHORD_DNN_MODEL > models/)、False なら使わない
         self.chord_model = False if chord_model is False else os.path.abspath(chord_dnn.model_path(chord_model))
+        # 手法のタブ(T44): 手法ごとの精度を全楽譜でまとめる関数(scripts/score/analysis_app.py が compare_methods で渡す。None なら出さない)
+        self.summarize = summarize
+        self.jobs, self.job_lock = {}, threading.Lock()
 
     def dirs(self):
         return (self.analysis_dir, self.methods_dir, self.expert_dir)
@@ -174,6 +201,164 @@ class App:
         return dict(available=True, **self.evaluate(xml, info, items))
 
 
+    # ---------------------------------------------------------------- 手法のタブ(T44)
+
+    def pedb_xmls(self):
+        """PEDB のすべての楽譜(method_tsv.py の既定と同じ: 演奏フォルダの *.xml。同じファイル名は methods.run が 1 つにする)"""
+        return sorted(glob.glob(os.path.join(self.root, '*-p[0-9]', '*.xml'))) if os.path.isdir(self.root) else []
+
+    def _describe_fix(self, d):
+        if d['name'].split('-')[0] == methods.HA_DIRECT and self.chord_model is False:
+            d.update(runnable=False, reason="(b') の重みを使わない設定で起動しています")
+        return d
+
+    def methods_list(self, score=None):
+        """手法の一覧(methods.listing)と、(b') の手法名の選び方。動いている処理があれば job"""
+        xml = self.xml_path(score) if score else None
+        xs = self.pedb_xmls()
+        rows = [self._describe_fix(r) for r in methods.listing(self.methods_dir, xs, self.chord_model or None, current=xml)]
+        running = next((j.to_json() for j in self.jobs.values() if j.state == 'running'), None)
+        return dict(methods=rows, methods_dir=self.methods_dir, n_scores=len({methods.stem_of(x) for x in xs}),
+                    score=os.path.basename(xml) if xml else None, accuracy=self.summarize is not None, job=running,
+                    ha=dict(units=list(chord_dnn.UNITS), hows=list(chord_dnn.HOWS), singles=['none', 'carry', 'pool', 'keep']))
+
+    def _targets(self, body):
+        scope = body.get('scope', 'score')
+        if scope == 'all':
+            xs = self.pedb_xmls()
+            if not xs:
+                raise ValueError(f'PEDB の楽譜がありません: {self.root}')
+            return xs
+        if scope != 'score':
+            raise ValueError(f'範囲が読めません: {scope}')
+        return [self.xml_path(body.get('score', ''))]
+
+    def _method_name(self, body):
+        m = (body.get('method') or '').strip()
+        if body.get('ha'):   # (b') の単位・まとめ方・1 音の切り口から手法名を組み立てる
+            h = body['ha']
+            m = methods.ha_name(h.get('unit', 'measure'), h.get('how', 'prob'), h.get('single', 'none'))
+        if not m or '/' in m or os.sep in m or m.startswith('.'):
+            raise ValueError(f'手法の名前が不正です: {m!r}')
+        return m
+
+    def start_job(self, kind, label, fn):
+        """fn(job) を別のスレッドで動かす。動いている処理があれば ValueError(同時には 1 つ)"""
+        with self.job_lock:
+            if any(j.state == 'running' for j in self.jobs.values()):
+                raise ValueError('ほかの処理が動いています。終わるか止めてから')
+            job = Job(kind, label)
+            self.jobs = {k: v for k, v in self.jobs.items() if time.time() - v.started < 3600}
+            self.jobs[job.id] = job
+
+        def work():
+            try:
+                job.result = fn(job)
+                job.state = 'stopped' if job.stop else 'done'
+            except Exception as e:   # 処理の誤りは画面に出す
+                traceback.print_exc()
+                job.state, job.message = 'error', f'{type(e).__name__}: {e}'
+            job.finished = time.time()
+        threading.Thread(target=work, daemon=True).start()
+        return job.to_json()
+
+    def job(self, jid):
+        j = self.jobs.get(jid)
+        if j is None:
+            raise ValueError(f'処理がありません: {jid}')
+        return j.to_json()
+
+    def job_stop(self, jid):
+        j = self.jobs.get(jid)
+        if j is None:
+            raise ValueError(f'処理がありません: {jid}')
+        j.stop = True
+        return j.to_json()
+
+    def methods_run(self, body):
+        """手法を走らせる(楽譜 1 つか全楽譜)。人が直した結果があれば、overwrite(.bak を残して書き直す)か skip_edited(書かない)が
+        なければ 409(extra に edited のパス)。作れない手法(ha_rule_e・外部)は 400 で理由"""
+        m = self._method_name(body)
+        d = self._describe_fix(methods.describe(m, self.chord_model or None))
+        if not d['runnable']:
+            raise ValueError(f'{m} はアプリからは作れません: {d["reason"]}')
+        xs = self._targets(body)
+        overwrite = bool(body.get('overwrite'))
+        if not overwrite and not body.get('skip_edited'):
+            _, edited = methods.plan_delete(m, xs, self.methods_dir)
+            if edited:
+                raise files.FileExists(edited[0], f'{m} の結果に人が直したものが {len(edited)} 個あります。作り直すなら確かめてください',
+                                       suggestion=None, extra=dict(edited=edited, kind='run', method=m))
+        model_path = self.chord_model or None
+        scope = '全楽譜' if body.get('scope') == 'all' else os.path.basename(xs[0])
+
+        def fn(job):
+            def progress(k, n, x):
+                job.done, job.total, job.current = k, n, os.path.basename(x) if x else ''
+            c = methods.run(m, xs, self.methods_dir, overwrite, model_path=model_path, log=job.log.append, progress=progress,
+                            cancelled=lambda: job.stop)
+            job.message = (f"{m}: {c['n']} 曲のうち 書いた {c['written']}" + (f"、人が直したので書かなかった {c['edited']}" if c['edited'] else '')
+                           + (f"、結果がない {c['missing']}" if c['missing'] else '') + ('(途中で止めました)' if c['stopped'] else ''))
+            return dict(c, method=m)
+        return self.start_job('run', f'{m} を作る({scope})', fn)
+
+    def methods_delete(self, body):
+        """手法の結果を消す(楽譜 1 つか全楽譜)。人が直したものがあれば confirm がなければ 409、confirm なら .bak に残して消す"""
+        m = self._method_name(body)
+        xs = self._targets(body)
+        if any(j.state == 'running' and j.kind == 'run' for j in self.jobs.values()):
+            raise ValueError('手法を作っている途中です。終わるか止めてから')
+        r = methods.delete(m, xs, self.methods_dir, confirm=bool(body.get('confirm')))
+        return dict(r, method=m)
+
+    def methods_accuracy(self):
+        """専門家の注釈のある PEDB の楽譜で、手法ごとの結果を注釈と比べる処理を始める(compare_methods と同じ数え方。summarize)"""
+        if self.summarize is None:
+            raise ValueError('精度の計算(compare_methods)が使えません')
+        names = methods.folders(self.methods_dir)
+
+        def fn(job):
+            seen, targets = set(), []
+            for x in self.pedb_xmls():
+                if methods.stem_of(x) in seen:
+                    continue
+                seen.add(methods.stem_of(x))
+                info = expert.find(x, self.expert_dir)
+                if info is not None:
+                    targets.append((x, info))
+            job.total = len(targets)
+            entries = []
+            for k, (x, info) in enumerate(targets):
+                if job.stop:
+                    break
+                job.done, job.current = k, os.path.basename(x)
+                items = []
+                for m in names:
+                    if not os.path.exists(methods.method_path(m, x, self.methods_dir)):
+                        continue
+                    try:
+                        h, miss = analysis.load(x, 'method:' + m, *self.dirs(), chord_model=self.cm)
+                    except ValueError as e:
+                        job.log.append(f'{m} {os.path.basename(x)}: 読めません({e})')
+                        continue
+                    items.append(dict(id='method:' + m, label=m, h=h, missing=miss))
+                entries.append(dict(xml=x, info=info, items=items))
+            job.done = len(targets)
+            job.message = f"注釈のある {len({e['info']['piece'] for e in entries})} 曲・{len(names)} 手法"
+            return self.summarize(entries, names)
+        return self.start_job('accuracy', '専門家の注釈との一致(全楽譜)', fn)
+
+    # ---------------------------------------------------------------- リズムのタブ(T44)
+
+    def rhythm(self, score):
+        """リズムの情報(score_analysis/rhythm.py)を画面に渡す形にする。音符ごとの値は [拍節の重み, シンコペーション, IMA(0〜1), 順位の差]"""
+        xml = self.xml_path(score)
+        r = rhythm.analyze_xml(xml)
+        notes = {i: [v['metric_weight'], v['syncopation'], v['ima_norm'], v['ima_rank_diff']] for i, v in r['notes'].items()}
+        return dict(onsets=r['onsets'], grid=r['grid'], spectral=r['spectral'], syncopations=r['syncopations'], stats=r['stats'],
+                    grid_unit=r['grid_unit'], notes=notes, level_ja=rhythm.LEVEL_JA, path=xml)
+
+
 def make_handler(app, extra_hosts=()):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
@@ -215,6 +400,12 @@ def make_handler(app, extra_hosts=()):
                     return self._send(200, app.idyom(q.get('score', ''), q.get('set')))
                 if u.path == '/api/accuracy':
                     return self._send(200, app.accuracy(q.get('score', '')))
+                if u.path == '/api/methods':
+                    return self._send(200, app.methods_list(q.get('score', '') or None))
+                if u.path == '/api/job':
+                    return self._send(200, app.job(q.get('id', '')))
+                if u.path == '/api/rhythm':
+                    return self._send(200, app.rhythm(q.get('score', '')))
                 if u.path.startswith('/api/'):
                     return self._send(404, {'error': 'not found'})
                 rel = urllib.parse.unquote(u.path).strip('/') or 'index.html'
@@ -238,7 +429,8 @@ def make_handler(app, extra_hosts=()):
                 return
             try:
                 u = urllib.parse.urlparse(self.path)
-                if u.path not in ('/api/analysis', '/api/units'):
+                if u.path not in ('/api/analysis', '/api/units', '/api/methods/run', '/api/methods/delete', '/api/methods/accuracy',
+                                  '/api/job/stop'):
                     return self._send(404, {'error': 'not found'})
                 n = int(self.headers.get('Content-Length') or 0)
                 body = json.loads(self.rfile.read(n) if n else b'{}')
@@ -246,6 +438,14 @@ def make_handler(app, extra_hosts=()):
                     raise ValueError('要求の形が違います')
                 if u.path == '/api/units':
                     return self._send(200, app.set_units(body.get('score', ''), body))
+                if u.path == '/api/methods/run':
+                    return self._send(200, app.methods_run(body))
+                if u.path == '/api/methods/delete':
+                    return self._send(200, app.methods_delete(body))
+                if u.path == '/api/methods/accuracy':
+                    return self._send(200, app.methods_accuracy())
+                if u.path == '/api/job/stop':
+                    return self._send(200, app.job_stop(body.get('id', '')))
                 self._send(200, app.save(body.get('score', ''), body))
             except files.FileExists as e:
                 self._send(409, e.to_json())
