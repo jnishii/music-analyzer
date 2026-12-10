@@ -15,5 +15,5 @@
 | 和声 | T31・T34・T35・T37・T53・T55 | score_analysis/evaluation.md・score_analysis/methods.md・score_analysis/harmonic_analysis.md・score_analysis/chord_methods.md | 和音・和声・コード・局所の調・調性・主調・転調・調判定・ローマ数字・和声機能・数字付き低音・harmonic_analysis |
 | 終止 | T31・T32・T35 | score_analysis/evaluation.md | 終止・半終止・PAC・HC |
 | 句 | T32・T37 | score_analysis/phrase_estimation.md・score_analysis/evaluation.md・score_analysis/methods.md | 句の・句境界・フレーズ・LBDM・旋律の判定・上の輪郭 |
-| IDyOM | T47〜T52・T54 | score_analysis/idyom.md | IDyOM・サプライズ・エントロピー・予期 |
+| IDyOM | T47〜T52・T54・T58 | score_analysis/idyom.md | IDyOM・サプライズ・エントロピー・予期 |
 | その他 | T30・T38・T39・T41・T44・T56 | | |
