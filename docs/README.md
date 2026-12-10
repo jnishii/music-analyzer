@@ -22,6 +22,7 @@
 | [categories.md](development/categories.md) | 分野の定義(開発管理アプリの分野のタブ): アプリごとの表(分野・タスク・文書・言葉)。今は楽曲分析(和声・終止・句・IDyOM・その他) |
 | [evaluation_policy.md](development/evaluation_policy.md) | 評価の基準(全アプリ共通): データの分け方・正解・指標の定義・TEST を使った記録 |
 | [plan.md](development/plan.md) | 工程表(T01〜)。タスクの仕様・完了条件・作業記録、ユーザーの決定(和声・句の方針、3つのアプリへの分離)。進み具合の正本 |
+| [mac_speed.md](development/mac_speed.md) | Mac(Apple Silicon)向けの高速化の検討(T59): 採譜(Kong、MPS)・IDyOM・numpy の計算・楽譜の読み込み・テストの時間の測定と、速くする手の案と勧める順 |
 
 ## transcription/ 採譜(録音 -> 演奏 MIDI、annotator)
 
