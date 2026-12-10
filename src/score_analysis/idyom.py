@@ -307,3 +307,180 @@ def random_folds(n, k=10, seed=0):
     idx = list(range(n))
     random.Random(seed).shuffle(idx)
     return [sorted(idx[j::k]) for j in range(k)]
+
+
+# ---------------------------------------------------------------- PEDB のバッハの曲(T54)
+#
+# 1 パート 2 段のピアノの楽譜から、旋律・バス・和声の流れを作る。旋律・バスの取り出し方(LINE_METHODS):
+#   voice    MusicXML の voice ごとの線(音のある voice のうち平均の音高が最も高いものを旋律、最も低いものをバス)。
+#            インヴェンションの 2 声はほぼこのまま旋律の線。voice の中の重音は旋律で最高音・バスで最低音
+#   staff    今の暫定(score_analysis/melody.py の top_voice と同じ考え): 上段の同じ時刻の最高音を旋律、下段の最低音をバス
+#   extreme  鳴っている音の外側: 新しく鳴った音のうち最も高い音が、そのとき鳴っている(前から伸びている)音より高ければ旋律の音、
+#            最も低い音が伸びている音より低ければバスの音(分散和音の前奏曲で、保持された音の上・下の線)
+# 和声: harmony_pcset_rel(すべての音の切り口(IDyOM の :texture :harmony と同じ)の音高クラスの集合、主音からの相対)と、
+#       chord_d_rel((b') ha_direct の和音名の並び。chord_units の単位の指定どおり。BCMCL の chord_d_rel と同じ符号)
+# 出来事の new_ids(その時刻・単位で鳴り始めた音符 ID)は、和声の流れでは Event の属性 new_ids に入れる(なければ note_ids)
+LINE_METHODS = ('voice', 'staff', 'extreme')
+MODE_OF = {'major': 0, 'minor': 9}
+
+
+def score_key(path):
+    """MusicXML の最初の調号と mode -> (fifths, mode(0 長調・9 短調。書いてなければ None), 決め方)"""
+    root = musicxml._root(path)
+    k = root.find('.//attributes/key')
+    if k is None:
+        return 0, None, 'なし'
+    fifths = int(k.findtext('fifths') or 0)
+    mode = MODE_OF.get((k.findtext('mode') or '').strip().lower())
+    return fifths, mode, ('MusicXML の key の mode' if mode is not None else 'なし')
+
+
+def _chord_notes(notes):
+    """装飾の音(前打音・後打音)を除いた音。戻り値: (音の list, 除いた数)"""
+    ns = [n for n in notes.values() if n.get('pitch') is not None]
+    keep = [n for n in ns if n['kind'] == 'chord' and n['dur_ticks'] > 0]
+    return keep, len(ns) - len(keep)
+
+
+def _monophonic(ns, highest):
+    """同じ時刻の重音を 1 音(最高音か最低音)にした線。戻り値: (音の list(時刻の順)、落とした数)"""
+    by_t = {}
+    for n in ns:
+        by_t.setdefault(n['stime'], []).append(n)
+    out, dropped = [], 0
+    for t in sorted(by_t):
+        g = sorted(by_t[t], key=lambda n: n['pitch'], reverse=highest)
+        out.append(g[0])
+        dropped += len(g) - 1
+    return out, dropped
+
+
+def score_lines(notes, method):
+    """楽譜の音(musicxml.read の音符の辞書)から旋律とバスの線。戻り値: dict(melody=[音], bass=[音], info)"""
+    ns, grace = _chord_notes(notes)
+    info = dict(method=method, grace=grace)
+    if method == 'voice':
+        by_v = {}
+        for n in ns:
+            by_v.setdefault(n['voice'], []).append(n)
+        mean = {v: sum(n['pitch'] for n in g) / len(g) for v, g in by_v.items()}
+        order = sorted(mean, key=lambda v: -mean[v])
+        info.update(voices={str(v + 1): dict(notes=len(by_v[v]), mean_pitch=round(mean[v], 2)) for v in order},
+                    melody_voice=order[0] + 1, bass_voice=order[-1] + 1)
+        mel, d1 = _monophonic(by_v[order[0]], True)
+        bas, d2 = _monophonic(by_v[order[-1]], False)
+    elif method == 'staff':
+        mel, d1 = _monophonic([n for n in ns if n['staff'] == 1], True)
+        bas, d2 = _monophonic([n for n in ns if n['staff'] != 1], False)
+    elif method == 'extreme':
+        by_t = {}
+        for n in ns:
+            by_t.setdefault(n['stime'], []).append(n)
+        mel, bas, d1, d2 = [], [], 0, 0
+        for t in sorted(by_t):
+            new = by_t[t]
+            held = [n['pitch'] for n in ns if n['stime'] < t < n['stime'] + n['dur_ticks']]
+            hi = max(new, key=lambda n: n['pitch'])
+            lo = min(new, key=lambda n: n['pitch'])
+            if not held or hi['pitch'] > max(held):
+                mel.append(hi)
+            if not held or lo['pitch'] < min(held):
+                bas.append(lo)
+    else:
+        raise ValueError(f'旋律・バスの取り出し方「{method}」が読めません({" / ".join(LINE_METHODS)})')
+    info.update(melody=len(mel), bass=len(bas), dropped=d1 + d2)
+    return dict(melody=mel, bass=bas, info=info)
+
+
+def mark_phrases(onsets, durs, heads=(), cadences=()):
+    """句の印を出来事に付ける: 最初の出来事と、句の頭(位置)以降の最初の出来事を +1、終止の位置で鳴っている出来事
+    (なければその後の最初の出来事)を -1(-1 を優先)。onsets は昇順、位置は onsets と同じ単位"""
+    marks = [0] * len(onsets)
+    if not onsets:
+        return marks
+
+    def first_at(t):
+        return next((k for k, o in enumerate(onsets) if o >= t), None)
+
+    marks[0] = 1
+    for h in heads or ():
+        k = first_at(h)
+        if k is not None:
+            marks[k] = 1
+    for c in cadences or ():
+        k = next((k for k, (o, d) in enumerate(zip(onsets, durs)) if o <= c < o + d), None)
+        k = first_at(c) if k is None else k
+        if k is not None:
+            marks[k] = -1
+    return marks
+
+
+def score_streams(path, line_method='voice', units=None, tonic=None, heads=(), cadences=()):
+    """PEDB のピアノの楽譜から流れごとの Sequence(T54)。
+    units: chord_units.judge の結果(単位ごとの和音名。None なら chord_d_rel を作らない)。
+    tonic: 主音の音高クラス(None なら曲の調 = 調号と mode。mode がなければ _mode の規則)。
+    heads・cadences: 句の頭・終止の位置(四分音符の Fraction、楽譜の頭が 0)。phrase の印にする(IDyOM の予測には使わない)。
+    流れ: melody・bass(単旋律)、harmony_pcset_rel(すべての音の切り口の音高クラスの集合を主音からの相対にした名前を label に)、
+    chord_d_rel(和音名の根音を主音からの相対にした名前を label に)。和声の 2 つは chord_codes で整数にしてから IDyOM に渡す。
+    戻り値: dict(streams, info, offset(弱起の空白), tpqn, measures)"""
+    tpqn, notes, _, measures = musicxml.read(path)
+    fifths, mode, how = score_key(path)
+    lines = score_lines(notes, line_method)
+    if mode is None:
+        mode, how = _mode(fifths, [(n['pitch'], n['dur_ticks']) for n in lines['bass']])
+    m0 = measures[0]
+    bar = Fraction(m0['beats'] * 4, m0['beat_type'])
+    first_len = Fraction(m0['length'], tpqn)
+    offset = bar - first_len if 0 < first_len < bar else Fraction(0)
+    q = lambda t: Fraction(t, tpqn) + offset                  # noqa: E731
+    t0 = tonic_pc(fifths, mode) if tonic is None else tonic
+    info = dict(lines=lines['info'], fifths=fifths, mode=mode, mode_rule=how, tonic=t0, barlength=float(bar),
+                pickup=float(offset))
+    name = os.path.splitext(os.path.basename(path))[0]
+
+    def seq(events):
+        return Sequence(name=name, events=events, keysig=fifths, mode=mode, barlength=bar, pulses=m0['beats'])
+
+    sh = [Fraction(x) + offset for x in (heads or ())]
+    sc = [Fraction(x) + offset for x in (cadences or ())]
+
+    def marked(evs):
+        for e, ph in zip(evs, mark_phrases([e.onset for e in evs], [e.dur for e in evs], sh, sc)):
+            e.phrase = ph
+        return evs
+
+    def line_events(line):
+        return marked([Event(onset=q(n['stime']), dur=Fraction(n['dur_ticks'], tpqn), pitch=n['pitch'],
+                             note_ids=(n['note_id'],)) for n in line])
+
+    streams = dict(melody=seq(line_events(lines['melody'])), bass=seq(line_events(lines['bass'])))
+    # すべての音の切り口(IDyOM の :texture :harmony と同じ規則。前から伸びている音を含む)
+    ns, _ = _chord_notes(notes)
+    ns.sort(key=lambda n: (n['stime'], n['pitch']))
+    allev = seq([Event(onset=q(n['stime']), dur=Fraction(n['dur_ticks'], tpqn), pitch=n['pitch'], note_ids=(n['note_id'],))
+                 for n in ns])
+    evs = []
+    for s in harmony_slices(allev):
+        e = Event(onset=s.onset, dur=s.dur, pitch=0, note_ids=s.note_ids,
+                  label='-'.join(map(str, sorted({(p - t0) % 12 for p in s.pitches}))))
+        e.new_ids = s.new_ids
+        evs.append(e)
+    streams['harmony_pcset_rel'] = seq(marked(evs))
+    info['slices'] = len(evs)
+    info['single_pc_slices'] = sum(1 for e in evs if '-' not in e.label)
+    if units is not None:
+        from score_analysis import chord_dnn
+        evs = []
+        for u in units:
+            if not u.get('cls'):
+                continue
+            e = Event(onset=q(u['start']), dur=Fraction(u['end'] - u['start'], tpqn), pitch=0,
+                      note_ids=tuple(n['note_id'] for n in ns if n['stime'] < u['end'] and n['stime'] + n['dur_ticks'] > u['start']),
+                      label=relative_chord(chord_dnn.label_name(u['cls']), t0))
+            e.new_ids = tuple(n['note_id'] for n in ns if u['start'] <= n['stime'] < u['end'])
+            e.chord = chord_dnn.label_name(u['cls'])
+            evs.append(e)
+        streams['chord_d_rel'] = seq(marked(evs))
+        info['units'] = len(units)
+        info['units_without_chord'] = sum(1 for u in units if not u.get('cls'))
+    return dict(streams=streams, info=info, offset=offset, tpqn=tpqn, measures=measures)
