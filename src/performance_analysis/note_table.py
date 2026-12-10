@@ -6,7 +6,7 @@ import csv
 
 import numpy as np
 
-from music_io import pedb, roles
+from music_io import idyom, pedb, roles
 from score_analysis import harmony, melody
 
 from alignment import align
@@ -17,7 +17,7 @@ COLS = ['performance', 'note_id', 'bar', 'beat', 'staff', 'voice', 'pitch', 'pit
         'onset', 'offset', 'velocity', 'velocity_z', 'local_tempo_bpm', 'timing_dev_ms',
         'event_dev_ms', 'chord_async_ms', 'articulation',
         'key', 'roman', 'function', 'cadence', 'beats_to_cadence', 'next_cadence',
-        'phrase', 'phrase_pos', 'beats_from_phrase_start', 'beats_to_phrase_end']
+        'phrase', 'phrase_pos', 'beats_from_phrase_start', 'beats_to_phrase_end'] + idyom.IDYOM_COLS
 # 楽譜分析(score_analysis/harmony.py)の列。key 局所の調 / roman ローマ数字 / function T S D /
 # cadence その音の位置に到着する終止(PAC IAC HC DC、なければ空) / beats_to_cadence 次の終止(その位置を含む)までの四分音符の数 /
 # next_cadence 次の終止の種類 /
@@ -25,21 +25,28 @@ COLS = ['performance', 'note_id', 'bar', 'beat', 'staff', 'voice', 'pitch', 'pit
 # beats_from_phrase_start 句の頭からの四分音符の数 / beats_to_phrase_end 次の句の頭(最後の句は曲の終わり)までの四分音符の数
 HARMONY_COLS = ['key', 'roman', 'function', 'cadence', 'beats_to_cadence', 'next_cadence',
                 'phrase', 'phrase_pos', 'beats_from_phrase_start', 'beats_to_phrase_end']
+# IDyOM の列(T50。music_io/idyom.py の IDYOM_COLS): idyom_melody_ic・idyom_melody_entropy(旋律の出来事のその音符の IC・エントロピー、bit)、
+# idyom_bass_*(バス)、idyom_harmony_*(その音の発音の位置を含む切り口・和音の値。流れは HARMONY_STREAM = chord_d_rel =
+# 和音名 D を主音からの相対にしたもの。T49 の勧め)。結果の TSV(<分析の置き場所>/idyom/<組>/<楽譜のファイル名>.<流れ>.tsv)がなければ空。
+# 旋律・バスでない音(内声など)の melody・bass の列は空
 
 
-def analyze(root, perf, half_beats=4.0, tempo_method='adaptive', harmony_dir=None):
+def analyze(root, perf, half_beats=4.0, tempo_method='adaptive', harmony_dir=None, idyom_dir=None):
     """PEDB の1演奏について、matchファイル(人手で修正済みの対応付け)から表を作る。
-    楽譜分析の列は、楽譜(MusicXML)の分析ファイル(harmony_dir、既定は output/score_analysis)があればそれを、なければ自動分析を使う"""
+    楽譜分析の列は、楽譜(MusicXML)の分析ファイル(harmony_dir、既定は output/score_analysis)があればそれを、なければ自動分析を使う。
+    IDyOM の列は、結果(idyom_dir、既定は <harmony_dir>/idyom)があれば入れ、なければ空"""
     f = pedb.perf_files(root, perf)
     tpqn, score, dups = pedb.load_fmt3x(f['fmt3x'])
     match, missing = pedb.load_match(f['match'])
     rows, summ = analyze_match(perf, tpqn, score, dups, match, missing, half_beats, tempo_method)
     if f['xml']:
         add_harmony(rows, harmony.load_or_analyze(f['xml'], out_dir=harmony_dir))
+        add_idyom(rows, f['xml'], idyom_dir or idyom.default_dir(harmony_dir))
     return rows, summ
 
 
-def analyze_midi(perf, fmt3x_path, notes, half_beats=4.0, params=None, tempo_method='adaptive', xml_path=None, harmony_dir=None):
+def analyze_midi(perf, fmt3x_path, notes, half_beats=4.0, params=None, tempo_method='adaptive', xml_path=None, harmony_dir=None,
+                 idyom_dir=None):
     """演奏の音符の配列 [発音秒, 離鍵秒, 音高, ベロシティ](MIDI や採譜の結果)を楽譜と対応付けてから表を作る。
     xml_path(楽譜の MusicXML)を渡すと楽譜分析の列も入れる。
     戻り値: (行のリスト, 要約, 対応付けの結果(演奏音のリスト, 弾かれなかった楽譜音ID))"""
@@ -49,6 +56,7 @@ def analyze_midi(perf, fmt3x_path, notes, half_beats=4.0, params=None, tempo_met
     rows, summ = analyze_match(perf, tpqn, score, dups, match, missing, half_beats, tempo_method)
     if xml_path:
         add_harmony(rows, harmony.load_or_analyze(xml_path, out_dir=harmony_dir))
+        add_idyom(rows, xml_path, idyom_dir or idyom.default_dir(harmony_dir))
     return rows, summ, (match, missing)
 
 
@@ -56,6 +64,15 @@ def add_harmony(rows, h):
     """行(beat は曲頭からの四分音符)に楽譜分析の列を足す。h: score_analysis.harmony.Harmony"""
     for r in rows:
         r.update(h.note_columns(r['beat']))
+    return rows
+
+
+def add_idyom(rows, xml_path, idyom_dir=None, harmony_stream=idyom.HARMONY_STREAM, set_name=None):
+    """行に IDyOM の列(idyom.IDYOM_COLS)を足す。結果がなければ何も足さない(列は空)。読むだけ。
+    music_io.idyom.note_columns(旋律・バスは出来事の音符、和声は harmony_stream の、その音符の発音の位置を含む切り口・和音の値)"""
+    vals = idyom.note_columns(idyom_dir or idyom.default_dir(), xml_path, harmony_stream, set_name)
+    for r in rows:
+        r.update(vals.get(r['note_id'], {}))
     return rows
 
 

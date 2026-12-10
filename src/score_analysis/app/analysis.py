@@ -32,6 +32,7 @@ import xml.etree.ElementTree as ET
 import numpy as np
 
 from music_io import analysis_tsv, files, musicxml
+from music_io import idyom as idyom_io
 from score_analysis import chord_units, expert, harmony, phrase
 
 KIND_LABEL = {'edited': '人が直した', 'expert': '専門家の注釈から作った', 'file': '自動の出力', 'auto': '自動の出力'}
@@ -269,15 +270,41 @@ def get(xml, sid=None, compare=None, analysis_dir=None, methods_dir=None, expert
     return res
 
 
-def idyom(xml, idyom_dir):
-    """IDyOM の結果のファイル(<idyom_dir>/<楽譜のファイル名>.* か <idyom_dir>/<楽譜のファイル名>/)。中身の表示は T50"""
+def idyom(xml, idyom_dir, set_name=None):
+    """IDyOM のタブ(T50): 結果の TSV(<idyom_dir>/<組>/<楽譜のファイル名>.<流れ>.tsv。組は bcmcl・pedb などのサブフォルダ、直下もよい)を読み、
+    画面に渡す形にする。結果がなければ available が False(画面は「まだ解析していません」)。
+    戻り値: dir・files(見つかったファイル)・available・sets(見つかった組と流れ)・set(読んだ組)・
+      streams {流れ: {meta(ファイルの頭の記録)、events [[位置, 終わり, IC, エントロピー, 句の印, 和音名など]]、notes {音符 ID: IC}、
+                      mean_ic・mean_entropy・n、path}}(読めない流れは {error})。
+    位置は四分音符(楽譜の音符 ID から求める。ほかのタブの位置と同じ)。notes は楽譜の音に色を付けるため
+    (旋律・バスは出来事の音符、ほかは音符の発音の位置を含む切り口・和音の値。note_table の列と同じ規則)"""
     stem = os.path.splitext(os.path.basename(xml))[0]
-    found = []
-    if idyom_dir and os.path.isdir(idyom_dir):
-        for name in sorted(os.listdir(idyom_dir)):
-            if name == stem or name.startswith(stem + '.'):
-                found.append(os.path.join(idyom_dir, name))
-    return dict(dir=idyom_dir, files=found, available=bool(found))
+    found = idyom_io.find_results(idyom_dir, stem)
+    out = dict(dir=idyom_dir, files=[p for f in found for p in f['streams'].values()], available=bool(found),
+               sets=[dict(set=f['set'], streams=idyom_io.stream_order(f['streams'])) for f in found], set=None, streams={})
+    if not found:
+        return out
+    pick = next((f for f in found if f['set'] == set_name), found[0])
+    out['set'] = pick['set']
+    tpqn, notes, _ = read_score(xml)
+    nq = idyom_io.note_positions(notes, tpqn)
+    for s in idyom_io.stream_order(pick['streams']):
+        path = pick['streams'][s]
+        try:
+            meta, rows = idyom_io.read_result(path)
+        except (ValueError, OSError) as e:
+            out['streams'][s] = dict(error=str(e), path=path)
+            continue
+        evs = idyom_io.event_spans(rows, nq)
+        vals = idyom_io.values_by_note(rows, nq, by_id=s in ('melody', 'bass'))
+        ic = [e['ic'] for e in evs if e['ic'] is not None]
+        en = [e['entropy'] for e in evs if e['entropy'] is not None]
+        out['streams'][s] = dict(
+            meta=meta, path=path, n=len(evs), skipped=len(rows) - len(evs),
+            mean_ic=sum(ic) / len(ic) if ic else None, mean_entropy=sum(en) / len(en) if en else None,
+            events=[[round(e['q'], 6), round(e['end'], 6), e['ic'], e['entropy'], e['phrase'], e['label']] for e in evs],
+            notes={i: v[0] for i, v in vals.items() if v[0] is not None})
+    return out
 
 
 # ---- 修正(T41。T56 で句の頭を和音と別に)

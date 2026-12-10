@@ -27,7 +27,7 @@
   <div class="tabs" role="tablist">
     <button class="tab" data-tab="harmony" role="tab" title="和音・調・機能・終止(#harmony)">和声</button>
     <button class="tab" data-tab="phrase" role="tab" title="句の頭・旋律の線(#phrase)">句</button>
-    <button class="tab" data-tab="idyom" role="tab" title="IDyOM の解析(#idyom。中身は T50)">IDyOM</button>
+    <button class="tab" data-tab="idyom" role="tab" title="IDyOM の解析(#idyom)。旋律・バス・和声の IC とエントロピー">IDyOM</button>
   </div>
   <div class="tabctl" data-for="harmony">
     <label>表示 <select id="source-sel"></select></label>
@@ -41,7 +41,7 @@
     <label title="句の推定の手がかりの旋律(上段の上の輪郭)の符頭に印を付けて結ぶ"><input id="show-melody" type="checkbox" checked>旋律の線</label>
   </div>
   <div class="tabctl" data-for="idyom">
-    <span class="muted">和声・句の帯は読むだけ(押すとそのタブに移る)</span>
+    <span class="muted">和声・句の帯は読むだけ(押すとそのタブに移る)。線の段は IC(点を押すとその位置を選ぶ)</span>
   </div>
 </nav>
 <main>
@@ -130,12 +130,17 @@
       <h2>専門家の注釈との一致(句の頭)</h2>
       <div id="paccuracy" class="box muted accuracy">-</div>
     </div>
-    <!-- (c) IDyOM のタブ(T56 は骨組み。中身は T50) -->
+    <!-- (c) IDyOM のタブ(T50) -->
     <div class="side" data-for="idyom">
-      <h2>IDyOM</h2>
+      <h2>IDyOM <span id="idyom-set-wrap"></span></h2>
       <div id="idyom-info" class="box muted">-</div>
-      <h2>和声・句(読むだけ)</h2>
-      <div id="idyom-sel" class="box muted">帯を押すと、和声・句のタブのその位置に移ります。</div>
+      <div id="idyom-ctl" class="box" hidden></div>
+      <h2>選んだ位置(読むだけ)</h2>
+      <div id="idyom-sel" class="box muted">帯か線の点を押すと位置を選べます。帯を押すと和声・句のタブのその位置に移ります。</div>
+      <h2>位置ごとの IC の平均 <span id="idyom-stats-head" class="muted"></span></h2>
+      <div id="idyom-stats" class="box muted accuracy">-</div>
+      <h2>設定・学習データ</h2>
+      <div id="idyom-meta" class="box muted">-</div>
     </div>
   </aside>
 </main>

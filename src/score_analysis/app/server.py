@@ -6,7 +6,7 @@
 楽譜: PEDB の楽譜(演奏フォルダの *.xml。同じファイル名は 1 つにまとめる)か、--dir から選ぶ MusicXML(.xml / .musicxml / .mxl)
 画面: ページの楽譜(Verovio)に、和音(ローマ数字・機能の色)・調・終止・句の頭の帯を重ねる。推定を切り替え、2 つを比べる。楽譜の音を合成音で鳴らす。
       帯の上で直すと、楽譜ごとの分析の TSV(<analysis>/<楽譜名>.harmony.tsv)に人が直したファイルとして書く(POST /api/analysis。T41)。
-      タブ(T56): (a) 和声(和音・調・終止)、(b) 句(句の頭・旋律の線)、(c) IDyOM(骨組み。結果は <analysis>/idyom/、GET /api/idyom)
+      タブ(T56): (a) 和声(和音・調・終止)、(b) 句(句の頭・旋律の線)、(c) IDyOM(T50。結果は <analysis>/idyom/<組>/<楽譜名>.<流れ>.tsv、GET /api/idyom)
       和音の判定の単位(T55): (b') ha_direct を楽譜ごとの単位の指定(<analysis>/<楽譜名>.units.tsv)どおりに判定する推定 'ha' と、
       指定を変える POST /api/units(和声のタブ。分析の TSV が (b') を元にしていれば、変わった範囲だけ判定し直す)
 安全の約束は annotator・viewer と同じ: Host ヘッダが localhost・IP 以外の要求は 403(music_io/webutil.py)。
@@ -55,7 +55,7 @@ class App:
         self.analysis_dir = os.path.abspath(analysis_dir or harmony.DEFAULT_DIR)
         self.methods_dir = os.path.abspath(methods_dir or os.path.join(self.analysis_dir, 'methods'))
         self.expert_dir = expert_dir
-        self.idyom_dir = os.path.abspath(idyom_dir or os.path.join(self.analysis_dir, 'idyom'))   # IDyOM の結果(T49・T54。T56 は有無だけ)
+        self.idyom_dir = os.path.abspath(idyom_dir or os.path.join(self.analysis_dir, 'idyom'))   # IDyOM の結果(T49・T54。T50 で表示)
         self.evaluate = evaluate   # 手法ごとの精度(注釈のある曲)。(楽譜, [{id, label, h, missing}]) -> 表。None なら出さない
         self.svg_cache = {}
         # (b') ha_direct の重み(T55): None なら chord_dnn.model_path() の順(--chord-model > CHORD_DNN_MODEL > models/)、False なら使わない
@@ -143,9 +143,9 @@ class App:
         xml = self.xml_path(score)
         return dict(analysis.get(xml, source, compare, *self.dirs(), psid=psource, pcompare=pcompare, chord_model=self.cm), path=xml)
 
-    def idyom(self, score):
-        """IDyOM のタブ(T56 は骨組み): 結果のファイルの有無。なければ「まだ解析していない」"""
-        return analysis.idyom(self.xml_path(score), self.idyom_dir)
+    def idyom(self, score, set_name=None):
+        """IDyOM のタブ(T50): 結果(流れごとの IC・エントロピー・設定)。なければ available が False(「まだ解析していない」)"""
+        return analysis.idyom(self.xml_path(score), self.idyom_dir, set_name)
 
     def save(self, score, body):
         """画面の修正を楽譜ごとの分析の TSV に書く(analysis.save)。返すのは書いた後の画面の中身"""
@@ -212,7 +212,7 @@ def make_handler(app, extra_hosts=()):
                     return self._send(200, app.analysis(q.get('score', ''), q.get('source'), q.get('compare'),
                                                         q.get('psource'), q.get('pcompare')))
                 if u.path == '/api/idyom':
-                    return self._send(200, app.idyom(q.get('score', '')))
+                    return self._send(200, app.idyom(q.get('score', ''), q.get('set')))
                 if u.path == '/api/accuracy':
                     return self._send(200, app.accuracy(q.get('score', '')))
                 if u.path.startswith('/api/'):

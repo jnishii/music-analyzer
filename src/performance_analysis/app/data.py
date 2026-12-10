@@ -12,6 +12,9 @@
 楽曲分析: music_io.analysis_tsv.load_existing で楽譜ごとの TSV(<分析の置き場所>/<楽譜のファイル名>.harmony.tsv)を読む。
           なければ帯を出さない(自動推定は走らせない)
 
+IDyOM: music_io.idyom.note_columns で楽譜(MusicXML)の結果(<分析の置き場所>/idyom/<組>/<楽譜のファイル名>.<流れ>.tsv。T49・T54)を読み、
+          楽譜の音ごとの IC・エントロピー(旋律・バス・和声。note_table の idyom_* の列と同じ)を渡す。結果がなければ帯を出さない(読むだけ)
+
 予測の発音: 楽譜の位置(四分音符)ごとの「出来事の時刻」に当てた局所テンポの曲線(note_table.tempo_curve)の値。
   出来事のない位置(弾かれなかった音など)は、出来事の間を直線で結んで求める(両端の外は端の傾きで延ばす)。
   実際の発音との差が timing_dev_ms(note_table の列と同じ)
@@ -22,7 +25,7 @@ import numpy as np
 
 from alignment import align, notation
 from music_io import analysis_tsv as tsv
-from music_io import midi, musicxml, pedb
+from music_io import idyom, midi, musicxml, pedb
 
 from performance_analysis import note_table
 
@@ -147,7 +150,17 @@ def harmony_json(h):
                 has_phrases=h.phrases is not None)
 
 
-def build(spec, analysis_dir=None, half_beats=4.0, tempo_method='adaptive'):
+def idyom_dir_of(analysis_dir=None, idyom_dir=None):
+    return os.path.abspath(idyom_dir or idyom.default_dir(analysis_dir))
+
+
+def idyom_stamp(spec, analysis_dir=None, idyom_dir=None):
+    """結果のファイルの更新時刻の並び(キャッシュの鍵)"""
+    stem = os.path.splitext(os.path.basename(spec['score_name']))[0]
+    return tuple(os.path.getmtime(p) for r in idyom.find_results(idyom_dir_of(analysis_dir, idyom_dir), stem) for p in r['streams'].values())
+
+
+def build(spec, analysis_dir=None, half_beats=4.0, tempo_method='adaptive', idyom_dir=None):
     """画面のデータ。1段の楽譜の SVG は描かず、その元(strip_xml: 音符に id を付けた MusicXML)と楽譜全体の長さ(span 秒)を返す
     (Verovio は描画のスレッドで呼ぶので、サーバーが描く)"""
     xml_tpqn, _, _, measures = musicxml.read(spec['xml'])
@@ -179,6 +192,22 @@ def build(spec, analysis_dir=None, half_beats=4.0, tempo_method='adaptive'):
     except ValueError as e:
         harm_reason = f'楽曲分析の TSV を読めません: {e}'
 
+    # IDyOM(結果があるときだけ。読むだけ)
+    idir = idyom_dir_of(analysis_dir, idyom_dir)
+    stem = os.path.splitext(os.path.basename(spec['score_name']))[0]
+    found = idyom.find_results(idir, stem)
+    if found:
+        note_table.add_idyom(rows, spec['xml'], idir, set_name=found[0]['set'])
+    idy = dict(available=bool(found), dir=idir, set=found[0]['set'] if found else None,
+               streams=idyom.stream_order(found[0]['streams']) if found else [], harmony_stream=idyom.HARMONY_STREAM,
+               meta=None)
+    if found:
+        try:
+            first = found[0]['streams'].get('melody') or next(iter(found[0]['streams'].values()))
+            idy['meta'] = {k: v for k, v in idyom.read_result(first)[0].items() if k in ('IDyOM', '学習データ', '分割')}
+        except (ValueError, OSError):
+            pass
+
     snotes = []
     for r in rows:
         q, dq = float(r['beat']), float(r['dur_beats'] or 0)
@@ -189,7 +218,9 @@ def build(spec, analysis_dir=None, half_beats=4.0, tempo_method='adaptive'):
                            vz=_num(r.get('velocity_z'), 3), dev=_num(r.get('timing_dev_ms'), 1),
                            tempo=_num(r.get('local_tempo_bpm'), 1), melody=r['melody'], role=r.get('chord_role'),
                            ornament=r['ornament'], key=r.get('key', ''), roman=r.get('roman', ''),
-                           function=r.get('function', ''), phrase=r.get('phrase')))
+                           function=r.get('function', ''), phrase=r.get('phrase'),
+                           idyom={w: [_num(r.get(f'idyom_{w}_ic'), 3), _num(r.get(f'idyom_{w}_entropy'), 3)] for w in ('melody', 'bass', 'harmony')
+                                  if r.get(f'idyom_{w}_ic') is not None}))
     pnotes = []
     for p in sorted(match, key=lambda p: (p['on'], p['pitch_name'])):
         pnotes.append(dict(on=_num(p['on']), off=_num(p['off']), pitch=pedb.midi_pitch(p['pitch_name']), vel=p['vel'],
@@ -211,7 +242,7 @@ def build(spec, analysis_dir=None, half_beats=4.0, tempo_method='adaptive'):
                    median_abs_dev_ms=_num(np.median(np.abs(devs)), 1) if len(devs) else None)
     return dict(name=spec['name'], desc=spec['desc'], score=os.path.basename(spec['xml']), score_name=spec['score_name'],
                 audio=bool(spec['audio']), duration=_num(duration), notes=pnotes, score_notes=snotes, tempo=tempo,
-                measures=ms, harmony=harm, harmony_reason=harm_reason, harmony_path=hpath, summary=summary,
+                measures=ms, harmony=harm, harmony_reason=harm_reason, harmony_path=hpath, idyom=idy, summary=summary,
                 strip_xml=musicxml.colored(spec['xml'], colors, ids=True),
                 span=float(ms[-1]['t1'] - ms[0]['t0']) if ms else 0.0)
 

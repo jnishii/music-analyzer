@@ -1,6 +1,6 @@
 // 楽曲分析アプリ(T39・T41・T56): ページの楽譜(Verovio)の各段の下に、和音(ローマ数字・機能の色)・調・終止・句の頭の帯を重ねる。
 // 帯は楽譜の位置(四分音符)に沿う: 楽譜の音の始まりは、その音符の符頭の横の位置。音のない所は小節の中で比例させる。
-// タブ(T56): (a) 和声(和音・調・機能・終止を直す)、(b) 句(句の頭を置く・消す・動かす。旋律の線)、(c) IDyOM(骨組み。中身は T50)。
+// タブ(T56): (a) 和声(和音・調・機能・終止を直す)、(b) 句(句の頭を置く・消す・動かす。旋律の線)、(c) IDyOM(T50: 流れごとの IC の線の段・音符の色分け・位置ごとの IC の平均)。
 // 楽譜の選択・楽譜の表示・再生・取り消し/やり直し・テンポ・音量・状態の行はタブの外(共通)。タブを替えても曲・位置は変わらない。
 // 帯はどのタブでも 和音・調・終止・句 の順に出し、今のタブで直す帯は太く、ほかは薄く読むだけ。タブは URL の # に入れる。
 // 推定は和声と句で別々に選べる(和声: source / compare、句: psource / pcompare)。直すと楽譜ごとの分析の TSV に、
@@ -231,13 +231,20 @@ function relayout() {
 function bandRows() {
   const R = S.R, t = S.tab;
   const size = { harmony: { un: 12, ch: 17, key: 12, cad: 13, ph: 9 }, phrase: { ch: 10, key: 7, cad: 9, ph: 18 },
-                 idyom: { ch: 13, key: 9, cad: 10, ph: 11 } }[t];
+                 idyom: { ch: 11, key: 7, cad: 8, ph: 9 } }[t];
   const thick = (k) => (t === 'harmony' && k !== 'ph') || (t === 'phrase' && k === 'ph');
   const main = [], cmp = [];
   let y = 0;
   // 判定の単位の段(T55): 和声のタブで (b') が使えるときだけ、和音の段の上に
   const kinds = (t === 'harmony' && R && R.units && R.units.enabled ? ['un'] : []).concat(['ch', 'key', 'cad', 'ph']);
   for (const k of kinds) { main.push({ k, y, h: size[k], thick: thick(k) }); y += size[k]; }
+  // IDyOM のタブ(T50): 帯の下に流れごとの IC の線の段
+  const shown = t === 'idyom' ? idyomShown() : [];
+  if (shown.length) {
+    y += 3;
+    const h = laneHeight(shown.length, y);
+    for (const st of shown) { main.push({ k: 'ic:' + st, y, h, thick: true }); y += h; }
+  }
   const cmpKinds = t === 'harmony' && R && R.compare_data ? ['ch', 'key', 'cad'] : t === 'phrase' && R && R.phrase.compare_data ? ['ph'] : [];
   if (cmpKinds.length) {
     y += GAP;
@@ -333,6 +340,7 @@ function drawOverlay() {
   if (rows.cmp.length && S.tab === 'harmony') harmonyRows(frag, R.compare_data, rows.cmp, 'cmp', R.data);
   if (rows.cmp.length && S.tab === 'phrase') phraseRow(frag, pcmp, rowOf(rows.cmp, 'ph'), 'cmp', pmain);
   unitsRow(frag, rowOf(rows.main, 'un'));
+  idyomLanes(frag, rows);
   // 選んだ範囲(判定の単位を変える範囲。和声のタブ)
   const rg = S.tab === 'harmony' && R.units && R.units.enabled ? rangeSel() : null;
   if (rg) {
@@ -344,7 +352,7 @@ function drawOverlay() {
   // 段の左の名前
   const NAME = { un: '単位', ch: '和音', key: '調', cad: '終止', ph: '句' };
   for (const s of S.geo.systems) {
-    for (const r of rows.main) if (r.h >= 9) frag.appendChild(div('rowlbl' + (r.thick ? '' : ' thin'), 0, s.band + r.y + (r.h - 9) / 2, s.left - 6, 9, NAME[r.k]));
+    for (const r of rows.main) if (r.h >= 9) frag.appendChild(div('rowlbl' + (r.thick ? '' : ' thin'), 0, s.band + r.y + (r.h - 9) / 2, s.left - 6, 9, NAME[r.k] || STREAM_SHORT[r.k.slice(3)] || ''));
     if (rows.cmp.length) {
       const r = rows.cmp[0];
       frag.appendChild(div('rowlbl', 0, s.band + r.y + (r.h - 9) / 2, s.left - 6, 9, '比べる'));
@@ -353,6 +361,7 @@ function drawOverlay() {
   }
   ov.appendChild(frag);
   drawMelody();
+  applyNoteColors();
   drawCursor();
   $('diff-summary').textContent = diffSummary();
 }
@@ -1117,31 +1126,261 @@ function renderAccuracyHighlight() {
   for (const tr of $('paccuracy').querySelectorAll('tr[data-id]')) tr.classList.toggle('cur', !!R && (tr.dataset.id === R.phrase.source || tr.dataset.id === R.phrase.compare));
 }
 
-// ---- IDyOM のタブ(T56 は骨組み。結果のファイルの有無だけ。中身は T50)
-async function loadIdyom() {
+// ---- IDyOM のタブ(T50)
+// 結果(<analysis>/idyom/<組>/<楽譜名>.<流れ>.tsv)の流れごとの IC(とエントロピー)を、帯の下の線の段に出す。
+// 音符を IC で色分けでき、位置ごとの IC の平均の表は、今の和声・句の推定(帯と同じ)の終止・句の頭などの位置で数える。読むだけ。
+const NS = 'http://www.w3.org/2000/svg';
+const STREAM_JA = { melody: '旋律', bass: 'バス', harmony: '和声: 切り口の音高', harmony_pcset_rel: '和声: 切り口の音高クラス(主音から)',
+                    chord_d_rel: '和音名 D(主音から)', chord_a: '和音名 A', chord_b: '和音名 B', chord_d: '和音名 D(絶対)' };
+const STREAM_SHORT = { melody: '旋律', bass: 'バス', harmony: '切り口', harmony_pcset_rel: '切口相', chord_d_rel: '和音D相', chord_a: '和音A',
+                       chord_b: '和音B', chord_d: '和音D' };
+const STREAM_COLOR = { melody: '#2a78d6', bass: '#1b9468', harmony: '#8a5cd6', harmony_pcset_rel: '#b23a39', chord_d_rel: '#d9541f',
+                       chord_a: '#a8861a', chord_b: '#4a3d99', chord_d: '#52514e' };
+const IDYOM_DEFAULT = ['melody', 'bass', 'chord_d_rel'];
+const sName = (s) => STREAM_JA[s] || s;
+
+async function loadIdyom(setName = null) {
   if (!S.score) { $('idyom-info').textContent = '楽譜を選んでください。'; return; }
-  if (S.idyom && S.idyom.score === S.score) { renderIdyom(); return; }
-  const score = S.score;
+  if (setName === null && S.idyom && S.idyom.score === S.score) { renderIdyom(); return; }
+  const score = S.score, keep = S.idyom && S.idyom.score === score ? S.idyom : null;
   try {
-    const r = await getJSON(`/api/idyom?score=${encodeURIComponent(score)}`);
+    const r = await getJSON(`/api/idyom?score=${encodeURIComponent(score)}` + (setName !== null ? `&set=${encodeURIComponent(setName)}` : ''));
     if (score !== S.score) return;
-    S.idyom = { ...r, score };
-  } catch (e) { S.idyom = { score, error: e.message }; }
-  renderIdyom();
+    const avail = Object.keys(r.streams || {}).filter((s) => !r.streams[s].error);
+    let shown = keep ? keep.shown.filter((s) => avail.includes(s)) : IDYOM_DEFAULT.filter((s) => avail.includes(s));
+    if (!shown.length && avail.length && !keep) shown = [avail[0]];
+    S.idyom = { ...r, score, shown, colorBy: keep && avail.includes(keep.colorBy) ? keep.colorBy : '' };
+  } catch (e) { S.idyom = { score, error: e.message, shown: [], colorBy: '' }; }
+  if (S.tab === 'idyom') { drawOverlay(); renderSide(false); } else renderIdyom();
 }
+
+function idyomStreams() {
+  const I = S.idyom;
+  return I && I.available && !I.error ? Object.keys(I.streams).filter((s) => !I.streams[s].error) : [];
+}
+function idyomShown() {
+  const I = S.idyom, ok = idyomStreams();
+  return I && I.shown ? I.shown.filter((s) => ok.includes(s)) : [];
+}
+
+// 線の段の高さ: 段の間の空きに収まるように(足りなければ薄くする。14〜34px)
+function laneHeight(n, used) {
+  const sy = S.geo ? S.geo.systems : [];
+  let gap = Infinity;
+  for (let i = 0; i + 1 < sy.length; i++) gap = Math.min(gap, sy[i + 1].top - sy[i].bottom);
+  const room = Number.isFinite(gap) ? gap - BAND_TOP - 14 - used : 34 * n;
+  return Math.max(14, Math.min(34, Math.floor(room / n)));
+}
+
+const icMax = (st) => Math.max(1, Math.ceil(Math.max(0, ...st.events.map((e) => e[2] ?? 0))));
+
+// 線の段: 段(system)ごとに、出来事の頭の位置に IC の点と棒、点を結ぶ線、エントロピーの点線、平均の横線
+function idyomLanes(frag, rows) {
+  const I = S.idyom;
+  if (S.tab !== 'idyom' || !I || !I.available) return;
+  for (const r of rows.main) {
+    if (!r.k.startsWith('ic:')) continue;
+    const name = r.k.slice(3), st = I.streams[name], col = STREAM_COLOR[name] || '#52514e';
+    if (!st || st.error) continue;
+    const max = icMax(st), h = r.h, y = (v) => h - 2 - (Math.min(v, max) / max) * (h - 5);
+    S.geo.systems.forEach((s, si) => {
+      const ms = S.geo.ms.filter((m) => m.sys === si);
+      if (!ms.length) return;
+      const q0 = ms[0].q0, q1 = ms[ms.length - 1].q1, w = s.right - s.left;
+      const evs = st.events.filter((e) => e[0] >= q0 - 1e-6 && e[0] < q1 - 1e-6);
+      const box = div('icl', s.left, s.band + r.y, w, h);
+      const svg = document.createElementNS(NS, 'svg');
+      svg.setAttribute('width', w); svg.setAttribute('height', h);
+      const add = (tag, attrs, parent = svg) => {
+        const el = document.createElementNS(NS, tag);
+        for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+        parent.appendChild(el);
+        return el;
+      };
+      add('rect', { x: 0, y: 0, width: w, height: h, fill: '#fafaf8', stroke: '#e6e5df', 'stroke-width': 1 });
+      if (st.mean_ic !== null) add('line', { x1: 0, x2: w, y1: y(st.mean_ic), y2: y(st.mean_ic), stroke: col, 'stroke-opacity': .3, 'stroke-dasharray': '1 3' });
+      const pts = evs.map((e) => [qx(e[0]).x - s.left, e]);
+      const poly = (idx, attrs) => {
+        const d = pts.filter(([, e]) => e[idx] !== null).map(([x, e]) => `${x.toFixed(1)},${y(e[idx]).toFixed(1)}`).join(' ');
+        if (d) add('polyline', { points: d, fill: 'none', ...attrs });
+      };
+      poly(3, { stroke: col, 'stroke-opacity': .45, 'stroke-dasharray': '3 2', 'stroke-width': 1 });   // エントロピー
+      for (const [x, e] of pts) if (e[2] !== null) add('line', { x1: x, x2: x, y1: h - 1, y2: y(e[2]), stroke: col, 'stroke-opacity': .35, 'stroke-width': 1.5 });
+      poly(2, { stroke: col, 'stroke-width': 1.3, 'stroke-opacity': .8 });                              // IC
+      for (const [x, e] of pts) {
+        if (e[2] === null) continue;
+        const c = add('circle', { cx: x, cy: y(e[2]), r: 2.4, fill: col, class: 'icp', 'data-q': e[0] });
+        add('title', {}, c).textContent = `${posText(e[0])}${e[5] ? ' ' + e[5] : ''}: IC ${e[2].toFixed(2)} bit` + (e[3] !== null ? `・エントロピー ${e[3].toFixed(2)} bit` : '');
+        c.addEventListener('click', (ev) => { ev.stopPropagation(); selectPos(e[0]); });
+      }
+      if (S.posQ !== null && S.posQ >= q0 - 1e-6 && S.posQ < q1 - 1e-6) {
+        const x = qx(S.posQ).x - s.left;
+        add('line', { x1: x, x2: x, y1: 0, y2: h, stroke: '#0b0b0b', 'stroke-width': 1, 'stroke-opacity': .7 });
+      }
+      if (h >= 16) {
+        const t = add('text', { x: 2, y: 8, 'font-size': 8, fill: '#8a8983' });
+        t.textContent = `${max} bit`;
+      }
+      box.appendChild(svg);
+      frag.appendChild(box);
+    });
+  }
+}
+
+// 音符の色分け(IC が低い: 青、高い: 橙。流れの IC の 10〜90 パーセンタイルで飽和)
+let coloredNotes = [];
+function icColor(t) {
+  t = Math.max(0, Math.min(1, t));
+  const A = [42, 120, 214], B = [85, 85, 85], C = [224, 72, 31];
+  const [p, q, k] = t < .5 ? [A, B, t * 2] : [B, C, (t - .5) * 2];
+  return `rgb(${p.map((v, i) => Math.round(v + (q[i] - v) * k)).join(',')})`;
+}
+function applyNoteColors() {
+  for (const el of coloredNotes) { el.style.color = ''; el.style.fill = ''; el.style.stroke = ''; }
+  coloredNotes = [];
+  const I = S.idyom;
+  if (S.tab !== 'idyom' || !I || !I.colorBy || !I.streams || !I.streams[I.colorBy] || I.streams[I.colorBy].error) return;
+  const st = I.streams[I.colorBy], vals = Object.values(st.notes).sort((a, b) => a - b);
+  if (!vals.length) return;
+  const lo = vals[Math.floor(0.1 * (vals.length - 1))], hi = vals[Math.floor(0.9 * (vals.length - 1))];
+  for (const [id, v] of Object.entries(st.notes)) {
+    const el = document.getElementById('n-' + id);
+    if (!el) continue;
+    const c = icColor((v - lo) / ((hi - lo) || 1));
+    el.style.color = c; el.style.fill = c; el.style.stroke = c;   // 符頭は fill、符幹・加線は stroke
+    coloredNotes.push(el);
+  }
+}
+
+// 位置ごとの IC の平均。events: [[q, end, ic, entropy, phrase(結果の印), label]]
+// 小節の頭・拍の頭・拍の裏は楽譜の小節の頭からの四分音符の数で(拍は四分音符の近似)。句は今の句の推定の句の頭、終止は今の和声の推定の終止
+function idyomGroups(st) {
+  const R = S.R, evs = st.events, ph = R.phrase.data ? R.phrase.data.phrases : [], end = scoreEnd();
+  const idx = (f) => evs.map((e, i) => (f(e, i) ? i : -1)).filter((i) => i >= 0);
+  const frac = (q) => { const m = R.measures[measureOfQ(q)]; return q - (m ? m.q : 0); };
+  const G = [['全体', idx(() => true)]];
+  G.push(['小節の頭', idx((e) => near(frac(e[0]), 0))]);
+  const onBeat = (e) => near(frac(e[0]) % 1, 0) || near(frac(e[0]) % 1, 1);
+  G.push(['拍の頭(小節の頭以外)', idx((e) => !near(frac(e[0]), 0) && onBeat(e))]);
+  G.push(['拍の裏', idx((e) => !onBeat(e))]);
+  if (ph.length) {
+    G.push(['句の頭', idx((e) => ph.some((p) => near(p, e[0])))]);
+    const last = [];
+    ph.forEach((a, i) => {
+      const b = i + 1 < ph.length ? ph[i + 1] : end;
+      let k = -1;
+      evs.forEach((e, j) => { if (e[0] >= a - 1e-6 && e[0] < b - 1e-6) k = j; });
+      if (k >= 0) last.push(k);
+    });
+    G.push(['句の終わり(次の句の頭の前の出来事)', last]);
+  }
+  const arrive = [], before = [];
+  for (const s of R.data.segs) {
+    if (!s.cadence || R.data.missing.includes('終止')) continue;
+    const k = evs.findIndex((e) => e[0] >= s.q - 1e-6);
+    if (k < 0 || evs[k][0] >= s.end - 1e-6) continue;
+    arrive.push(k);
+    if (k > 0) before.push(k - 1);
+  }
+  if (!R.data.missing.includes('終止')) {
+    G.push(['終止の直前の出来事', before]);
+    G.push(['終止(和音の頭の出来事)', arrive]);
+  }
+  const fer = idx((e) => e[4] === -1);
+  if (fer.length) G.push(['フェルマータ(結果の印)', fer]);
+  return G;
+}
+const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+
+function renderIdyomStats() {
+  const R = S.R, sh = idyomShown(), box = $('idyom-stats');
+  if (!R || !sh.length) { box.textContent = '流れを選ぶと出ます。'; $('idyom-stats-head').textContent = ''; return; }
+  const lab = (id) => labelOf(id);
+  $('idyom-stats-head').textContent = `(和声: ${lab(R.source)}・句: ${lab(R.phrase.source)})`;
+  const tabs = sh.map((n) => idyomGroups(S.idyom.streams[n]));
+  const head = `<tr><th></th>${sh.map((n) => `<th title="${esc(sName(n))}">${esc(STREAM_SHORT[n] || n)}</th>`).join('')}</tr>`;
+  const rows = tabs[0].map(([label], gi) => {
+    const cells = sh.map((n, si) => {
+      const ev = S.idyom.streams[n].events, ids = tabs[si][gi][1];
+      const v = ids.map((i) => ev[i][2]).filter((x) => x !== null);
+      return `<td>${v.length ? mean(v).toFixed(2) : '-'} <span class="muted">(${v.length})</span></td>`;
+    });
+    return `<tr><th>${esc(label)}</th>${cells.join('')}</tr>`;
+  }).join('');
+  box.innerHTML = `<table>${head}${rows}</table><div class="muted small">平均の IC(bit)と出来事の数。` +
+    '拍は四分音符の近似。終止・句は上の推定(和声・句のタブの選択)のもの。</div>';
+}
+
+function renderIdyomSel() {
+  const R = S.R, I = S.idyom, box = $('idyom-sel');
+  if (!R || S.posQ === null) { box.textContent = '帯か線の点を押すと位置を選べます。帯を押すと和声・句のタブのその位置に移ります。'; return; }
+  const s = R.data.segs[segAt(R.data.segs, S.posQ)], pd = R.phrase.data, pi = pd ? phraseAt(pd.phrases, S.posQ) : -1;
+  let h = `<table><tr><th>位置</th><td>${esc(posText(S.posQ))}</td></tr>` +
+    `<tr><th>和音</th><td>${esc(s.key)} ${esc(s.roman)} ${esc(s.function)}${s.cadence ? ' ' + esc(s.cadence) : ''}</td></tr>` +
+    `<tr><th>句</th><td>${pi >= 0 ? `{${pi + 1}` : '-'}</td></tr>`;
+  for (const n of idyomShown()) {
+    const evs = I.streams[n].events;
+    let k = -1;
+    evs.forEach((e, j) => { if (e[0] <= S.posQ + 1e-6) k = j; });
+    const e = evs[k];
+    h += `<tr><th>${esc(STREAM_SHORT[n] || n)}</th><td>${e && S.posQ < e[1] + 1e-6 ? `IC ${e[2] !== null ? e[2].toFixed(2) : '-'}・エントロピー ${e[3] !== null ? e[3].toFixed(2) : '-'}${e[5] ? '(' + esc(e[5]) + ')' : ''}` : '-'}</td></tr>`;
+  }
+  box.innerHTML = h + '</table>';
+}
+
+function renderIdyomMeta() {
+  const I = S.idyom, box = $('idyom-meta');
+  const ok = idyomStreams();
+  if (!ok.length) { box.textContent = '-'; return; }
+  const common = ['IDyOM', '学習データ', '分割', '時刻', '調', 'phrase'];
+  const m0 = I.streams[idyomShown()[0] || ok[0]].meta;
+  let h = '<table>' + common.filter((k) => m0[k]).map((k) => `<tr><th>${esc(k)}</th><td class="small">${esc(m0[k])}</td></tr>`).join('') + '</table>';
+  for (const n of idyomShown()) {
+    const m = I.streams[n].meta;
+    h += `<details><summary>${esc(sName(n))}の設定</summary><table>` +
+      Object.entries(m).filter(([k]) => !common.includes(k)).map(([k, v]) => `<tr><th>${esc(k)}</th><td class="small">${esc(v)}</td></tr>`).join('') +
+      `<tr><th>平均</th><td class="small">IC ${I.streams[n].mean_ic?.toFixed(3)} bit・エントロピー ${I.streams[n].mean_entropy?.toFixed(3)} bit(${I.streams[n].n} 出来事)</td></tr>` +
+      `<tr><th>ファイル</th><td class="small">${esc(I.streams[n].path)}</td></tr></table></details>`;
+  }
+  box.innerHTML = h;
+}
+
 function renderIdyom() {
   const I = S.idyom;
+  const ctl = $('idyom-ctl');
   if (!I) { $('idyom-info').textContent = '読み込み中…'; return; }
-  if (I.error) { $('idyom-info').textContent = '読めませんでした: ' + I.error; return; }
-  $('idyom-info').innerHTML = I.available
-    ? `結果のファイルがあります(表示は T50 で作ります):<ul>${I.files.map((f) => `<li class="small">${esc(f)}</li>`).join('')}</ul>`
-    : `まだ解析していません。この楽譜の IDyOM の結果が ${esc(I.dir)} にありません。解析はコマンドで行います(T49・T54)。`;
-  const R = S.R;
-  if (!R || S.posQ === null) { $('idyom-sel').textContent = '帯を押すと、和声・句のタブのその位置に移ります。'; return; }
-  const s = R.data.segs[segAt(R.data.segs, S.posQ)], pd = R.phrase.data, pi = pd ? phraseAt(pd.phrases, S.posQ) : -1;
-  $('idyom-sel').innerHTML = `<table><tr><th>位置</th><td>${esc(posText(S.posQ))}</td></tr>` +
-    `<tr><th>和音</th><td>${esc(s.key)} ${esc(s.roman)} ${esc(s.function)}${s.cadence ? ' ' + esc(s.cadence) : ''}</td></tr>` +
-    `<tr><th>句</th><td>${pi >= 0 ? `{${pi + 1}` : '-'}</td></tr></table>`;
+  if (I.error) { $('idyom-info').textContent = '読めませんでした: ' + I.error; ctl.hidden = true; return; }
+  if (!I.available) {
+    $('idyom-info').innerHTML = `まだ解析していません。この楽譜の IDyOM の結果が ${esc(I.dir)} にありません。解析はコマンドで行います(scripts/score/idyom_analyze.py。docs/score_analysis/idyom.md)。`;
+    $('idyom-set-wrap').innerHTML = ''; ctl.hidden = true;
+    $('idyom-stats').textContent = '-'; $('idyom-stats-head').textContent = ''; $('idyom-meta').textContent = '-';
+    renderIdyomSel();
+    return;
+  }
+  const ok = idyomStreams(), bad = Object.keys(I.streams).filter((s) => I.streams[s].error);
+  $('idyom-info').innerHTML = `結果: <b>${esc(I.set || '(直下)')}</b> の ${ok.length} 流れ。線の段は IC(棒と実線)とエントロピー(点線)、点線の横線は曲の平均。` +
+    (bad.length ? `<div class="red small">読めない流れ: ${bad.map((s) => esc(s + '(' + I.streams[s].error + ')')).join('、')}</div>` : '');
+  $('idyom-set-wrap').innerHTML = I.sets.length > 1
+    ? `<select id="idyom-set">${I.sets.map((x) => `<option value="${esc(x.set)}" ${x.set === I.set ? 'selected' : ''}>${esc(x.set || '(直下)')}</option>`).join('')}</select>` : '';
+  const setSel = $('idyom-set');
+  if (setSel) setSel.onchange = () => loadIdyom(setSel.value);
+  ctl.hidden = false;
+  ctl.innerHTML = '<div class="small muted">流れ(線の段に出す)</div>' +
+    ok.map((s) => `<label class="chk"><input type="checkbox" data-stream="${esc(s)}" ${I.shown.includes(s) ? 'checked' : ''}>` +
+      `<span class="sw" style="background:${STREAM_COLOR[s] || '#52514e'}"></span>${esc(sName(s))}</label>`).join('') +
+    `<div class="row"><label>音符を色分け <select id="idyom-color"><option value="">しない</option>${ok.map((s) => `<option value="${esc(s)}" ${I.colorBy === s ? 'selected' : ''}>${esc(sName(s))}の IC</option>`).join('')}</select></label>` +
+    '<span class="icgrad" title="IC の 10〜90 パーセンタイルで飽和">低<i></i>高</span></div>';
+  ctl.onchange = (e) => {
+    if (e.target.dataset && e.target.dataset.stream) {
+      const s = e.target.dataset.stream;
+      I.shown = ok.filter((x) => (x === s ? e.target.checked : I.shown.includes(x)));
+    } else if (e.target.id === 'idyom-color') I.colorBy = e.target.value;
+    drawOverlay();
+    renderIdyomStats(); renderIdyomMeta(); renderIdyomSel();
+  };
+  renderIdyomSel();
+  renderIdyomStats();
+  renderIdyomMeta();
 }
 
 // ---- 鳴らす(合成音。四分音符の位置をテンポで秒にする)

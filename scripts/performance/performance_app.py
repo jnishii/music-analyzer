@@ -5,10 +5,11 @@
   局所テンポのグラフを並べる。演奏の合成音と録音を再生できる
 
 使い方: python3 scripts/performance/performance_app.py [--port 8768] [--data PEDBのフォルダ] [--projects output/annotator]
-                [--analysis output/score_analysis] [--host 127.0.0.1] [--no-open] [--browser 名前]
+                [--analysis output/score_analysis] [--idyom <analysis>/idyom] [--host 127.0.0.1] [--no-open] [--browser 名前]
         起動するとブラウザで http://127.0.0.1:8768/ を開く(--no-open で開かない)
 演奏: PEDB の演奏(人手の対応付け match か、同時記録 MIDI)、採譜 GUI のプロジェクトで保存した MIDI、MIDI と楽譜のパス
 楽曲分析: --analysis の <楽譜のファイル名>.harmony.tsv(scripts/score/analyze_harmony.py などで作る)。なければ帯を出さない
+IDyOM: --idyom の <組>/<楽譜のファイル名>.<流れ>.tsv(scripts/score/idyom_analyze.py)。あれば IDyOM の IC の帯を出せる。なければ出さない
 依存: verovio(1段の楽譜)
 """
 import argparse
@@ -24,7 +25,8 @@ ap.add_argument('--host', default='127.0.0.1')
 ap.add_argument('--data', help='PEDB のフォルダ(既定: 環境変数 PEDB_DIR か リポジトリ直下の data)')
 ap.add_argument('--projects', default='output/annotator', help='採譜 GUI のプロジェクトの場所')
 ap.add_argument('--analysis', help='楽曲分析の TSV の置き場所(既定: output/score_analysis)')
+ap.add_argument('--idyom', help='IDyOM の結果の置き場所(既定: <analysis>/idyom)')
 ap.add_argument('--no-open', action='store_true', help='ブラウザを自動で開かない')
 ap.add_argument('--browser', help='開くブラウザの名前(webbrowser が知っているもの。例: safari, chrome)')
 a = ap.parse_args()
-server.serve(a.port, a.data, a.projects, a.analysis, a.host, not a.no_open, a.browser)
+server.serve(a.port, a.data, a.projects, a.analysis, a.host, not a.no_open, a.browser, a.idyom)

@@ -52,6 +52,7 @@
     </div>
     <label title="1段の楽譜を出す(楽譜の位置は、局所テンポの曲線で求めた予測の時刻に置く)"><input id="show-strip" type="checkbox" checked>1段の楽譜</label>
     <label title="楽曲分析(局所の調・ローマ数字・機能・終止・句の頭)の帯を出す"><input id="show-harm" type="checkbox" checked>和声・句</label>
+    <label title="IDyOM の IC(予期しにくさ)の帯を出す。楽譜の結果(楽曲分析アプリの IDyOM のタブと同じファイル)があるときだけ"><input id="show-idy" type="checkbox" checked>IDyOM</label>
     <label title="局所テンポのグラフを出す"><input id="show-graph" type="checkbox" checked>グラフ</label>
   </div>
   <div class="tgroup">
@@ -80,6 +81,13 @@
     <canvas id="harm-band"></canvas>
   </div>
   <div id="harm-none" class="note" hidden></div>
+  <div id="idy" hidden>
+    <div class="harm-head"><span class="cap">IDyOM</span>
+      <select id="idy-stream" title="IC を出す流れ(楽譜の音ごとの値を、予測の発音の位置に出す)"><option value="melody">旋律</option><option value="bass">バス</option><option value="harmony">和声</option></select>
+      <span id="idy-info" class="note"></span></div>
+    <canvas id="idy-band"></canvas>
+  </div>
+  <div id="idy-none" class="note" hidden></div>
   <div id="roll-wrap"><canvas id="roll" tabindex="0"></canvas></div>
   <div id="graph" hidden>
     <div class="graph-head"><span class="cap">グラフ</span>

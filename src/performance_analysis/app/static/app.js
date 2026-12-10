@@ -145,6 +145,7 @@ function render() {
   markPlaying();
   updateStrip();
   drawHarm();
+  drawIdy();
   drawGraph();
 }
 
@@ -420,6 +421,62 @@ function drawHarmLane(hg, d, y, w, t0, t1) {
     hg.fillStyle = COLOR.text; hg.fillRect(Math.round(x) - 1, y, 3, HARM_LANE);
     hg.font = '700 14px "Hiragino Sans", sans-serif'; hg.fillText('{', Math.round(x) + 3, y + kh / 2 + 1);
   }
+}
+
+// ---- IDyOM の帯(楽曲分析アプリの IDyOM のタブと同じ結果を読むだけ。結果がなければ出さない。T50)
+// 楽譜の音ごとの IC(棒と実線)とエントロピー(点線)を、予測の発音の位置(局所テンポの曲線で求めた時刻)に置く。
+// 同じ位置の音(和音など)は 1 つにまとめる(旋律・バスは 1 音、和声は切り口・和音の値)
+const IDY_H = 44, IDY_COLOR = { melody: '#2a78d6', bass: '#1b9468', harmony: '#d9541f' };
+const IDY_JA = { melody: '旋律', bass: 'バス', harmony: '和声' };
+function idyPoints(stream) {
+  const by = new Map();
+  for (const n of S.data.score_notes) {
+    const v = n.idyom && n.idyom[stream];
+    if (v && v[0] !== null && !by.has(n.q)) by.set(n.q, [n.q, v[0], v[1], n.id]);
+  }
+  return [...by.values()].sort((a, b) => a[0] - b[0]);
+}
+function setIdy() {
+  const d = S.data, I = d && d.idyom, on = $('show-idy').checked;
+  $('idy').hidden = !(I && I.available && on);
+  $('idy-none').hidden = !(d && I && !I.available && on);
+  $('idy-none').textContent = d && I && !I.available ? `IDyOM の帯なし: この楽譜の結果がありません(${I.dir})` : '';
+  if (!I || !I.available) return;
+  const ok = ['melody', 'bass', 'harmony'].filter((w) => d.score_notes.some((n) => n.idyom && n.idyom[w]));
+  const sel = $('idy-stream');
+  for (const o of sel.options) o.hidden = o.disabled = !ok.includes(o.value);
+  if (!ok.includes(sel.value) && ok.length) sel.value = ok[0];
+  const hs = I.streams.includes(I.harmony_stream) ? I.harmony_stream : '';
+  $('idy-info').textContent = `結果: ${I.set || '(直下)'}・和声は ${hs || '流れなし'}` + (I.meta && I.meta['IDyOM'] ? `・IDyOM ${I.meta['IDyOM']}` : '');
+}
+function drawIdy() {
+  if ($('idy').hidden || !S.data.idyom) return;
+  const c = $('idy-band'), dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = IDY_H + 2;
+  if (c.height !== Math.round(h * dpr) || c.width !== Math.round(w * dpr)) { c.style.height = h + 'px'; c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+  const hg = c.getContext('2d'), st = $('idy-stream').value, col = IDY_COLOR[st] || '#52514e';
+  hg.setTransform(dpr, 0, 0, dpr, 0, 0);
+  hg.fillStyle = '#fff'; hg.fillRect(0, 0, w, h);
+  const pts = idyPoints(st), max = Math.max(1, Math.ceil(Math.max(0, ...pts.map((p) => p[1]))));
+  const y = (v) => h - 3 - (Math.min(v, max) / max) * (h - 8), t1 = tOf(W);
+  hg.save(); hg.beginPath(); hg.rect(KEYW, 0, w - KEYW, h); hg.clip();
+  const X = pts.map((p) => xOf(beatTime(p[0])));
+  hg.lineWidth = 1; hg.strokeStyle = col + '73'; hg.setLineDash([3, 2]);
+  hg.beginPath(); let moved = false;
+  pts.forEach((p, i) => { if (p[2] === null) return; moved ? hg.lineTo(X[i], y(p[2])) : hg.moveTo(X[i], y(p[2])); moved = true; });
+  hg.stroke(); hg.setLineDash([]);
+  hg.strokeStyle = col + '59'; hg.lineWidth = 1.5;
+  pts.forEach((p, i) => { if (X[i] < KEYW - 3 || X[i] > w + 3) return; hg.beginPath(); hg.moveTo(X[i], h - 1); hg.lineTo(X[i], y(p[1])); hg.stroke(); });
+  hg.strokeStyle = col; hg.lineWidth = 1.3; hg.beginPath();
+  pts.forEach((p, i) => (i ? hg.lineTo(X[i], y(p[1])) : hg.moveTo(X[i], y(p[1]))));
+  hg.stroke();
+  hg.fillStyle = col;
+  pts.forEach((p, i) => { if (X[i] < KEYW - 3 || X[i] > w + 3) return; hg.beginPath(); hg.arc(X[i], y(p[1]), 2.3, 0, 6.2832); hg.fill(); });
+  hg.restore();
+  hg.fillStyle = '#fff'; hg.fillRect(0, 0, KEYW, h);
+  hg.fillStyle = COLOR.text2; hg.font = '10px "Hiragino Sans", sans-serif'; hg.textBaseline = 'middle';
+  hg.fillText(IDY_JA[st] || st, 6, 10); hg.fillText(max + ' bit', 6, h - 9);
+  const xc = xOf(S.cursor);
+  if (xc >= KEYW && xc <= w) { hg.fillStyle = player.playing ? COLOR.play : COLOR.text; hg.fillRect(Math.round(xc), 0, 1.5, h); }
 }
 
 // ---- グラフ(下の段)。今は局所テンポの曲線(出来事ごとの値を線で結ぶ)。中身は T43 で検討する
@@ -722,6 +779,7 @@ async function loadPerformance() {
     $('summary').textContent = `${d.desc} | 楽譜 ${d.score}(${sm.n_score_notes} 音)| 演奏 ${sm.n_perf_notes} 音・余分 ${sm.extra}・抜け ${sm.missing}` +
       `・音高の誤り ${sm.pitch_errors} | 平均テンポ ${sm.mean_tempo_bpm} BPM | ずれの絶対値の中央値 ${sm.median_abs_dev_ms ?? '-'}ms`;
     setHarm();
+    setIdy();
     resize();       // 帯の出し入れでロールの高さが変わる
     setStrip();
     resize();
@@ -752,6 +810,8 @@ $('vol-midi').oninput = (e) => { if (synthGain) synthGain.gain.value = +e.target
 document.querySelectorAll('input[name=mode]').forEach((r) => { r.onchange = () => { if (player.playing) player.play(S.cursor); }; });
 $('show-strip').onchange = () => { setStrip(); resize(); };
 $('show-harm').onchange = () => { setHarm(); resize(); };
+$('show-idy').onchange = () => { setIdy(); resize(); };
+$('idy-stream').onchange = draw;
 $('show-graph').onchange = (e) => { $('graph').hidden = !e.target.checked || !S.data; resize(); };
 $('show-pred').onchange = draw;
 $('color-by').onchange = (e) => { $('legend-dev').hidden = e.target.value !== 'dev'; $('legend-vel').hidden = e.target.value !== 'vel'; draw(); };

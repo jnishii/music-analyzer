@@ -138,6 +138,8 @@ python3 scripts/performance/analyze_deviation.py [--dcml <DCML の注釈>]   # �
 # 表の楽譜分析の列: key 局所の調(大文字=長調、小文字=短調)、roman ローマ数字、function T/S/D、
 #   cadence その位置に到着する終止(PAC/IAC/HC/DC)、beats_to_cadence 次の終止までの四分音符の数、next_cadence 次の終止の種類、
 #   phrase 句の番号、phrase_pos 句の中の位置(0〜1)、beats_from_phrase_start / beats_to_phrase_end 句の頭から / 次の句の頭までの四分音符の数
+# 表の IDyOM の列(T50。結果 output/score_analysis/idyom/<組>/<楽譜名>.<流れ>.tsv があるときだけ。なければ空): idyom_melody_ic・idyom_melody_entropy(旋律のその音符の
+#   IC・エントロピー、bit)、idyom_bass_*(バス)、idyom_harmony_*(その音を含む切り口・和音の値。流れは chord_d_rel。docs/score_analysis/idyom.md の 9 節)
 
 # 楽譜分析(調・和声・終止・句)
 python3 scripts/score/analyze_harmony.py                    # PEDB の全楽譜 -> output/score_analysis/<楽譜名>.harmony.tsv
@@ -254,7 +256,8 @@ python3 scripts/transcribe/annotator.py --dir ./data   # 「選ぶ…」の一�
 
 楽譜ごとの調・和声(ローマ数字・機能)・終止・句の頭を、ページの楽譜に重ねて見る画面。細かい決まりと API は
 [docs/score_analysis/app_spec.md](docs/score_analysis/app_spec.md)。帯の上で直すと楽譜ごとの分析の TSV に人が直したファイルとして書く(T41)。
-タブ(T56): **和声**(和音・調・機能・終止を見て直す)・**句**(句の頭を置く・消す・動かす。旋律の線)・**IDyOM**(骨組み。中身は T50)。
+タブ(T56): **和声**(和音・調・機能・終止を見て直す)・**句**(句の頭を置く・消す・動かす。旋律の線)・**IDyOM**(T50: 流れごとの IC・エントロピーの線の段、
+音符の IC の色分け、位置ごとの IC の平均の表、設定の表示。結果は `output/score_analysis/idyom/<組>/<楽譜名>.<流れ>.tsv`、読むだけ。BCMCL のコラールは `--dir BCMCL/Algorithm_D`)。
 楽譜の選択・再生・取り消し/やり直し・テンポ・音量はタブの外で共通。タブは URL の #(`#harmony` `#phrase` `#idyom`)に入る。
 
 ```sh
@@ -317,6 +320,7 @@ python3 scripts/performance/performance_app.py   # 起動するとブラウザ�
   - 1段の楽譜: 楽譜の位置を、局所テンポの曲線で求めた予測の時刻に置く。音符と実際の発音を線で結ぶ(線の色はずれ)。
     弾かれなかった音は赤、音高の誤りは橙。音符をクリックするとその音へ移る
   - 和声・句の帯: 局所の調・ローマ数字(機能で色分け)・終止・句の頭(ロールにも破線)
+  - IDyOM の帯(T50): 楽譜の音ごとの IC・エントロピー(旋律・バス・和声から選ぶ)を予測の発音の位置に。`--idyom`(既定 `<analysis>/idyom`)の結果があるときだけ(読むだけ)
   - MIDI ロール: 楽譜の音ごとに、予測の発音(紫の細い印)と実際の発音(棒)を線で結ぶ。棒の色はずれ
     (実際 − 予測 = note_table の timing_dev_ms。青 = 早い、橙 = 遅い、±60ms で飽和)、濃さはベロシティ。
     「色: ベロシティ」で velocity_z の濃さに切り替える。弾かれなかった音は赤い破線の枠、楽譜にない音・装飾の音は灰色の枠。

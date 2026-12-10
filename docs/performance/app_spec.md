@@ -20,12 +20,13 @@ python3 scripts/performance/performance_app.py   # 起動するとブラウザ�
 | `--data` | 環境変数 PEDB_DIR か リポジトリ直下の data | PEDB のフォルダ |
 | `--projects` | output/annotator | annotator のプロジェクトの場所 |
 | `--analysis` | output/score_analysis | 楽曲分析の TSV の置き場所 |
+| `--idyom` | `<analysis>/idyom` | IDyOM の結果の置き場所(`<組>/<楽譜のファイル名>.<流れ>.tsv`。T50) |
 
 - 依存は music_io・alignment・performance_analysis と verovio(1段の楽譜)。採譜のコード(piano_transcribe)には依存しない
 - 局所テンポの窓(half_beats)と方式(tempo_method)はサーバーの内部の既定(4 拍・adaptive)で、起動のオプションにはない
 - Host ヘッダが localhost・IP・`--host` の名前以外の要求は 403(DNS リバインディング対策、music_io/webutil.py)。外部に公開しない前提
 - ポート 8768。楽曲分析アプリ(8767)・annotator(8765)・score_viewer(8766)と別なので同時に起動できる
-- 画面のデータは最近の 4 件までキャッシュする。鍵は演奏の指定・元のファイルの更新時刻・分析の TSV の更新時刻
+- 画面のデータは最近の 4 件までキャッシュする。鍵は演奏の指定・元のファイルの更新時刻・分析の TSV と IDyOM の結果の更新時刻
 
 ## 入力: 演奏の選び方
 
@@ -56,6 +57,11 @@ annotator に近い横のタイムライン(時刻が横軸)。上から次の�
      (annotator・score_viewer と共有。Verovio は最初に使ったスレッドでしか正しく動かない)
 2. **和声・句の帯**: 局所の調(大文字=長調、小文字=短調。長調は黄、短調は紫の地)・ローマ数字(機能で色分け: T 青系 / S 緑系 / D 橙系)・
    終止(赤い印)・句の頭(帯とロールに破線)。帯の上に出所(人が直した・専門家・自動)と TSV のパスを出す。直せない(楽曲分析アプリで直す)
+   **IDyOM の帯**(T50): 和声・句の帯の下。楽譜の音ごとの IC(棒と点と実線、bit)とエントロピー(点線)を、予測の発音の位置(局所テンポの曲線で求めた時刻)に置く。
+   流れは「旋律・バス・和声」から選ぶ(結果のあるものだけ)。同じ位置の音(和音など)は 1 つにまとめる。値は note_table の idyom_* の列と同じ
+   (旋律・バスはその出来事の音符、和声は chord_d_rel の、その音を含む切り口・和音の値)。結果は楽曲分析アプリの IDyOM のタブと同じファイル
+   (`<analysis>/idyom/<組>/<楽譜のファイル名>.<流れ>.tsv`)を**読むだけ**。**なければ帯を出さず、理由を出す**(解析はしない)。ツールバーの「IDyOM」で出し入れ。
+   縦軸は流れごとの 0〜IC の最大(切り上げた整数)で、左に流れの名前と最大を出す
 3. **MIDI ロール**
    - 楽譜の音ごとに、予測の発音(紫の細い印)と実際の発音(棒)を線で結ぶ
    - 棒の色: 既定は「発音のずれ」 = 実際 − 予測 = note_table の timing_dev_ms(青 = 早い、橙 = 遅い、**±60ms で飽和**)、濃さはベロシティ。
@@ -98,7 +104,8 @@ annotator に近い横のタイムライン(時刻が横軸)。上から次の�
 notes(演奏の音: on・off・pitch・vel・sid(対応した楽譜音の ID)・status・err)・
 score_notes(楽譜の音: id・q・bar・pitch・staff・dur・pred・status・on・off・vel・vz・dev・tempo・melody・role・ornament と、
 分析があれば key・roman・function・phrase)・tempo([拍, 予測の時刻, BPM] の列)・measures(n・q・len・t0・t1)・
-harmony(segs・phrases・source・path・expert・has_phrases。なければ null)と harmony_reason・harmony_path・summary・strip_svg・seconds。
+harmony(segs・phrases・source・path・expert・has_phrases。なければ null)と harmony_reason・harmony_path・
+idyom(available・dir・set・streams・harmony_stream・meta。T50。score_notes の idyom は {melody|bass|harmony: [IC, エントロピー]} で、結果がなければ {})・summary・strip_svg・seconds。
 エラーは 400(指定が読めない・ファイルがない)か 500。
 
 ## 楽譜と書き起こしの比較(score_viewer)

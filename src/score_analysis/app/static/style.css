@@ -127,3 +127,16 @@ body[data-tab="idyom"] .side[data-for="idyom"] { display: block; }
 .rng { border: 2px solid #2a78d6; background: rgba(42, 120, 214, .08); border-radius: 3px; pointer-events: none; z-index: 2; }
 .sw.rng { border: 2px solid #2a78d6; background: rgba(42, 120, 214, .08); }
 #un-list { max-height: 140px; }
+
+/* IDyOM のタブ(T50) */
+.icl { z-index: 2; }
+.icl svg { display: block; overflow: visible; }
+.icl circle.icp { cursor: pointer; }
+.icl circle.icp:hover { r: 4; }
+.chk { display: flex; align-items: center; gap: 5px; margin: 2px 0; }
+.icgrad { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--text-2); }
+.icgrad i { width: 60px; height: 8px; border-radius: 3px; background: linear-gradient(90deg, #2a78d6, #555, #e0481f); }
+#idyom-meta details { margin: 4px 0; }
+#idyom-meta summary { cursor: pointer; }
+#idyom-stats th { font-weight: normal; }
+#idyom-stats td { text-align: right; white-space: nowrap; }

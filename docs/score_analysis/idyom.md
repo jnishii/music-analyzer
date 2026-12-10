@@ -394,7 +394,7 @@ new_ids(その時刻に鳴り始めた音符 ID)・phrase・ic・entropy・proba
 
 - `output/score_analysis/idyom/bcmcl/<楽譜のファイル名>.<流れ>.tsv`(123 曲 × 8 = 984 ファイル)。各コラールの値はそのコラールを含まない分割(grouped)で学習したモデルの予測。
   chord_c は chord_d と同じなので書いていない
-- 和声の主には harmony_pcset_rel と chord_d_rel を勧める(h-cpitch は声部の配置の驚きが大きく混ざる。T50 の画面では切り替えられるようにする)
+- 和声の主には harmony_pcset_rel と chord_d_rel を勧める(h-cpitch は声部の配置の驚きが大きく混ざる。T50 の画面では切り替えられる。note_table の列は chord_d_rel。9 節)
 - 作業のフォルダ(データベース・分け方・runs.tsv・選択のキャッシュ)は scratchpad に置いた。作り直すときは `idyom_analyze.py prepare` -> `run`・`select` -> `write` -> `summary`
   (選択は数時間かかる。選んだ系は上の表から `--source` に渡せばよい)
 
@@ -439,7 +439,44 @@ new_ids(その時刻に鳴り始めた音符 ID)・phrase・ic・entropy・proba
 同じ和音名の位置でも、A は和音名のない切り口を飛ばして列が短く(4,515)、前後の文脈が違うので IC が高い(B との差 0.30 bit は文脈だけの違い)。
 C・D は掛留・非和声音の扱いで和音名が変わる所(7.9%)があり、B より 0.12 bit 低い(どの和音名の変化が効いているかは確かめていない)。C と D の 1 つ目の和音名は同じ(6.3)
 
-## 9. 出典
+## 9. 楽曲分析アプリの IDyOM のタブと音符ごとの表の列(T50、2026-12-10)
+
+結果の TSV(8 節までで作ったもの)を、画面と note_table から**読むだけ**で使う。解析は `scripts/score/idyom_analyze.py`。
+
+### 9.1 結果のファイルと音符の対応(music_io/idyom.py)
+
+- 置き場所: `<分析の置き場所>/idyom/<組>/<楽譜のファイル名(拡張子なし)>.<流れ>.tsv`(`find_results`。サブフォルダを下まで探し、直下も見る。組は bcmcl・pedb など。
+  流れの名前に `.` は含めない)。BCMCL は Algorithm_D の楽譜のファイル名、PEDB は演奏フォルダの xml のファイル名(T54)
+- 出来事 -> 楽譜の位置(`event_spans`): 行の new_ids(なければ note_ids)の音符の楽譜の位置の最小。MusicXML の読み込みでタイの続きの音符は落ちるので、
+  その音符の ID しかない行(BCMCL の和音名で 1 曲に数か所)は、行の onset から求める(分かる行の「楽譜の位置 − onset」の中央値で補う。弱起の空白の差)。
+  BWV 10.07a の chord_d_rel で確かめた(補う前は 53 行のうち 6 行が位置なし、補った後は 0。旋律・バス・harmony は全行で位置が分かる)
+- 音符への割り当て(`values_by_note`): 旋律・バスは行の note_ids の音符に(1 つの音符が 1 つの出来事)。和声・和音名の流れは、**その音符の発音の位置を含む出来事**
+  (出来事の頭 <= 位置 < 出来事の終わり。終わりは頭 + dur を次の出来事の頭で切る)の値。4 声の切り口の流れでは、音符が鳴り始める切り口の値になる
+  (伸びている音符は鳴り始めの切り口のまま)。和音名の流れの出来事は、和音名の付いた切り口だけ(付かない切り口は飛ばしてある)ので、その間の音符には値が付かないことがある
+
+### 9.2 note_table の列
+
+| 列 | 内容 |
+|---|---|
+| idyom_melody_ic・idyom_melody_entropy | 旋律の出来事のその音符の IC・エントロピー(bit)。旋律でない音(内声など)は空 |
+| idyom_bass_ic・idyom_bass_entropy | バスの出来事のその音符 |
+| idyom_harmony_ic・idyom_harmony_entropy | その音を含む切り口・和音の値 |
+
+- **和声に使う流れ**: 既定は **chord_d_rel**(和音名 D の根音・種類を、調の主音からの相対の整数にして学習したもの。T49 の勧め。`music_io.idyom.HARMONY_STREAM`)。
+  harmony_pcset_rel も勧められる(切り口の音高クラスの集合。4 声の切り口なので音符ごとの値になる)が、和音名の流れのほうが LTM の平均 IC が低く(3.831 対 5.038 bit)、
+  PEDB では T53 の (b') の和音名と同じ符号にそろえる(T54)ので、これにした。`note_columns(…, harmony_stream=)` で替えられる(ファイルの列の名前は変わらない。どの流れを使ったかは呼ぶ側の記録)
+- 結果のファイルがなければ列は空(行に値を足さない)。`note_table.analyze` と `analyze_midi` は `idyom_dir`(既定 `<harmony_dir>/idyom`)を取る。
+  読み込みは `music_io.idyom.note_columns(idyom_dir, xml_path)`(楽譜の MusicXML を読み直すので、結果がないとき以外はわずかに遅くなる。BCMCL の 1 曲で 0.02 秒)
+- 列は COLS の最後に足した(COLS を使う検査・スクリプトの先頭の列の並びは変わらない)
+
+### 9.3 画面
+
+楽曲分析アプリの IDyOM のタブ([app_spec.md](app_spec.md) の「IDyOM のタブ」)と、演奏の分析アプリの IDyOM の帯([../performance/app_spec.md](../performance/app_spec.md))。
+どちらも同じ結果のファイルを読むだけ。BCMCL の BWV 10.07a(組を守る分割の 7 番目)の位置ごとの平均(和声は自動の推定): 旋律の全体 2.14 bit(43 出来事)、
+フェルマータ 1.05 bit(3)、バスの全体 2.58、chord_d_rel の全体 4.03・フェルマータ 1.07。8.1 の曲集の表と同じ向き(句の終わりで低い)で、画面の数字は
+ファイルから数え直した値と一致した。
+
+## 10. 出典
 
 - BCMCL: Ju, Y. ほか (2020). Automatic Chord Labelling: A Figured Bass Approach. *Proceedings of the 7th International Conference on
   Digital Libraries for Musicology (DLfM 2020)*(題と会議は BCMCL の README による。著者の全員は論文で確かめる)。

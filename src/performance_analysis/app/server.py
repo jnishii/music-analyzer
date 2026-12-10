@@ -30,10 +30,12 @@ CACHE_SIZE = 4
 
 
 class App:
-    def __init__(self, data_dir=None, projects='output/annotator', analysis_dir=None, half_beats=4.0, tempo_method='adaptive'):
+    def __init__(self, data_dir=None, projects='output/annotator', analysis_dir=None, half_beats=4.0, tempo_method='adaptive',
+                 idyom_dir=None):
         self.root = pedb.data_dir(data_dir)
         self.projects = os.path.abspath(projects) if projects else None
         self.analysis_dir = analysis_dir   # 楽曲分析の TSV の置き場所(None なら music_io.analysis_tsv.DEFAULT_DIR)
+        self.idyom_dir = idyom_dir         # IDyOM の結果の置き場所(None なら <analysis_dir>/idyom。T50)
         self.half_beats, self.tempo_method = half_beats, tempo_method
         self.cache, self.lock = {}, threading.Lock()
         self.render_thread = notation.RENDER_THREAD   # Verovio は1本のスレッドで(annotator・viewer と共有)
@@ -49,12 +51,12 @@ class App:
         hp = data.analysis_path(spec, self.analysis_dir)
         stamp = tuple(os.path.getmtime(p) for p in data.source_files(spec))
         key = (q.get('perf'), q.get('midi'), q.get('score'), q.get('audio'), stamp,
-               os.path.getmtime(hp) if os.path.exists(hp) else None)
+               os.path.getmtime(hp) if os.path.exists(hp) else None, data.idyom_stamp(spec, self.analysis_dir, self.idyom_dir))
         with self.lock:
             if key in self.cache:
                 return self.cache[key]
         t0 = time.time()
-        res = data.build(spec, self.analysis_dir, self.half_beats, self.tempo_method)
+        res = data.build(spec, self.analysis_dir, self.half_beats, self.tempo_method, self.idyom_dir)
         xml, span = res.pop('strip_xml'), res.pop('span')
         res['strip_svg'] = self.render_thread.submit(notation.render_strip, xml, span,
                                                      (spec['xml'], os.path.getmtime(spec['xml']))).result()
@@ -125,8 +127,8 @@ def make_handler(app, extra_hosts=()):
 
 
 def serve(port=8768, data_dir=None, projects='output/annotator', analysis_dir=None, host='127.0.0.1',
-          open_browser=True, browser=None):
-    app = App(data_dir, projects, analysis_dir)
+          open_browser=True, browser=None, idyom_dir=None):
+    app = App(data_dir, projects, analysis_dir, idyom_dir=idyom_dir)
     httpd = webutil.bind_server(ThreadingHTTPServer, host, port, make_handler(app, extra_hosts=(host,)))
     url = f'http://{host}:{port}/'
     print(f'演奏の分析: {url}  終了は Ctrl+C', flush=True)
