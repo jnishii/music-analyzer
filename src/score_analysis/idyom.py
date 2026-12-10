@@ -6,6 +6,7 @@
     harmony  4 声の出来事(声部 1〜4)。IDyOM の :texture :harmony で切り口(新しい音が鳴るたびに鳴っている音すべて)にする
     chord_a〜chord_d  BCMCL の和音をまとめた段の和音名(Algorithm A〜D)の並び。和音名を整数にして cpitch に入れる
                       (IDyOM のデータベースに文字の列がないため。T47 の 3.6)。和音名のない切り口は飛ばす
+    *_rel            和音名の根音・切り口の音高クラスを、調の主音からの半音数にしたもの(relative_stream。T49)
 
 出来事の形は music_io.idyom(楽譜にも演奏にも使う共通の形)。時刻は四分音符を 1 とする Fraction。
 タイはつなぐ(music_io.musicxml.read がつなぐ)、装飾の音(前打音・後打音)は除いて数を記録する。
@@ -104,6 +105,24 @@ def _phrases(line, fermata):
     return marks
 
 
+def phrase_marks(onsets, melody):
+    """旋律の句の印を、ほかの流れ(切り口・和音名)の出来事の時刻に写す。旋律の句の終わり(フェルマータ)の音が鳴り始める時刻の出来事を -1、
+    その音が終わった後の最初の出来事と、最初の出来事を +1。onsets は時刻の昇順"""
+    ends = [(e.onset, e.onset + e.dur) for e in melody.events if e.phrase == -1]
+    marks = [0] * len(onsets)
+    if onsets:
+        marks[0] = 1
+    for t0, t1 in ends:
+        for k, t in enumerate(onsets):
+            if t == t0:
+                marks[k] = -1
+            if t >= t1:
+                if k > 0 and onsets[k - 1] < t1:
+                    marks[k] = 1
+                break
+    return marks
+
+
 def _has_fermata(n):
     return 'Fer' in (n.get('ornament') or '')
 
@@ -159,7 +178,10 @@ def chorale(path, chord_paths=None):
     for alg in CHORD_ALGORITHMS:
         p = (chord_paths or {}).get(alg)
         if p:
-            streams[f'chord_{alg.lower()}'] = seq(name, chord_events(p, chordify, q))
+            evs = chord_events(p, chordify, q)
+            for e, ph in zip(evs, phrase_marks([e.onset for e in evs], streams['melody'])):
+                e.phrase = ph
+            streams[f'chord_{alg.lower()}'] = seq(name, evs)
     return dict(streams=streams, info=info, tpqn=tpqn, measures=measures, offset=offset)
 
 
@@ -194,6 +216,38 @@ def chord_events(path, chordify, q):
         dur = Fraction(nxt - t, tpqn) if nxt is not None else Fraction(1)
         out.append(Event(onset=q(t), dur=dur, pitch=0, note_ids=(i,), label=lab))
     return out
+
+
+NOTE_PC = {'C': 0, 'D': 2, 'E': 4, 'F': 5, 'G': 7, 'A': 9, 'B': 11}
+
+
+def tonic_pc(fifths, mode):
+    """調号と長短(0 長調・9 短調)から主音の音高クラス"""
+    return ((fifths * 7) % 12 + (9 if mode == 9 else 0)) % 12
+
+
+def relative_chord(label, tonic):
+    """music21 の和音名(F#m7・B-・A/o7 など)の根音を主音からの半音数にした名前(例: 主音 G で D7 -> 7:7)。
+    根音が読めなければ元の名前のまま"""
+    m = re.match(r'([A-G])([#-]*)(.*)$', label)
+    if not m:
+        return label
+    pc = (NOTE_PC[m.group(1)] + m.group(2).count('#') - m.group(2).count('-')) % 12
+    return f'{(pc - tonic) % 12}:{m.group(3)}'
+
+
+def relative_stream(seq, kind):
+    """主音からの相対にした流れ(調を移しても同じ符号になる)。kind: 'chord'(和音名の根音)か 'pcset'(label が '0-4-7' の集合)"""
+    t = tonic_pc(seq.keysig, seq.mode)
+    evs = []
+    for e in seq.events:
+        if kind == 'chord':
+            lab = relative_chord(e.label, t)
+        else:
+            lab = '-'.join(map(str, sorted((int(x) - t) % 12 for x in e.label.split('-'))))
+        evs.append(Event(onset=e.onset, dur=e.dur, pitch=0, note_ids=e.note_ids, voice=e.voice, phrase=e.phrase, label=lab))
+    return Sequence(name=seq.name, events=evs, keysig=seq.keysig, mode=seq.mode, barlength=seq.barlength, pulses=seq.pulses,
+                    info=dict(seq.info))
 
 
 def chord_codes(seqs):

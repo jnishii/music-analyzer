@@ -212,3 +212,21 @@ def test_idyom_end_to_end(tmp_path, chorale_path):
     idy.import_lisp(str(lisp), 2, 'h')
     out = idy.analyse(2, str(work / 'out'), target='(h-cpitch)', source='(h-cpitch)', models='stm', k=1, texture='harmony')
     assert int(out['events']) == len(mi.harmony_slices(r['streams']['harmony'])) == 5
+
+
+def test_relative_chord_and_stream():
+    assert si.tonic_pc(1, 0) == 7 and si.tonic_pc(-2, 9) == 7           # ト長調・ト短調
+    assert si.relative_chord('D7', 7) == '7:7' and si.relative_chord('B-', 7) == '3:'
+    assert si.relative_chord('F#o', 7) == '11:o' and si.relative_chord('A/o7', 7) == '2:/o7'
+    seq = mi.Sequence('x', [mi.Event(F(0), F(1), 0, label='2-7-11'), mi.Event(F(1), F(1), 0, label='0-4-7')], keysig=1, mode=0)
+    rel = si.relative_stream(seq, 'pcset')
+    assert [e.label for e in rel.events] == ['0-4-7', '0-5-9']
+
+
+def test_phrase_marks(chorale_path):
+    r = si.chorale(chorale_path, {'D': chorale_path})
+    mel = r['streams']['melody']
+    # フェルマータは 6 拍目から 8 拍目まで。切り口 0, 2, 4, 5, 6 -> 最初が +1、6 が -1
+    assert si.phrase_marks([F(0), F(2), F(4), F(5), F(6)], mel) == [1, 0, 0, 0, -1]
+    assert si.phrase_marks([F(0), F(6), F(7), F(8), F(9)], mel) == [1, -1, 0, 1, 0]
+    assert [e.phrase for e in r['streams']['chord_d'].events] == [1, 0, 0, -1]

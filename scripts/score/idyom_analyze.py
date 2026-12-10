@@ -17,7 +17,8 @@ IDyOM(オリジナルの 1.8、SBCL)を scripts/score/idyom/run.sh で動かす�
     python3 scripts/score/idyom_analyze.py write --stream melody --source "(cpitch)" --models both+ [--out output/score_analysis/idyom/bcmcl]
     python3 scripts/score/idyom_analyze.py summary [--out ...]                          # 曲集の見通し(位置ごとの IC など)
 流れ: melody(ソプラノ)・bass(バス)・harmony(4 声の切り口。IDyOM の :texture :harmony、h-cpitch)・
-      harmony_pcset(切り口を音高クラスの集合にして整数で渡したもの)・chord_a〜chord_d(BCMCL の和音名。整数で渡す)
+      harmony_pcset(切り口を音高クラスの集合にして整数で渡したもの)・chord_a〜chord_d(BCMCL の和音名。整数で渡す)・
+      harmony_pcset_rel・chord_d_rel(集合・和音名の根音を調の主音からの半音数にしたもの)
 結果(write): <out>/<楽譜のファイル名(Algorithm_D の、拡張子なし)>.<流れ>.tsv。music_io.idyom.write_result の形(頭に設定・版・学習データ・分割)。
       各コラールの値は、そのコラールを含まない分割で学習したモデルの予測(交差検証の予測をそのまま使う)
 
@@ -41,7 +42,8 @@ from score_analysis import idyom as si  # noqa: E402
 DEFAULT_BCMCL = os.path.join(ROOT, 'BCMCL')
 DEFAULT_WORK = os.path.join(ROOT, 'output', 'idyom', 'bcmcl')
 DEFAULT_OUT = os.path.join(ROOT, 'output', 'score_analysis', 'idyom', 'bcmcl')
-DATASETS = dict(melody=1, bass=2, harmony=3, harmony_pcset=4, chord_a=5, chord_b=6, chord_c=7, chord_d=8)
+DATASETS = dict(melody=1, bass=2, harmony=3, harmony_pcset=4, chord_a=5, chord_b=6, chord_c=7, chord_d=8,
+                harmony_pcset_rel=9, chord_d_rel=10)
 HARMONY_TEXTURE = {'harmony'}
 SCHEMES = ('grouped', 'idyom')
 K = 10
@@ -92,8 +94,9 @@ def pcset_sequences(names, pieces):
             pcs = tuple(sorted({p % 12 for p in sl.pitches}))
             lab = '-'.join(map(str, pcs))
             labels[lab] = None
-            ph = min((e.phrase for e in sl.new if e.voice == 1), default=0)
-            evs.append(mi.Event(onset=sl.onset, dur=sl.dur, pitch=0, note_ids=sl.note_ids, phrase=ph, label=lab))
+            evs.append(mi.Event(onset=sl.onset, dur=sl.dur, pitch=0, note_ids=sl.note_ids, label=lab))
+        for e, ph in zip(evs, si.phrase_marks([e.onset for e in evs], pieces[n]['streams']['melody'])):
+            e.phrase = ph
         seqs.append(mi.Sequence(name=n, events=evs, keysig=s.keysig, mode=s.mode, barlength=s.barlength, pulses=s.pulses))
     code = {lab: k for k, lab in enumerate(sorted(labels), 1)}
     for s in seqs:
@@ -108,9 +111,12 @@ def cmd_prepare(a):
     log(f'BCMCL: {len(names)} 曲を読んだ({time.time() - t0:.1f} 秒)')
     streams = {st: [pieces[n]['streams'][st] for n in names] for st in ('melody', 'bass', 'harmony', 'chord_a', 'chord_b', 'chord_c', 'chord_d')}
     codes = {}
-    for st in ('chord_a', 'chord_b', 'chord_c', 'chord_d'):
-        codes[st] = si.chord_codes(streams[st])
     streams['harmony_pcset'], codes['harmony_pcset'] = pcset_sequences(names, pieces)
+    streams['harmony_pcset_rel'] = [si.relative_stream(s, 'pcset') for s in streams['harmony_pcset']]
+    streams['chord_d_rel'] = [si.relative_stream(s, 'chord') for s in streams['chord_d']]
+    for st in ('chord_a', 'chord_b', 'chord_c', 'chord_d', 'harmony_pcset_rel', 'chord_d_rel'):
+        codes[st] = si.chord_codes(streams[st])
+    only = set(a.only.split(',')) if a.only else set(DATASETS)
     # 組と分割
     sop = {n: [e.pitch for e in pieces[n]['streams']['melody'].events] for n in names}
     groups = si.make_groups(sop)
@@ -119,14 +125,19 @@ def cmd_prepare(a):
     os.makedirs(sd, exist_ok=True)
     counts = {}
     for st, seqs in streams.items():
+        if st not in only:
+            continue
         text, tb = mi.to_lisp(seqs, f'BCMCL {st}')
         with open(os.path.join(sd, f'{st}.lisp'), 'w', encoding='utf-8') as f:
             f.write(text)
         if st in HARMONY_TEXTURE:
-            table = [(ci, ei, dict(onset=fr(sl.onset), dur=fr(sl.dur), label='_'.join(map(str, sl.pitches)),
-                                   note_ids=list(sl.note_ids), new_ids=list(sl.new_ids),
-                                   phrase=min((e.phrase for e in sl.new if e.voice == 1), default=0)))
-                     for ci, ei, sl in mi.harmony_table(seqs)]
+            table = []
+            for ci, s in enumerate(seqs, 1):
+                sls = mi.harmony_slices(s)
+                marks = si.phrase_marks([sl.onset for sl in sls], pieces[names[ci - 1]]['streams']['melody'])
+                table += [(ci, ei, dict(onset=fr(sl.onset), dur=fr(sl.dur), label='_'.join(map(str, sl.pitches)),
+                                        note_ids=list(sl.note_ids), new_ids=list(sl.new_ids), phrase=ph))
+                          for ei, (sl, ph) in enumerate(zip(sls, marks), 1)]
         else:
             table = [(ci, ei, dict(onset=fr(e.onset), dur=fr(e.dur), pitch=e.pitch, label=e.label, note_ids=list(e.note_ids),
                                    new_ids=list(e.note_ids), phrase=e.phrase))
@@ -148,17 +159,26 @@ def cmd_prepare(a):
                             minor=sum(i['mode'] == 9 for i in info.values()),
                             mode_rules={r: sum(i['mode_rule'] == r for i in info.values()) for r in {i['mode_rule'] for i in info.values()}},
                             melody_fermatas=sum(i['melody_fermatas'] for i in info.values())))
+    if a.only and os.path.exists(os.path.join(a.work, 'prepare.json')):
+        old = jload(os.path.join(a.work, 'prepare.json'))
+        old['counts'].update(counts)
+        counts = prep['counts'] = old['counts']
     jdump(prep, os.path.join(a.work, 'prepare.json'))
     log(f'組 {len(groups)}(2 曲以上 {sum(len(g) > 1 for g in groups)})、分割の曲の数 {[len(f) for f in folds]}')
     # 取り込みと分け方
     for scheme in SCHEMES:
         idy = mi.Idyom(os.path.join(a.work, scheme))
-        idy.init_db()
+        if not a.only:
+            idy.init_db()
         for st, did in DATASETS.items():
+            if st not in only:
+                continue
             r = idy.import_lisp(os.path.join(sd, f'{st}.lisp'), did, f'BCMCL {st}')
             log(f'  [{scheme}] 取り込んだ {st}: {r}')
         rdir = os.path.join(a.work, scheme, 'data', 'resampling')
-        for did in DATASETS.values():
+        for st, did in DATASETS.items():
+            if st not in only:
+                continue
             p = os.path.join(rdir, f'{did}-{K}.resample')
             for q in (p, p + '.gz'):
                 if os.path.exists(q):
@@ -328,6 +348,23 @@ def cmd_summary(a):
         log(f'{st}: 曲ごとの平均の IC {res[st]["composition_mean_ic"]:.3f}・エントロピー {res[st]["composition_mean_entropy"]:.3f}')
         for k, v in res[st]['positions'].items():
             log(f'    {k}: {v["n"]} 個、IC {v["ic"]:.3f}・エントロピー {v["entropy"]:.3f}')
+    # 和音名の算法による違い: すべての算法に和音名のある位置(曲・時刻)だけで比べる
+    chords = [st for st in streams if st.startswith('chord_') and not st.endswith('_rel')]
+    if len(chords) > 1:
+        by = {}
+        for st in chords:
+            for n in names:
+                _, rows = mi.read_result(os.path.join(a.out, f'{stems[n]}.{st}.tsv'))
+                for r in rows:
+                    by.setdefault((n, r['onset']), {})[st] = (r['ic'], r['label'])
+        common = [v for v in by.values() if len(v) == len(chords)]
+        res['chord_common'] = dict(
+            positions=len(common),
+            ic={st: statistics.mean(v[st][0] for v in common) for st in chords},
+            same_label={f'{x}={y}': sum(v[x][1] == v[y][1] for v in common) / len(common)
+                        for i, x in enumerate(chords) for y in chords[i + 1:]})
+        log(f'和音名の算法(すべてに和音名のある {len(common)} の位置): ' +
+            '、'.join(f'{st} {v:.3f}' for st, v in res['chord_common']['ic'].items()))
     jdump(res, os.path.join(a.work, 'summary.json'))
 
 
@@ -337,7 +374,8 @@ def main():
     ap.add_argument('--work', default=DEFAULT_WORK, help='データベースと作業のファイル(既定 output/idyom/bcmcl)')
     ap.add_argument('--out', default=DEFAULT_OUT, help='結果のファイル(既定 output/score_analysis/idyom/bcmcl)')
     sub = ap.add_subparsers(dest='cmd', required=True)
-    sub.add_parser('prepare')
+    p = sub.add_parser('prepare')
+    p.add_argument('--only', default='', help='この流れだけを作って取り込む(データベースは作り直さない。例 chord_d_rel)')
     p = sub.add_parser('run')
     p.add_argument('--stream', required=True, choices=list(DATASETS))
     p.add_argument('--source', default='(cpitch)')
