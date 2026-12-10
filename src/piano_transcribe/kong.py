@@ -39,8 +39,10 @@ def default_device():
 
 # モデルに一度に送る区間(10秒ずつ)の数。GPU では1区間ずつ送ると転送の待ちが大きく、CPU より遅くなる
 # (M2 Pro、96秒の録音: mps で1区間ずつ 48秒、8区間ずつ 18秒、CPU 35秒。CPU はまとめても変わらない)。
-# 結果はまとめ方によらず同じ(出力の差は 4e-6 以下、音符は一致)。環境変数 KONG_BATCH で変えられる
-BATCH = {'cuda': 8, 'mps': 8, 'cpu': 1}
+# 結果はまとめ方によらず同じ(出力の差は 4e-6 以下、音符は一致)。環境変数 KONG_BATCH で変えられる。
+# mps は T60 で 8 -> 16(torch.stft と合わせて。363.7 秒の録音で 8: 28.0 秒・確保 4.7GB、16: 20.1 秒・8.1GB、
+# 32: 16.2 秒・15.9GB。主記憶 32GB の機械で 16 を上限にした。docs/development/mac_speed.md の 9.2)
+BATCH = {'cuda': 8, 'mps': 16, 'cpu': 1}
 
 
 def batch_size(device):
@@ -48,6 +50,47 @@ def batch_size(device):
     if env:
         return max(1, int(env))
     return BATCH.get(str(device).split(':')[0], 1)
+
+
+# 特徴量(STFT のパワー)の求め方。'conv' = パッケージのまま(torchlibrosa の Conv1d による DFT。核の長さ 2048)、
+# 'torch' = torch.stft(T60)。MPS では大きな核の Conv1d が遅く、torch.stft にすると M2 Pro の 122.8 秒の録音で
+# モデルの時間が 24.2 -> 10.5 秒になる(フレームごとの出力の差は 1e-4 程度の丸め。docs/development/mac_speed.md)。
+# CPU では速さが変わらないので元のまま。CUDA は確かめていないので元のまま。環境変数 KONG_STFT(conv / torch)で変えられる
+STFT = {'mps': 'torch'}
+
+
+def stft_method(device):
+    env = os.environ.get('KONG_STFT')
+    if env:
+        if env not in ('conv', 'torch'):
+            raise ValueError(f'KONG_STFT は conv か torch: {env}')
+        return env
+    return STFT.get(str(device).split(':')[0], 'conv')
+
+
+def _torch_spectrogram(spec):
+    """torchlibrosa の Spectrogram(spec)と同じ値を torch.stft で求める部品(窓・中心・reflect・パワーを同じに)"""
+    import torch
+
+    class TorchSpectrogram(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            s = spec.stft
+            self.n_fft, self.hop = s.n_fft, s.hop_length
+            self.power = spec.power
+            # 窓は Conv1d の重みから取り出す(周波数 0 の実部の核 = 窓そのもの。torchlibrosa と同じ float32 の値)
+            self.register_buffer('window', s.conv_real.weight.data[0, 0].detach().clone())
+            assert s.center and s.pad_mode == 'reflect'
+
+        def forward(self, x):
+            X = torch.stft(x, self.n_fft, self.hop, window=self.window, center=True, pad_mode='reflect',
+                           return_complex=True)
+            p = X.real ** 2 + X.imag ** 2          # (区間, 周波数, フレーム)
+            if self.power != 2.0:
+                p = p ** (self.power / 2.0)
+            return p.transpose(1, 2)[:, None, :, :]   # torchlibrosa と同じ (区間, 1, フレーム, 周波数)
+
+    return TorchSpectrogram().to(spec.stft.conv_real.weight.device)
 
 
 def available_devices():
@@ -77,7 +120,11 @@ def _full_torch_load():
 
 
 class Transcriber:
-    def __init__(self, checkpoint=None, device=None):
+    """stft: 特徴量の STFT の求め方('conv' / 'torch')。None ならデバイスごとの既定(stft_method)。
+    デバイスを移すと(to)、stft を指定していなければ移した先の既定に切り替える。
+    batch: モデルに一度に送る区間の数。None ならデバイスごとの既定(batch_size)"""
+
+    def __init__(self, checkpoint=None, device=None, stft=None, batch=None):
         import torch
         from piano_transcription_inference import PianoTranscription
         device = device or default_device()
@@ -86,6 +133,20 @@ class Transcriber:
         # パッケージは cuda 以外では CPU に置いたままにするので、ここで移す
         self.pt.model.to(device)
         self.pt.model.eval()
+        subs = (self.pt.model.note_model, self.pt.model.pedal_model)
+        self._conv_spec = [m.spectrogram_extractor for m in subs]
+        self._stft_fixed = stft
+        self.batch = batch
+        self._set_stft(device)
+
+    def _set_stft(self, device):
+        """特徴量の STFT の部品を、指定かデバイスの既定に合わせて差し替える"""
+        method = self._stft_fixed or stft_method(device)
+        if method not in ('conv', 'torch'):
+            raise ValueError(f'stft は conv か torch: {method}')
+        for m, conv in zip((self.pt.model.note_model, self.pt.model.pedal_model), self._conv_spec):
+            m.spectrogram_extractor = conv if method == 'conv' else _torch_spectrogram(conv)
+        self.stft = method
 
     @property
     def device(self):
@@ -94,6 +155,9 @@ class Transcriber:
     def to(self, device):
         """モデルを別のデバイスに移す(重みを読み直さない)"""
         self.pt.model.to(device)
+        for conv in self._conv_spec:   # 使っていない側の部品も移す
+            conv.to(device)
+        self._set_stft(device)
         return self
 
     def transcribe(self, x, sr, keep_output=False):
@@ -117,7 +181,7 @@ class Transcriber:
         pad = int(np.ceil(n / pt.segment_samples)) * pt.segment_samples - n
         segs = pt.enframe(np.concatenate((a, np.zeros((1, pad), np.float32)), axis=1), pt.segment_samples)
         dev = next(pt.model.parameters()).device
-        bs = batch_size(dev)
+        bs = self.batch or batch_size(dev)
         parts = {}
         with torch.no_grad():
             pt.model.eval()
@@ -126,6 +190,10 @@ class Transcriber:
                 out = pt.model(torch.as_tensor(np.asarray(segs[i:i + bs], np.float32), device=dev))
                 for k, v in out.items():
                     parts.setdefault(k, []).append(v.data.cpu().numpy())
+        if dev.type == 'mps':
+            # まとめて送ると GPU と共有の主記憶を多く確保する(16 区間ずつで約 8GB)。annotator はモデルを持ち続けるので、
+            # 確保したままの領域を返す
+            torch.mps.empty_cache()
         print(f'Segment {len(segs)} / {len(segs)}', flush=True)
         return {k: pt.deframe(np.concatenate(v, axis=0))[:n] for k, v in parts.items()}
 

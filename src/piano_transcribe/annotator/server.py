@@ -797,6 +797,9 @@ def _transcription_info(transcriber, seconds, elapsed):
         pass
     try:
         info['device'] = str(next(transcriber.pt.model.parameters()).device)
+        from piano_transcribe import kong
+        info['stft'] = getattr(transcriber, 'stft', None)   # 特徴量の STFT の求め方(T60。conv / torch)
+        info['batch'] = getattr(transcriber, 'batch', None) or kong.batch_size(info['device'])
     except Exception:
         pass
     try:
