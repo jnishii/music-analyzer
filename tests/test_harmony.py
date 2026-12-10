@@ -278,3 +278,21 @@ def test_note_table_columns(xml):
     assert rows[1]['phrase_pos'] == 2 / 16 and rows[1]['beats_from_phrase_start'] == 2
     assert rows[2]['beats_to_phrase_end'] == 1
     assert rows[3]['beats_from_phrase_start'] == 6 and rows[3]['beats_to_phrase_end'] == 2 and rows[3]['phrase_pos'] == 0.75
+
+
+def test_自動分析は楽譜の中身で覚える(tmp_path, xml):
+    """場所が違っても中身が同じ楽譜は同じ結果を使い回し、中身を変えれば分析し直す(T60)"""
+    a = tmp_path / 'a'
+    a.mkdir()
+    copy = a / 'copy.xml'
+    copy.write_bytes(open(xml, 'rb').read())
+    h = harmony.analyze(xml)
+    c = harmony.analyze(str(copy))
+    assert c is not h and harmony.to_text(c) == harmony.to_text(h)   # 写しを返す(呼ぶ側が書き換えても互いに影響しない)
+    c.source, c.expert = 'expert', 'x'
+    assert harmony.analyze(xml).source == 'auto' and harmony.analyze(xml).expert is None
+    # 中身を変える(最初の 4 小節だけの楽譜)と別の結果
+    _xml(str(copy), PIECE[:4])
+    h2 = harmony.analyze(str(copy))
+    assert h2 is not h
+    assert len(h2.segs) < len(h.segs)

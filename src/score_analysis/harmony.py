@@ -28,13 +28,15 @@
    ほかに候補がないときだけ採る)。ただし TEST では T31 の決め方より悪かったので、既定にはしていない
    (docs/score_analysis/evaluation.md)
 """
-import functools
+import collections
+import copy
 import os
+import threading
 
 import numpy as np
 
 from music_io import analysis_tsv as _tsv
-from music_io import musicxml
+from music_io import audio, musicxml
 # TSV の読み書きと Harmony の入れ物は music_io/analysis_tsv.py(T38)。これまでの名前で使えるように、ここにも並べる
 from music_io.analysis_tsv import (  # noqa: F401
     AUTO_LINE, COLUMNS, DEFAULT_DIR, EDITED_LINE, FUNCTION_MAJOR, FUNCTION_MINOR, HEADER, KEY_NAMES, MAJOR_NAMES,
@@ -483,15 +485,44 @@ def analyze_score(tpqn, notes, measures, p=P):
     return h
 
 
-@functools.lru_cache(maxsize=64)
-def _analyze_cached(path, mtime):
-    tpqn, notes, _, measures = musicxml.read(path)
-    return analyze_score(tpqn, list(notes.values()), measures)
+# 自動分析の結果は楽譜の中身(SHA-1)で覚えておく(T60)。PEDB では演奏ごとのフォルダに同じ楽譜の写しがあり、
+# ファイルの場所で引くと 42 曲を 100 回分析していた。結果は楽譜だけで決まるので、中身が同じなら同じ結果を返してよい
+# 呼ぶ側が結果を書き換える(expert・source・phrases など)ことがあるので、覚えておいたものの写しを返す
+_AUTO_MAX = 64
+_auto = collections.OrderedDict()     # SHA-1 -> Harmony(古いものから捨てる)
+_digests = {}                         # (場所, 更新時刻, 大きさ) -> SHA-1(同じファイルを読み直さない)
+_auto_lock = threading.Lock()
+
+
+def _digest(path):
+    st = os.stat(path)
+    key = (path, st.st_mtime_ns, st.st_size)
+    d = _digests.get(key)
+    if d is None:
+        d = _digests[key] = audio.sha1_file(path)
+        if len(_digests) > 4 * _AUTO_MAX:
+            _digests.clear()
+            _digests[key] = d
+    return d
 
 
 def analyze(path):
-    """MusicXML のファイルを自動分析する(同じファイルは覚えておく)"""
-    return _analyze_cached(os.path.abspath(path), os.path.getmtime(path))
+    """MusicXML のファイルを自動分析する(中身が同じ楽譜は、場所が違っても覚えておいた結果を返す)"""
+    path = os.path.abspath(path)
+    with _auto_lock:
+        d = _digest(path)
+        h = _auto.get(d)
+        if h is not None:
+            _auto.move_to_end(d)
+            return copy.deepcopy(h)
+    tpqn, notes, _, measures = musicxml.read(path)
+    h = analyze_score(tpqn, list(notes.values()), measures)
+    with _auto_lock:
+        h = _auto.setdefault(d, h)   # 別のスレッドが先に入れていればそれを使う
+        _auto.move_to_end(d)
+        while len(_auto) > _AUTO_MAX:
+            _auto.popitem(last=False)
+    return copy.deepcopy(h)
 
 
 # ---------------------------------------------------------------- ファイル(人が直せる TSV)
