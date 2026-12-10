@@ -349,6 +349,25 @@ class Idyom:
     def import_lisp(self, path, dataset_id, description):
         return self.run('import', type='lisp', path=os.path.abspath(path), id=dataset_id, description=description)
 
+    def candidates(self, basis='(cpitch cpint contour cpintfref)', max_links=2, min_links=2):
+        """観点の選択の候補(IDyOM の generate-viewpoint-systems と同じ。evaluate.lisp mode=candidates)。Lisp の形の文字列の list"""
+        res = self.run('evaluate', mode='candidates', basis=basis, max_links=max_links, min_links=min_links)
+        return [x['source'] for x in res if x['kind'] == 'candidate']
+
+    def has_resampling(self, dataset_id, k=10):
+        """交差検証の分け方のファイルがあるか(なければ最初の評価が書く。並べて動かす前に作っておく)"""
+        base = os.path.join(self.work, 'data', 'resampling', f'{dataset_id}-{k}.resample')
+        return os.path.exists(base) or os.path.exists(base + '.gz')
+
+    def evaluate(self, dataset_id, source, target='(cpitch)', models='both+', k=10):
+        """観点の系 1 つの交差検証の曲ごとの平均 IC(select.lisp の山登りの 1 回の評価と同じ値)。予測する観点を含まない系は None。
+        1 回ごとに SBCL を起動する(同時に何本動かしてもよい。データベースは読むだけ)"""
+        res = self.run('evaluate', id=dataset_id, target=target, source=source, models=models, k=k)
+        r = [x for x in res if x['kind'] == 'evaluated']
+        if not r:
+            raise RuntimeError('IDyOM の評価の結果の行がない')
+        return None if r[-1]['mean_ic'] == 'nil' else float(r[-1]['mean_ic'])
+
     def analyse(self, dataset_id, out, target='(cpitch)', source='(cpitch)', models='both+', k=10, texture='melody',
                 voices=None, pretraining=None, fmt='compact', **kw):
         """解析して出力のファイルのパスと要約(平均の IC など)を返す。fmt=compact は出来事ごとの IC・エントロピー・確率だけを書く"""

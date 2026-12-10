@@ -13,7 +13,8 @@ IDyOM(オリジナルの 1.8、SBCL)を scripts/score/idyom/run.sh で動かす�
 使い方:
     python3 scripts/score/idyom_analyze.py prepare [--bcmcl BCMCL] [--work W]          # 流れを作り、取り込み、分け方を書く(T48)
     python3 scripts/score/idyom_analyze.py run --stream melody --source "(cpitch)" --models stm,ltm,both+ [--scheme grouped,idyom]
-    python3 scripts/score/idyom_analyze.py select --stream melody --basis "(cpitch cpint contour cpintfref)" [--scheme grouped]
+    python3 scripts/score/idyom_analyze.py select --stream melody --basis "(cpitch cpint contour cpintfref)" [--scheme grouped] [--workers N] [--serial]
+        (候補の評価を別の SBCL で並べる。既定は CPU の数と主記憶から。--serial は T49 の select.lisp。T58。docs/score_analysis/idyom.md 4.2)
     python3 scripts/score/idyom_analyze.py write --stream melody --source "(cpitch)" --models both+ [--out output/score_analysis/idyom/bcmcl]
     python3 scripts/score/idyom_analyze.py summary [--out ...]                          # 曲集の見通し(位置ごとの IC など)
 流れ: melody(ソプラノ)・bass(バス)・harmony(4 声の切り口。IDyOM の :texture :harmony、h-cpitch)・
@@ -37,6 +38,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 sys.path.insert(0, os.path.join(ROOT, 'src'))
 
 from music_io import idyom as mi  # noqa: E402
+from music_io import idyom_select  # noqa: E402
 from score_analysis import idyom as si  # noqa: E402
 
 DEFAULT_BCMCL = os.path.join(ROOT, 'BCMCL')
@@ -235,17 +237,27 @@ def cmd_run(a):
 
 
 def cmd_select(a):
+    """観点の自動選択。既定は候補の評価を並べて動かす(T58。music_io.idyom_select)。--serial は T49 の select.lisp(IDyOM の関数をそのまま 1 本で)"""
     for scheme in a.scheme.split(','):
-        idy = mi.Idyom(os.path.join(a.work, scheme), log=None)
         t0 = time.time()
-        res = idy.run('select', id=DATASETS[a.stream], target=target_of(a.stream), basis=a.basis, models=a.models, k=K,
-                      max_links=a.max_links)
-        sel = [x for x in res if x['kind'] == 'selected'][-1]
+        target = target_of(a.stream)
+        if a.serial:
+            idy = mi.Idyom(os.path.join(a.work, scheme), log=None)
+            res = idy.run('select', id=DATASETS[a.stream], target=target, basis=a.basis, models=a.models, k=K,
+                          max_links=a.max_links)
+            sel = [x for x in res if x['kind'] == 'selected'][-1]
+            source, mean_ic, mode = sel['source'], sel['mean_ic'], 'select.lisp'
+        else:
+            idy = mi.Idyom(os.path.join(a.work, scheme), heap_mb=a.heap_mb)
+            res = idyom_select.select(idy, DATASETS[a.stream], target=target, basis=a.basis, models=a.models, k=K,
+                                      max_links=a.max_links, workers=a.workers, log=log if a.verbose else None)
+            source, mean_ic, mode = res['source'], res['mean_ic'], f'並べた {res["workers"]} 本'
+            log(f'評価した系 {len(res["evaluated"])}')
         row = dict(time=datetime.datetime.now().isoformat(timespec='seconds'), scheme=scheme, stream=a.stream,
-                   target=target_of(a.stream), source=sel['source'], models=a.models + ' (選択)', composition_mean_ic=sel['mean_ic'],
-                   seconds=f'{time.time() - t0:.1f}', path=f'basis={a.basis} max-links={a.max_links}')
+                   target=target, source=source, models=a.models + ' (選択)', composition_mean_ic=mean_ic,
+                   seconds=f'{time.time() - t0:.1f}', path=f'basis={a.basis} max-links={a.max_links} {mode}')
         record_run(a.work, row)
-        log(f'[{scheme}] {a.stream}: 選んだ観点 {sel["source"]}、曲ごとの平均の IC {sel["mean_ic"]}、{row["seconds"]} 秒')
+        log(f'[{scheme}] {a.stream}: 選んだ観点 {source}、曲ごとの平均の IC {mean_ic}、{row["seconds"]} 秒({mode})')
 
 
 # ---- write(T49)
@@ -387,6 +399,10 @@ def main():
     p.add_argument('--models', default='both+')
     p.add_argument('--max-links', default=2, type=int)
     p.add_argument('--scheme', default='grouped')
+    p.add_argument('--workers', type=int, default=None, help='並べる SBCL の数(既定は CPU の数と 主記憶 ÷ ヒープ の小さい方。1 なら 1 本ずつ)')
+    p.add_argument('--heap-mb', type=int, default=None, help='並べる 1 本のヒープ(MB。既定 IDYOM_HEAP_MB か 3072)')
+    p.add_argument('--serial', action='store_true', help='並べず、T49 の select.lisp(IDyOM の viewpoint-selection をそのまま)で 1 本で選ぶ')
+    p.add_argument('--verbose', action='store_true', help='評価ごとの値と時間を出す')
     p = sub.add_parser('write')
     p.add_argument('--stream', required=True, choices=list(DATASETS))
     p.add_argument('--source', default='(cpitch)')

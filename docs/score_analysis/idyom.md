@@ -1,8 +1,8 @@
-# IDyOM の導入と、コラール集 BCMCL の解析(T47・T48・T49)
+# IDyOM の導入と、コラール集 BCMCL の解析(T47・T48・T49・T58)
 
 IDyOM(Information Dynamics of Music。Pearce の予期の統計モデル)をリポジトリの外に入れ、バッハのコラール集 BCMCL で
 単旋律・和声・和音名の取り込みと解析が通ることを確かめた記録(1〜5 節、T47、2026-12-04)、楽譜にも演奏にも使う入出力と
-コラールの流れ(6 節、T48)、交差検証による設定の選択と曲集の解析(7・8 節、T49)、楽曲分析アプリの IDyOM のタブと note_table の列(9 節、T50)、PEDB のバッハの 5 曲への当てはめ(10 節、T54)。
+コラールの流れ(6 節、T48)、交差検証による設定の選択と曲集の解析(7・8 節、T49)、楽曲分析アプリの IDyOM のタブと note_table の列(9 節、T50)、PEDB のバッハの 5 曲への当てはめ(10 節、T54)。速さの改善(観点の選択を並べる・出力を要る列だけにする)は 4.2・4.3(T58)。
 方針は工程表(docs/development/plan.md)の「IDyOM の導入」。
 
 ## 1. 入れたもの
@@ -48,7 +48,9 @@ Lisp のスクリプトは `scripts/score/idyom/`。どれも `run.sh` から動
 | `init.lisp` | Quicklisp・IDyOM を読み込み、*idyom-root*(作業のフォルダ)とデータベースの場所を環境変数から決める。引数の読み取りの関数 |
 | `init-db.lisp` | データベースの表を作り直す(中身はすべて消える)。作業のフォルダの学習済みモデル・分割のキャッシュも消す |
 | `import.lisp` | 曲を取り込む。`type=krn\|mid\|lisp path=<フォルダ/ か ファイル> id=<番号> description=<説明> [spines=all]` |
-| `analyse.lisp` | 解析して出来事ごとの表(.dat)を書く。`id= target=(cpitch) source=(cpitch) models=stm\|ltm\|ltm+\|both\|both+ k=10 texture=melody\|harmony out=<フォルダ> [voices= pretraining= fold-cache= ltm-cache=]` |
+| `analyse.lisp` | 解析して出来事ごとの表を書く。`id= target=(cpitch) source=(cpitch) models=stm\|ltm\|ltm+\|both\|both+ k=10 texture=melody\|harmony out=<フォルダ> [voices= pretraining= fold-cache= ltm-cache= format=dat\|compact]`。予測する観点が 1 つなら既定は compact(.tsv。melody.id note.id probability ic entropy だけ)、`format=dat` で IDyOM の .dat(予測の分布の全列。4.3) |
+| `select.lisp` | 観点の自動選択(IDyOM の viewpoint-selection をそのまま 1 本で。T49)。`id= target= basis=(...) models= k= max-links=` |
+| `evaluate.lisp` | 観点の系 1 つの交差検証の評価(`source=(...)`)と、候補の観点の組の一覧(`mode=candidates basis=(...)`)。選択を並べて動かす部品(T58。4.2) |
 | `events.lisp` | 取り込んだ曲の出来事の数、または 1 曲の出来事ごとの観点の値を出す(取り込みの確かめ用) |
 | `run.sh` | 上を ~/.sbclrc なしで動かす |
 
@@ -59,7 +61,7 @@ Lisp のスクリプトは `scripts/score/idyom/`。どれも `run.sh` から動
 | `IDYOM_ENV` | Quicklisp と IDyOM を入れたフォルダ | `/Users/jun/git/8-Claude/idyom-env` |
 | `IDYOM_DB` | データベース(SQLite)のファイル | `output/idyom/idyom.sqlite`(今いるフォルダから) |
 | `IDYOM_ROOT` | IDyOM の作業のフォルダ(`data/cache`・`data/models`・`data/resampling`) | `IDYOM_DB` と同じフォルダ |
-| `IDYOM_HEAP_MB` | SBCL のヒープ(MB) | 8192 |
+| `IDYOM_HEAP_MB` | SBCL のヒープ(MB)。観点の選択を並べるときは 1 本の分で、並べる本数も決める(4.2) | 8192(選択を並べるときは 3072) |
 | `IDYOM_SQLITE_LIB` | libsqlite3 の場所(要るときだけ) | なし |
 
 例(リポジトリの直下で。データベースと作業のフォルダは output/idyom/。T47 の検証は scratchpad の T47/ に置いた):
@@ -236,6 +238,8 @@ Humdrum の kern から選んだ比較用の曲集)に近い曲集を作り、�
 
 ## 4. かかる時間(Apple Silicon の Mac、1 回の起動ごと)
 
+### 4.1 1 回の起動ごとの時間(T47)
+
 | 処理 | 時間 |
 |---|---|
 | SBCL の起動 + IDyOM の読み込み + 接続 | 約 0.6 秒(初回のコンパイルは約 20 秒) |
@@ -244,12 +248,60 @@ Humdrum の kern から選んだ比較用の曲集)に近い曲集を作り、�
 | 単旋律、観点 4 つ(cpitch cpint cpintfref と連結)の BOTH+ 10 分割 | 約 7 秒 |
 | 1 曲の解析(BCMCL のソプラノ全体で LTM を学習して BOTH+) | 起動を含めて 1.4 秒(cpitch)・1.7 秒(観点 4 つ) |
 | 和音名(cpitch に符号化)の 10 分割 | 3〜5 秒 |
-| 和声 h-cpitch、全 123 曲(9,360 切り口) | STM 予測 16 秒(.dat を書くのに +5 分)、BOTH+ 10 分割 予測 7.6 分(+5 分) |
+| 和声 h-cpitch、全 123 曲(9,360 切り口) | STM 予測 16 秒(.dat を書くのに +4〜5 分。compact なら +2 秒、4.3)、BOTH+ 10 分割 予測 7.6 分(+5 分。同) |
 | 和声、source に導出の観点(root-pc pc-set) | 10 曲で 112 秒。全曲は 30 分で終わらず |
 
 T51(Python への書き換えの判断。2026-12-10 に「書き換えない」と決めた。代わりの速さの改善は T58)への材料: 単旋律は 1 回の起動ごとに数秒で、交差検証や演奏(T52)で何度も動かすにも遅くない。
 入れる手間も小さかった(Homebrew の SBCL と Quicklisp だけ。ホームの設定に触らずに動く)。遅いのは和声の h-cpitch(アルファベットが数千)で、
 観点・学習の方式・アルファベットの縮め方(pc-set など)を T49 で選ぶときに時間を見て決める。足りない観点(連続値のベロシティなど)は T52 で確かめる。
+
+### 4.2 観点の選択を並べて動かす(T58、2026-12-10)
+
+T49 の観点の自動選択(山登り、候補ごとに交差検証の評価 5〜50 秒、全体で数時間)を、**評価ごとに別の SBCL の起動**にして並べた。
+`music_io/idyom_select.py`(探索)と `evaluate.lisp`(1 つの系の評価)。IDyOM のソースは変えず、GPL のコードも写していない(探索は Pearce 2005 の記述から書き直した)。
+
+- 手順は select.lisp(IDyOM の `viewpoint-selection:dataset-viewpoint-selection`)と同じ: 前向き・後ろ向きの山登り。今の系から、(1) 1 つ除いた系(3 つ以上のとき)を全部評価して今より良ければ進み、
+  (2) だめなら未使用の候補を 1 つ足した系を全部評価して今より良ければ進み、(3) どちらもだめなら止まる。評価値なし(予測する観点を含まない系)は最も悪い扱い、同じ値は並べた順の後ろが先
+  (IDyOM が push してから安定に並べ替えるのと同じ)、同じ集合の系は評価し直さない、後ろ向きで落とした候補は戻さない(IDyOM の癖もそのまま)。並べるのは段の中の評価だけで、段どうしは順に進む
+- **データベースと書き込み**: SQLite の IDyOM のデータベースは取り込み(import)のときしか書かれない(ソースの `clsql:update-records-from-instance` などは取り込みだけ)。選択の評価は読むだけなので、
+  **8 本が同じデータベースを同時に読んでも壊れず、値も 1 本のときと同じ**だった。書き込みは 2 つあった。(a) 交差検証の分け方のファイル(data/resampling/<番号>-<k>.resample)は、なければ最初の評価が書く
+  -> 並べる前に、なければ最初の 1 回だけ 1 本で評価して作る(grouped は prepare が先に書く)。(b) 学習したモデルのキャッシュ(data/models。select.lisp は既定で使う)は、観点ごとのファイルを
+  複数の起動が同時に書き読みしうる -> 並べる評価は使わない(`ltm-cache=nil`)。値は変わらない(下の確認)。このためデータベースの写しは要らない
+- **並べる数**: 既定は `min(CPU の数, 主記憶の 80% ÷ 1 本のヒープ)`。1 本のヒープは `IDYOM_HEAP_MB`(なければ 3072。単旋律の評価の実際の使用量は 1GB 未満で 0.5〜0.6GB)。
+  この Mac(10 コア・32GB)では 8 本。`idyom_analyze.py select --workers N` と `--heap-mb` で変える(`--workers 1` は並べない 1 本ずつ、`--serial` は T49 の select.lisp)。
+  和声の h-cpitch のように 1 本が大きいものにはこの選択は使えない(IDyOM 1.8 の選択が texture を渡さないため。7.1)
+- 確かめ(grouped の旋律、BOTH+、10 分割。候補の組は小さくした。T49 の全体の選択はやり直していない):
+
+| 候補の観点(max-links 2) | 候補数 | select.lisp(1 本、モデルのキャッシュあり) | 並べない(`--workers 1`) | 4 本 | 8 本 | 評価した系 | 選ばれた系 |
+|---|---|---|---|---|---|---|---|
+| A: cpitch cpint cpintfref contour | 10 | 878 秒 | 387 秒 | 140 秒* | **109 秒**(select.lisp の 8.0 倍・1 本の 3.5 倍) | 59 | 同じ(6 段とも、評価値 1.9357 bit) |
+| B: cpitch cpint ioi dur | 10 | 1,006 秒 | — | — | **168 秒**(6.0 倍) | 48(値あり。評価値なしの系 3 を除く) | 同じ(5 段とも、1.8558 bit) |
+
+  (*4 本の実行中に同じ Mac で pytest を動かしたため少し遅い。他の作業の SBCL も動いていた。時間は目安)。
+  **評価した系の集合が両方で同じ(59 と 48)で、各系の評価値は select.lisp の出力した単精度の値と全部一致**(A 59/59、B 48/48。B は ioi・dur だけの系など評価値なしの系を含み、扱いも同じ)。
+  選ばれた系は各段(最良の系の列)も同じ。select.lisp が並べない 1 本より遅いのは、学習したモデルの保存・読み込み(gzip)が使い回す利点より重いためと考えられる(切り分けていない)
+- 時間の見積もり: 並べると 1 回の評価の時間はほぼ同じで、8 本で 6〜8 倍。T49 の選択(10 候補、4 時間打ち切り、評価した系は旋律 421・バス 378)は、同じ設定なら 1 時間前後になる見込み(測っていない)。
+  効きが 8 倍に届かないのは、(1) 段の中の評価数が 8 より少ない(後ろ向きの段、最後の数段)、(2) 評価の時間にばらつきがあり最後の 1 本を待つ、(3) 性能コアが 6 つ前後で残りは効率コア、のため
+- 使い方: `python3 scripts/score/idyom_analyze.py select --stream melody --basis "(cpitch cpint cpintfref contour)" [--workers 8] [--verbose]`(評価ごとの値と時間は `--verbose`)
+
+### 4.3 出力を要る列だけにする(T58、2026-12-10)
+
+IDyOM の出力の関数 `resampling:format-information-content` は `detail`(1: 未実装、2: 曲ごとの平均だけ、3: 出来事ごとに予測の分布の全列)しか選べず、列を絞る引数はない
+(3 は予測の分布の列が数千になる)。**呼び方だけで要る列だけにする道は T48 で足した `analyse.lisp format=compact`**(予測 `prediction-sets` から 出来事の確率・IC・エントロピーを自分で求める)で、
+Python の `Idyom.analyse` と BCMCL・PEDB の結果の作成はすでにこちらを使っていた。T58 では、h-cpitch の STM(BCMCL 全 123 曲、9,445 出来事)で .dat と比べて確かめ、Lisp 側の既定も変えた。
+
+| | .dat(`format=dat`) | compact(新しい既定) |
+|---|---|---|
+| 全体の時間 | 263 秒(予測 14 秒 + 書く・平均を求める 249 秒) | **15.9 秒**(予測 14 秒 + 2 秒)。16.5 倍 |
+| ファイルの大きさ | 370MB | **377KB**(1/980) |
+| 平均の IC・エントロピー(出来事の平均) | 11.5151・8.6489 | 同じ(曲ごとの平均 11.5544 も同じ) |
+| 出来事ごとの値(9,445 行) | — | probability の差の最大 3e-8、IC 9.4e-7、エントロピー 4.8e-7 bit(compact が小数 8 桁で書くため) |
+
+- 旋律 BOTH+(観点 cpitch (cpint cpintfref)、6,215 出来事、LTM を含む)でも、確率 3e-8・IC 7.4e-7・エントロピー 2.4e-7 以内で一致(3.0MB -> 242KB)
+- **後方互換**: 既定は「予測する観点が 1 つなら compact、複数なら dat」(以前は dat)。`format=dat` を付ければ従来どおり。`music_io.idyom.read_output` は .dat・compact のどちらも読める
+  (上の比較で両方を同じ関数で読んだ)。`output/score_analysis/idyom/` の結果の TSV は `write_result` の形で、この変更に関係せず読み取りは変わらない(pytest で確認)。
+  Lisp の既定で出るファイルの拡張子が .dat から .tsv に変わるので、.dat を読む自作の処理があれば `format=dat` を付ける(リポジトリの中にはない)
+- BOTH+ の 10 分割の h-cpitch(予測 7.6 分)の .dat の +5 分も同じ理由でなくなる。予測そのものの時間(LTM の学習・予測)は変わらない
 
 ## 5. T48 への申し送り
 
@@ -397,7 +449,7 @@ new_ids(その時刻に鳴り始めた音符 ID)・phrase・ic・entropy・proba
   chord_c は chord_d と同じなので書いていない
 - 和声の主には harmony_pcset_rel と chord_d_rel を勧める(h-cpitch は声部の配置の驚きが大きく混ざる。T50 の画面では切り替えられる。note_table の列は chord_d_rel。9 節)
 - 作業のフォルダ(データベース・分け方・runs.tsv・選択のキャッシュ)は scratchpad に置いた。作り直すときは `idyom_analyze.py prepare` -> `run`・`select` -> `write` -> `summary`
-  (選択は数時間かかる。選んだ系は上の表から `--source` に渡せばよい)
+  (選択は T58 から候補の評価を並べて動かす(4.2。既定で 8 本)。T49 の選択は 4 時間で打ち切ったが、同じ設定なら 1 時間前後の見込み。選んだ系は上の表から `--source` に渡せばよい)
 
 ## 8. 曲集の見通し(T49、選んだ設定の結果から)
 

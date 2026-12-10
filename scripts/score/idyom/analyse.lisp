@@ -9,8 +9,12 @@
 ;;;; ltm-cache: 学習したモデルを *idyom-root* の data/models に残して使い回すか(データセットの番号で引くので既定は使わない)
 ;;;; fold-cache: 交差検証の分け方を data/resampling に残すか(既定は残す。残した分け方は番号ごとに使い回される)
 ;;;;   自分で書いた分け方(music_io/idyom.py の write_resampling。T49 の組を守る分割)を使うときも t
-;;;; format: dat は IDyOM の .dat(予測の分布の列を含む。和声では数百 MB)。compact は予測する観点が 1 つのときだけ使え、
-;;;;   出来事ごとに melody.id note.id probability ic entropy だけを空白区切りで書く(拡張子 .tsv。T48)
+;;;; format: dat は IDyOM の .dat(予測の分布の列を含む。h-cpitch の STM・全 123 曲で 370MB・書くのに 4〜5 分)。
+;;;;   compact は予測する観点が 1 つのときだけ使え、出来事ごとに melody.id note.id probability ic entropy だけを空白区切りで書く
+;;;;   (拡張子 .tsv、同じ場合 377KB・書くのに約 2 秒。値は .dat と 1e-6 bit 以内で一致。music_io.idyom.read_output はどちらも読める。T48・T58)。
+;;;;   既定は、予測する観点が 1 つなら compact、複数なら dat(T58。以前の既定は dat。.dat が要るときは format=dat)。
+;;;;   IDyOM の出力の関数(format-information-content)には列を絞る引数がない(detail は 1: 未実装、2: 曲ごとの平均だけ、3: 全列)ので、
+;;;;   予測(prediction-sets)から要る列だけを自分で求める
 ;;;;
 ;;;; idyom:idyom をそのまま使わず、中の 2 段(resampling:idyom-resample と format-information-content)を呼ぶ。
 ;;;; idyom:idyom は最後に予測を表(dataframe)に直して平均を出すが、和声(h-cpitch。予測の分布が数千の列)では
@@ -84,7 +88,7 @@
                     (cons mvs::*ltm-params* (list :order-bound (arg-read "ltm-order" nil)))))
        (stmo (apply #'resampling::check-model-defaults
                     (cons mvs::*stm-params* (list :order-bound (arg-read "stm-order" nil)))))
-       (fmt (arg-read "format" :dat))
+       (fmt (arg-read "format" (if (= (length target) 1) :compact :dat)))
        (start (get-internal-real-time)))
   (when (and (eq fmt :compact) (/= (length target) 1))
     (message "format=compact は予測する観点が 1 つのときだけ")
