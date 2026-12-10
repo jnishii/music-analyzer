@@ -56,7 +56,7 @@
   - 楽譜情報つきの自作方式(guided.py)は、調整に使った8演奏以外では中央値 約15ms、11演奏で DTW が全体として外れる
   - 組み合わせ(hybrid、guided.assign_draft): Kong の音を guided の予測時刻の近くで楽譜に割り当てる。
     guided の外れをそのまま引き継ぐので、抜けた音の検出には使えない
-- 演奏MIDIと楽譜の対応付け(performance_analysis/align.py、詳細は docs/performance/alignment_evaluation.md)
+- 演奏MIDIと楽譜の対応付け(alignment/align.py、詳細は docs/performance/alignment_evaluation.md)
   - 楽譜音の対応の正解率: 同時記録MIDI 99.2%、Kong の出力 98.6%(TEST。ただし TEST を見て DTW を1度直した後。最初は 97.1% / 96.6%)
   - 全自動(録音 -> Kong -> 対応付け -> 表)の表は、人手の match からの表と 局所テンポ 相関 0.999、タイミングのずれ 0.945(中央値 2ms)、
     velocity_z 0.888。音の長さの比だけは使えない(Kong の離鍵)
@@ -139,11 +139,11 @@
 ## 次の作業の候補
 
 採譜 GUI(annotator)の拡張は docs/development/plan.md の工程表で進める(進み具合の正本。作業の前に読み、終えたら同じコミットで更新する)。
-T01〜T42・T45・T46 は完了(楽譜分析・演奏の分析のアプリも同じ工程表で管理している)。続きの作業も、工程表にタスクを足して同じ形で進める。
+T44 以外の T01〜T60 は完了(楽譜分析・演奏の分析のアプリも同じ工程表で管理している)。続きの作業も、工程表にタスクを足して同じ形で進める。
 
 1. 楽曲分析アプリの手法の管理とリズムの情報(T44)。演奏の分析アプリの続き(全曲の集計の画面など。T43 は完了)
-   IDyOM の導入(T47〜T54、工程表の「IDyOM の導入」): オリジナルを外に入れて確かめ、まずコラール集 BCMCL を解析し、次に PEDB のバッハの曲(当面はバッハだけ)。
-   旋律・バス・和声のサプライズとエントロピーを示す。和音名は harmonic_analysis(BCMCL の和音名を作ったプログラム、T53)を使えるようにする。のちに演奏にも当てはめる
+   IDyOM(T47〜T54・T58 は完了、docs/score_analysis/idyom.md): 人が確かめた和声・句の TSV で T52・T54 をやり直す。
+   バッハの鍵盤曲での長期モデル(LTM)の学習を検討する
 2. 楽譜分析の続き: 分析に使う曲の TSV を楽曲分析アプリで人が確かめる。外部の手法(AnalysisGNN、AugmentedNet)を試すか。
    次の比較の評価データ(PEDB にない DCML の曲)。目的 3 の分析(docs/performance/deviation_analysis.md)のやり直し
 3. 採譜の改善の残り: ペダル中の離鍵(楽譜の音価とテンポからの事前の予測)、追加学習(修正の記録がたまってから)
