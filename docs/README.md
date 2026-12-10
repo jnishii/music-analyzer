@@ -56,3 +56,4 @@
 | [alignment_evaluation.md](performance/alignment_evaluation.md) | 演奏 MIDI と楽譜の対応付けの評価、全自動の表と人手の表の比較 |
 | [local_tempo_evaluation.md](performance/local_tempo_evaluation.md) | 局所テンポの推定法の比較(タイミングのずれとテンポの分け方の基準、T29) |
 | [deviation_analysis.md](performance/deviation_analysis.md) | 目的 3 の最初の分析: 楽譜のどこでタイミングとベロシティのずれが起きるか(T33) |
+| [idyom_performance.md](performance/idyom_performance.md) | IDyOM を演奏に当てはめる(T52、バッハの 13 演奏): 事前の仮説、楽譜の IC と演奏のずれの回帰、演奏の発音間隔・音高の予期と楽譜の音価との比較、強さ・タイミングのずれの予測しやすさ |

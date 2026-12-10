@@ -135,6 +135,9 @@ python3 scripts/performance/plot_tempo.py bac-inv001-o-p1 bac-inv001-s-p1 bac-in
 #   chord_size = 同じ時刻に始まる音の数、staff_role = 同じ譜表の中だけで見た位置(記号は chord_role と同じ)
 python3 scripts/performance/eval_local_tempo.py --split test   # 局所テンポの推定法の比較(docs/performance/local_tempo_evaluation.md)
 python3 scripts/performance/analyze_deviation.py [--dcml <DCML の注釈>]   # 楽譜の位置ごとのずれの分析 -> output/deviation_analysis/(docs/performance/deviation_analysis.md)
+python3 scripts/performance/idyom_performance.py regress    # IDyOM を演奏に当てはめる(T52、バッハの 13 演奏。docs/performance/idyom_performance.md): 楽譜の IC と演奏のずれの回帰
+python3 scripts/performance/idyom_performance.py prepare    # 演奏の流れ(発音間隔の比・音高・強さ・タイミングの段階)を IDyOM に取り込む(作業のフォルダ --work)
+python3 scripts/performance/idyom_performance.py run        # 1 曲抜きの STM・LTM・BOTH+(約 30 分)-> write(output/performance_analysis/idyom/<演奏名>.<線>_<流れ>_<モデル>.tsv)-> summary
 # 表の楽譜分析の列: key 局所の調(大文字=長調、小文字=短調)、roman ローマ数字、function T/S/D、
 #   cadence その位置に到着する終止(PAC/IAC/HC/DC)、beats_to_cadence 次の終止までの四分音符の数、next_cadence 次の終止の種類、
 #   phrase 句の番号、phrase_pos 句の中の位置(0〜1)、beats_from_phrase_start / beats_to_phrase_end 句の頭から / 次の句の頭までの四分音符の数
