@@ -4,7 +4,6 @@
 """
 import json
 import os
-import threading
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -13,6 +12,7 @@ import numpy as np
 import pytest
 
 from piano_transcribe.annotator import server
+from serve_util import serve_in_thread  # noqa: E402
 
 SCORE = """<?xml version="1.0" encoding="UTF-8"?>
 <score-partwise version="3.1">
@@ -36,7 +36,7 @@ def srv(tmp_path):
     notes = np.array([[0.5, 1.0, 60, 64]], float)
     np.savez_compressed(d / 'model.npz', notes=notes, pedal=np.zeros((0, 2)), cand=np.zeros((0, 4)), duration=2.0)
     httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.make_handler(store))
-    threading.Thread(target=httpd.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True).start()
+    serve_in_thread(httpd)
     yield f'http://127.0.0.1:{httpd.server_address[1]}', d
     httpd.shutdown()
     httpd.server_close()

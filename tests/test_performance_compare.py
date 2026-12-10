@@ -4,7 +4,6 @@ import json
 import math
 import os
 import shutil
-import threading
 import urllib.parse
 from http.server import ThreadingHTTPServer
 
@@ -13,6 +12,7 @@ import pytest
 from performance_analysis import note_table
 from performance_analysis.app import compare, data, server
 from test_performance_app import SCALE, _xml
+from serve_util import serve_in_thread  # noqa: E402
 
 
 def _rows(perf, late_beat=None, stretch_at=None):
@@ -142,7 +142,7 @@ def test_回帰の結果とIC(env):
 class Srv:
     def __init__(self, app):
         self.httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.make_handler(app, extra_hosts=('127.0.0.1',)))
-        threading.Thread(target=self.httpd.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True).start()
+        serve_in_thread(self.httpd)
 
     def get(self, path, q=None, host=None):
         c = http.client.HTTPConnection('127.0.0.1', self.httpd.server_address[1], timeout=60)

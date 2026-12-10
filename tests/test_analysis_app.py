@@ -10,7 +10,6 @@ import os
 import shutil
 import subprocess
 import sys
-import threading
 import urllib.parse
 from http.server import ThreadingHTTPServer
 
@@ -19,6 +18,7 @@ import pytest
 from score_analysis import harmony
 from score_analysis.app import server
 from test_harmony import ENDS, PIECE, _xml
+from serve_util import serve_in_thread  # noqa: E402
 
 
 def _method_tsv(path, xml, missing=None, phrases=True):
@@ -65,7 +65,7 @@ def env(tmp_path):
 
 def _serve(app):
     httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.make_handler(app, extra_hosts=('127.0.0.1',)))
-    threading.Thread(target=httpd.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True).start()
+    serve_in_thread(httpd)
     return httpd
 
 

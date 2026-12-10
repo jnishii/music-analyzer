@@ -9,13 +9,13 @@ import json
 import os
 import re
 import shutil
-import threading
 import urllib.parse
 from http.server import ThreadingHTTPServer
 
 import pytest
 
 from dev_dashboard import dashboard, markdown, server, sources, triage
+from serve_util import serve_in_thread  # noqa: E402
 
 ROOT = sources.ROOT
 
@@ -186,7 +186,7 @@ class Client:
 
 def _serve(app):
     httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.make_handler(app, extra_hosts=('127.0.0.1',)))
-    threading.Thread(target=httpd.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True).start()
+    serve_in_thread(httpd)
     return httpd
 
 

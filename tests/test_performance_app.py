@@ -3,7 +3,6 @@ import http.client
 import importlib.util
 import json
 import os
-import threading
 import urllib.parse
 from http.server import ThreadingHTTPServer
 
@@ -12,6 +11,7 @@ import pytest
 
 from music_io import midi
 from performance_analysis.app import data, server
+from serve_util import serve_in_thread  # noqa: E402
 
 # 4/4 で 4 小節、四分音符の上行(C4 から)。最後の小節は全音符
 SCALE = [60, 62, 64, 65, 67, 69, 71, 72, 71, 69, 67, 65, 64]
@@ -66,7 +66,7 @@ def files(tmp_path):
 class Srv:
     def __init__(self, app, extra_hosts=('127.0.0.1',)):
         self.httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.make_handler(app, extra_hosts=extra_hosts))
-        threading.Thread(target=self.httpd.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True).start()
+        serve_in_thread(self.httpd)
 
     def get(self, path, q=None, host=None):
         c = http.client.HTTPConnection('127.0.0.1', self.httpd.server_address[1], timeout=60)

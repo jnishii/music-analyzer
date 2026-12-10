@@ -30,6 +30,7 @@
 """
 import collections
 import copy
+import functools
 import os
 import threading
 
@@ -490,27 +491,21 @@ def analyze_score(tpqn, notes, measures, p=P):
 # 呼ぶ側が結果を書き換える(expert・source・phrases など)ことがあるので、覚えておいたものの写しを返す
 _AUTO_MAX = 64
 _auto = collections.OrderedDict()     # SHA-1 -> Harmony(古いものから捨てる)
-_digests = {}                         # (場所, 更新時刻, 大きさ) -> SHA-1(同じファイルを読み直さない)
 _auto_lock = threading.Lock()
 
 
-def _digest(path):
-    st = os.stat(path)
-    key = (path, st.st_mtime_ns, st.st_size)
-    d = _digests.get(key)
-    if d is None:
-        d = _digests[key] = audio.sha1_file(path)
-        if len(_digests) > 4 * _AUTO_MAX:
-            _digests.clear()
-            _digests[key] = d
-    return d
+@functools.lru_cache(maxsize=4 * _AUTO_MAX)
+def _file_sha1(path, mtime_ns, size):
+    """同じファイル(場所・更新時刻・大きさ)は読み直さない"""
+    return audio.sha1_file(path)
 
 
 def analyze(path):
     """MusicXML のファイルを自動分析する(中身が同じ楽譜は、場所が違っても覚えておいた結果を返す)"""
     path = os.path.abspath(path)
+    st = os.stat(path)
+    d = _file_sha1(path, st.st_mtime_ns, st.st_size)   # 読むのは鍵の外で
     with _auto_lock:
-        d = _digest(path)
         h = _auto.get(d)
         if h is not None:
             _auto.move_to_end(d)
@@ -518,11 +513,13 @@ def analyze(path):
     tpqn, notes, _, measures = musicxml.read(path)
     h = analyze_score(tpqn, list(notes.values()), measures)
     with _auto_lock:
-        h = _auto.setdefault(d, h)   # 別のスレッドが先に入れていればそれを使う
-        _auto.move_to_end(d)
+        if d in _auto:   # 別のスレッドが先に入れていればそれを使う
+            _auto.move_to_end(d)
+            return copy.deepcopy(_auto[d])
+        _auto[d] = copy.deepcopy(h)   # 覚えるのは写し。作ったものはそのまま返す
         while len(_auto) > _AUTO_MAX:
             _auto.popitem(last=False)
-    return copy.deepcopy(h)
+    return h
 
 
 # ---------------------------------------------------------------- ファイル(人が直せる TSV)

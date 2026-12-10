@@ -7,7 +7,6 @@ IDyOM がなくても通る(結果のファイルは検査の中で作る)。
 import http.client
 import json
 import os
-import threading
 import urllib.parse
 from http.server import ThreadingHTTPServer
 
@@ -18,6 +17,7 @@ from music_io import musicxml
 from performance_analysis import note_table
 from score_analysis.app import server
 from test_harmony import ENDS, PIECE, _xml
+from serve_util import serve_in_thread  # noqa: E402
 
 META = {'楽譜': 'piece.xml', '流れ': 'test', 'IDyOM': '試験', '学習データ': '試験用'}
 
@@ -167,7 +167,7 @@ def app_env(tmp_path):
     app = server.App(data=str(tmp_path / 'data'), dir=str(tmp_path), analysis_dir=str(tmp_path / 'analysis'),
                      expert_dir=str(tmp_path / 'analysis'), chord_model=False)
     httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.make_handler(app, extra_hosts=('127.0.0.1',)))
-    threading.Thread(target=httpd.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True).start()
+    serve_in_thread(httpd)
     yield dict(client=Client(httpd), xml=x, idyom=os.path.join(str(tmp_path / 'analysis'), 'idyom'))
     httpd.shutdown()
     httpd.server_close()

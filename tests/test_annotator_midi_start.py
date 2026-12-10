@@ -4,7 +4,6 @@
 """
 import hashlib
 import os
-import threading
 import time
 import wave
 from http.server import ThreadingHTTPServer
@@ -17,6 +16,7 @@ from piano_transcribe import kong
 from piano_transcribe.annotator import server, start
 
 from test_annotator_server import Server
+from serve_util import serve_in_thread  # noqa: E402
 
 LAG = 0.045  # 合成のずれ(MIDI の時刻 - 録音の時刻)。PEDB の同時記録の MIDI と同じ向き
 
@@ -67,7 +67,7 @@ def setup(tmp_path, monkeypatch):
     store = server.Store(str(tmp_path / 'projects'))
     store.transcriber = FakeTranscriber(mn, pedal)
     httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.make_handler(store, extra_hosts=('127.0.0.1',)))
-    threading.Thread(target=httpd.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True).start()
+    serve_in_thread(httpd)
     yield dict(srv=Server(httpd, store.root), store=store, wav=wav, mid=mid, model=mn, pedal=pedal)
     httpd.shutdown()
     httpd.server_close()

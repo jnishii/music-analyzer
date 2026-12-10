@@ -797,11 +797,11 @@ def _transcription_info(transcriber, seconds, elapsed):
         pass
     try:
         info['device'] = str(next(transcriber.pt.model.parameters()).device)
-        from piano_transcribe import kong
-        info['stft'] = getattr(transcriber, 'stft', None)   # 特徴量の STFT の求め方(T60。conv / torch)
-        info['batch'] = getattr(transcriber, 'batch', None) or kong.batch_size(info['device'])
     except Exception:
         pass
+    # 特徴量の STFT の求め方(T60。conv / torch)と、一度に送る区間の数
+    info['stft'] = getattr(transcriber, 'stft', None)
+    info['batch'] = getattr(transcriber, 'batch', None)
     try:
         from piano_transcribe import kong
         ck = kong.checkpoint_path()

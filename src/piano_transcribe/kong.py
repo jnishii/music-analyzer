@@ -45,11 +45,16 @@ def default_device():
 BATCH = {'cuda': 8, 'mps': 16, 'cpu': 1}
 
 
+def _kind(device):
+    """'mps:0' -> 'mps'"""
+    return str(device).split(':')[0]
+
+
 def batch_size(device):
     env = os.environ.get('KONG_BATCH')
     if env:
         return max(1, int(env))
-    return BATCH.get(str(device).split(':')[0], 1)
+    return BATCH.get(_kind(device), 1)
 
 
 # 特徴量(STFT のパワー)の求め方。'conv' = パッケージのまま(torchlibrosa の Conv1d による DFT。核の長さ 2048)、
@@ -65,7 +70,7 @@ def stft_method(device):
         if env not in ('conv', 'torch'):
             raise ValueError(f'KONG_STFT は conv か torch: {env}')
         return env
-    return STFT.get(str(device).split(':')[0], 'conv')
+    return STFT.get(_kind(device), 'conv')
 
 
 def _torch_spectrogram(spec):
@@ -133,20 +138,26 @@ class Transcriber:
         # パッケージは cuda 以外では CPU に置いたままにするので、ここで移す
         self.pt.model.to(device)
         self.pt.model.eval()
-        subs = (self.pt.model.note_model, self.pt.model.pedal_model)
-        self._conv_spec = [m.spectrogram_extractor for m in subs]
+        # (部分モデル, パッケージのままの STFT の部品)。torch.stft の部品と差し替えても元に戻せるように持っておく
+        self._specs = [(m, m.spectrogram_extractor) for m in (self.pt.model.note_model, self.pt.model.pedal_model)]
         self._stft_fixed = stft
-        self.batch = batch
+        self._batch_fixed = batch
         self._set_stft(device)
 
     def _set_stft(self, device):
-        """特徴量の STFT の部品を、指定かデバイスの既定に合わせて差し替える"""
+        """特徴量の STFT の部品を、指定かデバイスの既定に合わせて差し替える(使っていない側の部品もデバイスを移す)"""
         method = self._stft_fixed or stft_method(device)
         if method not in ('conv', 'torch'):
             raise ValueError(f'stft は conv か torch: {method}')
-        for m, conv in zip((self.pt.model.note_model, self.pt.model.pedal_model), self._conv_spec):
+        for m, conv in self._specs:
+            conv.to(device)
             m.spectrogram_extractor = conv if method == 'conv' else _torch_spectrogram(conv)
         self.stft = method
+
+    @property
+    def batch(self):
+        """モデルに一度に送る区間の数(指定がなければ今のデバイスの既定)"""
+        return self._batch_fixed or batch_size(self.device)
 
     @property
     def device(self):
@@ -155,8 +166,6 @@ class Transcriber:
     def to(self, device):
         """モデルを別のデバイスに移す(重みを読み直さない)"""
         self.pt.model.to(device)
-        for conv in self._conv_spec:   # 使っていない側の部品も移す
-            conv.to(device)
         self._set_stft(device)
         return self
 
@@ -181,7 +190,7 @@ class Transcriber:
         pad = int(np.ceil(n / pt.segment_samples)) * pt.segment_samples - n
         segs = pt.enframe(np.concatenate((a, np.zeros((1, pad), np.float32)), axis=1), pt.segment_samples)
         dev = next(pt.model.parameters()).device
-        bs = self.batch or batch_size(dev)
+        bs = self.batch
         parts = {}
         with torch.no_grad():
             pt.model.eval()

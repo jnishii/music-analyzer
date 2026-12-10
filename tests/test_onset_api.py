@@ -2,7 +2,6 @@
 採譜モデルを使わず、偽の model.npz と短い合成音の録音で確かめる"""
 import json
 import os
-import threading
 import urllib.request
 import wave
 from http.server import ThreadingHTTPServer
@@ -11,6 +10,7 @@ import numpy as np
 import pytest
 
 from piano_transcribe.annotator import server
+from serve_util import serve_in_thread  # noqa: E402
 
 SR = 22050
 ONSETS = {60: 0.5, 64: 0.53}  # 音高 -> 発音秒
@@ -55,8 +55,7 @@ def base(tmp_path):
     store = server.Store(str(tmp_path))
     _make_project(str(tmp_path))
     httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.make_handler(store))
-    th = threading.Thread(target=httpd.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True)
-    th.start()
+    serve_in_thread(httpd)
     yield f'http://127.0.0.1:{httpd.server_address[1]}'
     httpd.shutdown()
     httpd.server_close()

@@ -5,7 +5,6 @@
 import http.client
 import json
 import os
-import threading
 import time
 import wave
 from http.server import ThreadingHTTPServer
@@ -14,6 +13,7 @@ import numpy as np
 import pytest
 
 from piano_transcribe.annotator import edits, retranscribe, server
+from serve_util import serve_in_thread  # noqa: E402
 
 pytest.importorskip('piano_transcription_inference.utilities')   # 見落としの候補の取り出しに使う
 
@@ -184,7 +184,7 @@ class Client:
 def app(tmp_path):
     store = server.Store(str(tmp_path))
     httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.make_handler(store))
-    threading.Thread(target=httpd.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True).start()
+    serve_in_thread(httpd)
     yield store, Client(httpd.server_address[1])
     httpd.shutdown()
     httpd.server_close()
