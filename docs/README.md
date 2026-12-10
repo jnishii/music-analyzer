@@ -7,7 +7,7 @@
 | アプリ | 起動 | 状態 | 主な数字(評価用データ TEST) | 次の作業 | 概要 |
 |---|---|---|---|---|---|
 | annotator(採譜: 録音 -> 演奏 MIDI) | `make annotator`(8090。直接起動の既定は 8765) | 使える。T01〜T28・T36・T40 | 音の F1 0.959、打鍵の誤差の中央値 1.8ms、ベロシティの演奏内の相関 0.89、余分な音の削除(peak < 0.7)の正しさ 98.3% | ペダル中の離鍵、追加学習、ピアノの音源での再生 | [transcription/overview.md](transcription/overview.md) |
-| 楽曲分析アプリ(楽譜 -> 和声・調・終止・句) | `make analysis`(8767) | 使える。自動分析は誤りが多く、人が確かめる前提 | 調 70.3%、ローマ数字 53.3%、終止の適合率 42%・再現率 55%、句の頭 41% / 50% | IDyOM の導入(T47〜)、使う曲の確認、T44(手法の管理・リズム)、外部の手法を試すか | [score_analysis/overview.md](score_analysis/overview.md) |
+| 楽曲分析アプリ(楽譜 -> 和声・調・終止・句) | `make analysis`(8767) | 使える。自動分析は誤りが多く、人が確かめる前提 | 調 70.3%、ローマ数字 53.3%、終止の適合率 42%・再現率 55%、句の頭 41% / 50% | 使う曲の確認、リズムの列を目的 3 で使う、外部の手法を試すか | [score_analysis/overview.md](score_analysis/overview.md) |
 | 演奏の分析アプリ(楽譜の情報と演奏表現の関係) | `make performance`(8768) | 骨組み(T42)。グラフ・重ね描きは T43(内容は検討中) | 対応付けの正解率 99.2%、局所テンポの曲末の \|ずれ\| 85 -> 43ms | T43、目的 3 の分析のやり直し | [performance/overview.md](performance/overview.md) |
 | 開発管理アプリ(文書を読んで並べる。研究の3つのアプリの開発の管理) | `make dev`(8769) | 使える(T45・T46)。文書は読むだけ、書くのは候補への印と質問(triage.json) | 次の作業の候補 164、食い違いの検査で要確認 0(2026-12-04) | 印と質問(docs/development/triage.json)で次の作業を決める | [development/overview.md](development/overview.md) |
 
@@ -47,6 +47,7 @@
 | [idyom.md](score_analysis/idyom.md) | IDyOM(予期の統計モデル)の入れ方・動かし方と動作の確認(T47): 単旋律・和声・和音名の取り込みと解析、入力の形の結論、かかる時間。入出力と BCMCL の流れ(T48)、交差検証による設定の選択と曲集の見通し(T49) |
 | [chord_methods.md](score_analysis/chord_methods.md) | 和音(コード)の推定の手法のまとめ: 自作・専門家・music21・harmonic_analysis の (a)(b)(b')(c)(c') の入出力、元の論文・コードとの違い、数字(評価データの違い)、4 声を超える曲・声部に分けにくい曲への当てはめ、PEDB への予定 |
 | [harmonic_analysis.md](score_analysis/harmonic_analysis.md) | Ju らの harmonic_analysis(数字付き低音から和音名)の環境・BCMCL の再現・数字付き低音なしの道((a) Algorithm E、(b') 直接の DNN、(c') 数字の推定 -> 規則)の比較(T53) |
+| [rhythm.md](score_analysis/rhythm.md) | リズムの情報(T44): 拍子記号の拍節の強さ、シンコペーション(Longuet-Higgins & Lee、声部ごと)、内的拍節分析 IMA(Volk 2008)、音価・IOI の比、PEDB での値の分布 |
 
 ## performance/ 演奏の分析(楽譜と演奏の対比)
 

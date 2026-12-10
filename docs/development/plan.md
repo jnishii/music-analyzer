@@ -64,7 +64,7 @@
 | T41 | 楽曲分析 | (B2)楽曲分析アプリでの修正(和音・調・終止・句の頭) | T39 | Opus | 完了 |
 | T42 | 演奏の分析 | (C1)演奏の分析アプリの骨組み(annotator に近い横のタイムライン: 楽譜・和声・MIDI ロールで楽譜の予測の発音と実際の発音のずれ) | T38 | Opus | 完了 |
 | T43 | 演奏の分析 | 演奏の分析アプリのグラフ(タイミング・強さ・間の伸び縮み・IDyOM の IC)、同じ曲の演奏の重ね描き(楽譜の拍が横軸)、分析の画面(位置ごとの集計・IDyOM との関係) | T42, T52 | Sonnet | 完了 |
-| T44 | 楽曲分析 | (B3・B4)楽曲分析アプリの手法の管理と、リズムの情報(拍節の強さ・シンコペーションなど) | T41 | — | 未着手 |
+| T44 | 楽曲分析 | (B3・B4)楽曲分析アプリの手法の管理と、リズムの情報(拍節の強さ・シンコペーションなど) | T41 | Opus | 完了 |
 | T45 | 開発管理 | 開発管理アプリ(読むだけ): 文書を読み取り、全体・次の作業の候補・タスク・手法と評価・食い違いの検査・文書を読む画面 | — | Opus | 完了 |
 | T46 | 開発管理 | 次の作業の候補に 採用・保留・やめる の印と質問を付け、ファイルに残す | T45 | Opus | 完了 |
 | T47 | 楽曲分析 | IDyOM(オリジナル、Common Lisp)をリポジトリの外に入れて動作を確かめる(単旋律・和声の入力、出力の形、既知の値に近いか) | — | Opus | 完了 |
@@ -2066,3 +2066,53 @@ numpy の計算(対応付け・局所テンポ・note_table・(b') の和音名�
 - 確かめたこと: tests/test_dev_dashboard.py に 3 本(範囲の展開・複数の分野・その他・ほかのアプリは空・検査・categories.md がなくても動く)、全 246 件。ヘッドレス Chrome で 4 つの画面の分野のタブと URL
 - 残した問題: 言葉の当てはめは含むかどうかだけで、誤って当たる・外れることがある。手法と評価は本文を見ない
 
+## T44 (B3・B4)楽曲分析アプリの手法の管理と、リズムの情報
+
+依頼(2026-12-11): B3 手法の管理(アプリで手法の一覧・作る・消す。中身を src に移す)と、B4 リズム(拍節の強さ・シンコペーション・IMA・音価とリズムの型)。
+推定の並び(人の修正 > 専門家 > 自動 > methods/<手法>)とアプリ間の取り決め(楽譜ごとの TSV の形と置き場所)は変えない。
+
+完了条件
+- [x] 手法を走らせる中身を src/score_analysis/methods.py(と baselines.py)に移し、scripts/score/method_tsv.py・baseline_methods.py は入口に。コマンドの動作と出力が同じ(検査と PEDB 3 曲での比較)
+- [x] 手法のタブ: 一覧(説明・推定するもの・作った日時・楽譜ごとの有無・人が直した数)、この楽譜・全楽譜で作る(別のスレッド・進み具合・止める)、消す、
+  人が直した結果は 409・.bak、作れない手法は理由、全楽譜の専門家の注釈との一致(compare_methods と同じ数え方)
+- [x] score_analysis/rhythm.py(music_io だけに依存): 拍節の強さ(複合拍子・弱起・拍子の変わり目・分けた小節)、LHL 型のシンコペーション、IMA(W と SW)、音価・IOI の比・付点・連符
+- [x] note_table の列(既存の列の値は変えない)と note_table.py のコメント、README の列の説明
+- [x] リズムのタブ(読むだけ、帯と同じ横軸)
+- [x] 手で数えられる検査(4/4・3/4・6/8・弱起・典型的なシンコペーション、Volk の例)、PEDB での値の分布の確かめ(rhythm.md の 5)
+- [x] app_spec.md・overview.md・rhythm.md・docs/README.md・CLAUDE.md・evaluation_policy.md の更新、全検査が通る
+
+作ったもの
+- src/score_analysis/methods.py: method_tsv.py の中身(BUILTIN・BASELINE・ha_direct・ha_rule_e・CONVERTERS・書き込み)と、アプリ用の check・compute・run(進み具合・止める)・
+  describe・CATALOG・listing(手法ごとの結果の有無・人が直した数・日時)・delete(409・.bak)。src/score_analysis/baselines.py: LBDM と music21 の物差し(元の baseline_methods.py)
+- src/score_analysis/rhythm.py: analyze(位置ごと・音符ごとの値とまとめ)・analyze_xml(楽譜の更新日時で覚える)・note_columns。music_io/musicxml.py の note_elements に dots・tuplet・type
+- performance_analysis/note_table.py: RHYTHM_COLS(metric_weight・metric_level・syncopation・ima_weight・ima_spectral・ima_norm・ima_rank_diff・ioi_beats・ioi_ratio・
+  dur_ratio_prev・dots・tuplet)を IDyOM の列の前に。add_rhythm
+- アプリ: server.py の Job(別のスレッドの処理)と API(`GET /api/methods`・`/api/job`・`/api/rhythm`、`POST /api/methods/run`・`/delete`・`/accuracy`・`/api/job/stop`)、
+  analysis_app.py の summarize(compare_methods で注釈との一致)、app.js・index.html・style.css のリズムのタブと手法のタブ
+- 検査: tests/test_methods.py(コマンドと methods.run が同じ・人が直したファイル・止める・消す・一覧・手法名)、tests/test_rhythm.py(拍節の重み・弱起・拍子の変わり目・連符・
+  シンコペーション・IOI・Volk の例・note_table の列)、tests/test_analysis_app_t44.py(手法の API・409・.bak・処理・リズムの API)
+
+決めたこと
+- **シンコペーションは声部ごと**(パート・段・voice)。LHL は単旋律の規則で、全パートを 1 本にすると内声の保たれた音・掛留のシンコペーションが消えるため。
+  音の範囲は同じ声部の次の発音まで。越えた位置は主の格子だけ(連符の代わりの分割は越えたと数えない)。休符によるものは数えない
+- **IMA は ℓ = 2、p = 2**(Volk 2008 の W_{2,2}・SW_{2,2})、全パートの発音の和集合、格子は発音の差の最大公約数。格子の点が 200,000 を超える楽譜は出さない
+- 拍節の格子: 小節 > 拍のまとまり(偶数拍を半分ずつ)> 拍 > 分割 4 段。複合拍子は 3・2・2・2、連符の位置は代わりの分割で同じ重み。弱起・分けた小節は T55 の measure_offsets
+- 列の名前は上のとおり。IDyOM の列は表の最後のまま(検査の前提)
+- 手法のタブ: 処理は 1 度に 1 つ。全楽譜は PEDB の楽譜。作り直すときの 409 は「上書き(.bak)/ 飛ばす / やめる」、消すときは 2 度確かめ人が直したものは .bak に。
+  注釈との一致は同じ曲の楽譜を compare_methods.PIECES の 1 つにする(しないと曲が重複して合計が compare_methods と合わない。画面の確かめで見つけて直した)
+
+確かめたこと
+- コマンドの同じさ: HEAD の method_tsv.py と新しいものを PEDB の 3 曲(bac-inv001・chp-mzr013・moz-snt331-1)と 6 手法(auto・auto-phrase-cadence・lbdm・music21-simple・ha_direct・
+  ha_direct-half-vote-keep1)で走らせ、出力の文言とファイルがすべて同じ。人が直したファイルの文言・手法名の誤りの文言も同じ
+- IMA は Volk(2008)の例(局所の拍節 15 本、W_{2,2} の表 3)を完全に再現。PEDB の 61 楽譜の分布(rhythm.md の 5): 拍節の強さと IMA の相関の中央値 0.61、シンコペーションの音の割合の中央値 1.9%
+- 全検査 346 件が通る(2 件は skip)
+- ヘッドレス Chrome(別のポート、scratchpad の分析の置き場所): リズムのタブ(inv001 で 3 段・シンコペーション 6 か所・一覧から位置を選ぶ・色分けの切り替え・帯を押すと和声のタブ、
+  K.331 の 6/8 の段ごとの表、chp-nct002 で IMA を出さない理由と段の省略)、手法のタブ(一覧、auto をこの楽譜で作って推定の一覧に method:auto、lbdm を全 61 楽譜で進み具合、
+  music21-simple を止める、(b') を半小節・多数決で作る、人が直した結果の 409 で飛ばす、消す(2 度確かめ・.bak)、和声のタブで見る、注釈との一致の表が compare_methods.py と同じ数字、
+  ha_rule_e は理由を出して作れない)、和声・句・IDyOM のタブが前と同じに動く
+
+残した問題
+- IMA を出さない楽譜がある(PEDB の 5 楽譜)。パートごとの IMA、休符によるシンコペーション、連符の位置を越えるシンコペーションは出していない
+- 手法のタブの処理は 1 度に 1 つ。ha_rule_e と外部の手法はコマンドで作る。注釈との一致の表に TEST の数字が出る(調整に使わない)
+- 全楽譜で作るのは PEDB の楽譜だけ。結果の「作った日時」はファイルの更新日時
+- リズムの列と演奏のずれの関係は未分析(目的 3 のやり直しで使う)

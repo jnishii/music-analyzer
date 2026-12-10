@@ -75,7 +75,7 @@ PyPI のページだけを読んだ)。数字はすべて出典の論文・ペ�
 
 ## 比べる仕組み(作ったもの)
 
-- `scripts/score/method_tsv.py`: 手法ごとの結果を共通の TSV(T31 の形。`harmony.read` で読める)にして
+- `scripts/score/method_tsv.py`(中身は T44 で `src/score_analysis/methods.py` に移した。楽曲分析アプリの手法のタブからも作れる): 手法ごとの結果を共通の TSV(T31 の形。`harmony.read` で読める)にして
   `output/score_analysis/methods/<手法>/<楽譜名>.harmony.tsv` に書く(T36 の画面で切り替えて見る場所)。頭に「# 手法: …」の行。
   人が直したファイルは上書きしない(T31 と同じ auto-sha1 の約束)
   - 自作: `auto`(T31 の終止)と `auto-phrase-cadence`(T32 の試み)
@@ -99,7 +99,7 @@ PyPI のページだけを読んだ)。数字はすべて出典の論文・ペ�
 ## 物差しの手法: LBDM と music21(T37)
 
 T34 の推奨の 3。依存を増やさずに書ける既存の手法を、自作(auto)と同じ基準で比べた。実装は `scripts/score/baseline_methods.py`
-(score_analysis には入れていない)。`method_tsv.py lbdm | music21 | music21-simple` で TSV に書き、`compare_methods.py` で比べる。
+(T44 で `src/score_analysis/baselines.py` に移した。スクリプトは入口)。`method_tsv.py lbdm | music21 | music21-simple` で TSV に書き、`compare_methods.py` で比べる。
 数字は 2026-12-03 のもの。
 
 ### 方法

@@ -6,7 +6,7 @@
 
 ## タブ(T56)
 
-画面は共通の部分と 3 つのタブに分かれる(工程表「楽曲分析アプリのタブ分け」、ユーザーの決定 2026-12-10)。
+画面は共通の部分と 5 つのタブに分かれる(和声・句・IDyOM は T56、リズム・手法は T44)(工程表「楽曲分析アプリのタブ分け」、ユーザーの決定 2026-12-10)。
 
 - **共通の部分**(タブの外): 楽譜の選択(一覧・選ぶ…)、ページの楽譜(Verovio)、鳴らす・止める、取り消し/やり直し、テンポ、音量、状態の行。
   タブを替えても、選んだ曲・選んだ位置・スクロールの位置は変わらない(1 段の楽譜と拡大はこのアプリにはない)
@@ -18,6 +18,8 @@
 - **(c) IDyOM** `#idyom`(T50。下の「IDyOM のタブ」): IDyOM の結果のファイル(`<analysis>/idyom/<組>/<楽譜名>.<流れ>.tsv`。`--idyom` で変えられる)の
   流れごとの IC・エントロピーの線の段、音符の IC による色分け、位置ごとの IC の平均の表、設定・学習データ。なければ「まだ解析していません」
   (解析はコマンドで行う。T49・T54)。和声・句の帯は読むだけで重ね、帯を押すとそのタブのその位置に移る
+- **(d) リズム** `#rhythm`(T44。下の「リズムのタブ」): 拍節の強さ・IMA・シンコペーションの段と音符の色分け。読むだけ
+- **(e) 手法** `#methods`(T44。下の「手法のタブ」): 手法ごとの結果(`methods/<手法>/`)の一覧・作る・消す・専門家の注釈との一致。帯は読むだけ
 - タブは URL の `#` に入る(開き直しても同じタブ。`?score=&source=&compare=&psource=&pcompare=` で楽譜と推定も戻る)
 - 帯: どのタブでも楽譜の各段の下に、上から **和音・調・終止・句** の同じ順で出す。今のタブで直す帯は太く、ほかは薄く読むだけ
   (和声のタブでは和音・調・終止が太く句が薄い、句のタブでは句が太く和音・調・終止が薄い、IDyOM のタブではどれも読むだけで押すとそのタブへ)。
@@ -150,3 +152,44 @@ IDyOM(予期の統計モデル。[idyom.md](idyom.md))の結果を、楽譜に�
 - API: GET `/api/analysis` の応答に `units`(enabled・model_error・read_error・spec[{mi, q, end, bar, last, unit, how}]・path・exists・mtime・single・follows(分析の TSV が (b') を元にしているか)・
   units・hows・unit_ja・how_ja)。`POST /api/units` 本文 `{score, spec[{mi(小節の添字), unit, how}], base_mtime(units の mtime), file_mtime, restore({rows, phrases}。取り消し用), overwrite,
   source, compare, psource, pcompare}`。応答は GET と同じ形に `units_result{regions(判定し直した範囲「9〜12 小節」), file(分析の TSV を書いたか), kept(残した人の和音の数)}`
+
+## リズムのタブ(T44)
+
+楽譜の拍節とリズムの値を、帯と同じ横軸(楽譜の位置)で見る。**読むだけ**。方法・出典は [rhythm.md](rhythm.md)。
+
+- **段**(帯 和音・調・終止・句 の下。読むだけで、押すとそのタブへ): 右上のチェックで出す・隠す
+  - **拍節**: 拍子記号の格子の重み(灰色の目盛りは格子の点、濃い棒は発音のある位置)。棒の高さは曲の最大で割った値
+  - **IMA**: 発音の位置の metric weight(橙の点と棒、曲の最大で 0〜1)と spectral weight(紫の線。格子の全点、多い曲は間引く)。IMA を出さない楽譜では段を出さない
+  - **シンコ**(シンコペーション): 始まり(点と強さの数字)から越えた強い位置(縦線)までの横線。段をまたぐものは次の段の頭から
+  - 点・棒・線を押すとその位置を選ぶ(選んだ位置は段に縦線)。← → で位置を動かす
+- **音符の色**(右上): シンコペーション(既定。シンコペーションの音を赤)・IMA(低い青 → 高い橙)・IMA と拍節の順位の差(負は青、正は橙)・拍節の強さ・なし
+- **右の欄**: 選んだ位置(拍節の強さと段、IMA の W と SW、順位の差、音の数、そこで始まるシンコペーション)、まとめ(音符と発音の位置の数、シンコペーションの音の数と強さの内訳、
+  IMA の格子・局所の拍節の数、拍節の強さと IMA の相関(Pearson・順位)・SW との相関。IMA を出さない楽譜は理由)、拍節の段ごとの表(位置の数・IMA の平均・シンコペーション)、
+  シンコペーションの一覧(押すとその位置へ)、凡例
+- API: `GET /api/rhythm?score=` → `{onsets: [{q, w, level, ima, ima_w, sw, rank_diff, sync, ids}], grid: [[q, 重み]], spectral: [[q, 0〜1]],
+  syncopations: [[q, 越えた位置, 強さ, 音符ID, 終わり]], stats, grid_unit, notes: {音符ID: [metric_weight, syncopation, ima_norm, ima_rank_diff]}, level_ja, path}`。位置は四分音符
+
+## 手法のタブ(T44)
+
+手法ごとの結果(`<methods>/<手法>/<楽譜名>.harmony.tsv`。既定は `output/score_analysis/methods/`、`--methods` で変える)を管理する。
+推定の並び(人の修正 > 専門家 > 自動 > methods/<手法>)とファイルの形・置き場所は変えていない。手法の結果を元に直すのは和声・句のタブ(表示する推定に選んで直す)。
+
+- **一覧**(楽譜の上の表): 手法・系統(自作・物差し・(b') など)・推定するもの(調・和声 / 終止 / 句)・この楽譜の結果(なし・あり・人が直した)・全楽譜での結果の数
+  (PEDB の楽譜のファイル名の数のうち。人が直した数、PEDB にない楽譜の結果の数)・作った日時(結果のファイルの最も新しい日時)・説明。
+  手法の一覧は `score_analysis/methods.py` の CATALOG と、結果のフォルダのある手法(ha_direct の変種・外部の手法)
+- **作る**: 選んだ手法を この楽譜で / 全楽譜(PEDB の楽譜)で作る。別のスレッドで動かし、進み具合(n/全体・今の楽譜)・ログ・止める(今の楽譜が終わったら止まる)を右の欄に出す。
+  処理は 1 度に 1 つ。アプリから作れるのは auto・auto-phrase-cadence・lbdm・music21・music21-simple・ha_direct とその変種。
+  ha_rule_e と外部の手法(`--result` の要るもの)は「(コマンドで)」と理由を出し、作るのはコマンド(`scripts/score/method_tsv.py`)。(b') の重みがなければ ha_direct も作れない(理由を出す)
+- **(b') ha_direct の変種**: 単位(小節・半小節・拍・切り口)・まとめ方(prob・vote・pool)・1 音の切り口(none・carry・pool・keep)を選ぶと手法名
+  (method_tsv.py と同じ。例 `ha_direct-half-vote`)を出し、その名前で作る
+- **書き込みの規則**(method_tsv.py と同じ): 自動の出力のままのファイル(auto-sha1 が合う)は書き直す。人が直したファイルがあれば 409 で確かめる:
+  やめる / 人が直したものは飛ばす / 上書きする(前のものは .bak に)
+- **消す**: この楽譜の / 全楽譜の結果を消す。まず確かめ、人が直した結果があればもう 1 度確かめて .bak に残してから消す。空になったフォルダは消す。作っている間は消せない
+- **和声のタブで見る / 句のタブで見る**: その手法の結果を表示する推定(`method:<手法>`)にしてタブを替える
+- **専門家の注釈との一致(全楽譜)**: 注釈のある PEDB の曲(同じ曲は compare_methods.PIECES の楽譜を 1 つ)ごとに、結果のある手法を compare_methods.py と同じ数え方で比べる
+  (別のスレッド)。表は TEST 合計・DEV 合計・曲ごとを選んで見る。結果のない曲がある手法は合計に印。TEST の数字を見て手法を調整しない(evaluation_policy.md)。
+  起動スクリプト(scripts/score/analysis_app.py)が compare_methods を渡したときだけ使える
+- API: `GET /api/methods?score=`(一覧・ha の選択肢・動いている処理)、`POST /api/methods/run {method | ha: {unit, how, single}, scope: score|all, score, overwrite, skip_edited}`
+  (409 は {error, edited, kind: run})、`POST /api/methods/delete {method, scope, score, confirm}`(409 は {error, edited, kind: delete})、
+  `POST /api/methods/accuracy`、`GET /api/job?id=`(state: running・done・stopped・error、done/total・current・log・result)、`POST /api/job/stop {id}`
+- 実装: 手法を走らせる中身は `src/score_analysis/methods.py`(と物差しの `baselines.py`)。`scripts/score/method_tsv.py` と `baseline_methods.py` はその入口(コマンドの動作・出力は同じ)

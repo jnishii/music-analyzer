@@ -144,6 +144,11 @@ python3 scripts/performance/idyom_performance.py run        # 1 曲抜きの STM
 #   phrase 句の番号、phrase_pos 句の中の位置(0〜1)、beats_from_phrase_start / beats_to_phrase_end 句の頭から / 次の句の頭までの四分音符の数
 # 表の IDyOM の列(T50。結果 output/score_analysis/idyom/<組>/<楽譜名>.<流れ>.tsv があるときだけ。なければ空): idyom_melody_ic・idyom_melody_entropy(旋律のその音符の
 #   IC・エントロピー、bit)、idyom_bass_*(バス)、idyom_harmony_*(その音を含む切り口・和音の値。流れは chord_d_rel。docs/score_analysis/idyom.md の 9 節)
+# 表のリズムの列(T44。楽譜から。docs/score_analysis/rhythm.md): metric_weight 拍子記号の拍節の格子の重み(4/4 は 1 拍目 7・3 拍目 6・2 と 4 拍目 5・八分の裏 4)、
+#   metric_level その位置の最も上の段(bar・group・beat・div1〜div4・off)、syncopation シンコペーションの強さ(Longuet-Higgins & Lee 型、声部ごと。なければ 0)、
+#   ima_weight・ima_spectral 内的拍節分析の metric / spectral weight(Volk 2008 の W_{2,2}・SW_{2,2}。全パートの発音から)、ima_norm 曲の最大で割った W(0〜1)、
+#   ima_rank_diff IMA の順位 − 拍節の順位(正なら拍子記号より強い)、ioi_beats 同じ声部の次の発音までの四分音符の数、ioi_ratio その IOI ÷ 前の IOI、
+#   dur_ratio_prev 音の長さ ÷ 前の音の長さ、dots 付点の数、tuplet 連符('3:2' など)
 
 # 楽譜分析(調・和声・終止・句)
 python3 scripts/score/analyze_harmony.py                    # PEDB の全楽譜 -> output/score_analysis/<楽譜名>.harmony.tsv
@@ -283,6 +288,9 @@ python3 scripts/score/analysis_app.py --dir ./data --methods output/score_analys
 - 帯をクリックすると和音(句のタブでは句)を、楽譜をクリックするとその位置を選ぶ。スペースで選んだ所から、Enter で選んだ和音(句のタブでは句)だけを
   合成音で鳴らす(テンポは楽譜の最初のテンポか 80。Esc で止める。← → で前後の和音・句の頭)
 - 句のタブ: 選んだ位置に句の頭を置く・選んだ句の頭を消す・動かす(和音は分かれない)。句の一覧に長さと終わりの終止。旋律の線(上の輪郭)を符頭に出す
+- リズムのタブ(T44、読むだけ): 帯の下に拍節の強さ・IMA・シンコペーションの段。音符をシンコペーション・IMA などで色分け。方法は docs/score_analysis/rhythm.md
+- 手法のタブ(T44): 手法ごとの結果(methods/<手法>/)の一覧、この楽譜・全楽譜で作る(進み具合・止める)・消す、全楽譜の専門家の注釈との一致。
+  人が直した結果は確かめてから上書き・削除(.bak)。ha_rule_e と外部の手法はコマンド(method_tsv.py)で作る
 - 取り消し・やり直し(⌘Z・⌘⇧Z)は全体で 1 本。別のタブの修正を戻すときは、そのタブに切り替わる
 - 専門家の注釈のある曲では、推定ごとの注釈との一致(scripts/score/compare_methods.py と同じ数え方)を右下の表で見られる(和声のタブは和声・終止、句のタブは句の頭)
 
