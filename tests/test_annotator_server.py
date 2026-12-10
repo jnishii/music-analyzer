@@ -66,7 +66,7 @@ class Server:
 def annotator_server(tmp_path):
     store = server.Store(str(tmp_path))
     httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.make_handler(store, extra_hosts=('127.0.0.1',)))
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    threading.Thread(target=httpd.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True).start()
     yield Server(httpd, str(tmp_path))
     httpd.shutdown()
     httpd.server_close()
@@ -99,7 +99,7 @@ def test_Host_が正しければ通る(annotator_server, host):
 def test_serve_の_host_が許される(tmp_path):
     store = server.Store(str(tmp_path))
     httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.make_handler(store, extra_hosts=('mymac.local',)))
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    threading.Thread(target=httpd.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True).start()
     try:
         s = Server(httpd, str(tmp_path))
         assert s.json('GET', '/api/projects', headers={'Host': 'mymac.local:8765'})[0] == 200

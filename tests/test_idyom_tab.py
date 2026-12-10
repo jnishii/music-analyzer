@@ -167,7 +167,7 @@ def app_env(tmp_path):
     app = server.App(data=str(tmp_path / 'data'), dir=str(tmp_path), analysis_dir=str(tmp_path / 'analysis'),
                      expert_dir=str(tmp_path / 'analysis'), chord_model=False)
     httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.make_handler(app, extra_hosts=('127.0.0.1',)))
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    threading.Thread(target=httpd.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True).start()
     yield dict(client=Client(httpd), xml=x, idyom=os.path.join(str(tmp_path / 'analysis'), 'idyom'))
     httpd.shutdown()
     httpd.server_close()

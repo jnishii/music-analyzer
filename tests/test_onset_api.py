@@ -55,7 +55,7 @@ def base(tmp_path):
     store = server.Store(str(tmp_path))
     _make_project(str(tmp_path))
     httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.make_handler(store))
-    th = threading.Thread(target=httpd.serve_forever, daemon=True)
+    th = threading.Thread(target=httpd.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True)
     th.start()
     yield f'http://127.0.0.1:{httpd.server_address[1]}'
     httpd.shutdown()

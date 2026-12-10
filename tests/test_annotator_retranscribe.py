@@ -184,7 +184,7 @@ class Client:
 def app(tmp_path):
     store = server.Store(str(tmp_path))
     httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.make_handler(store))
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    threading.Thread(target=httpd.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True).start()
     yield store, Client(httpd.server_address[1])
     httpd.shutdown()
     httpd.server_close()

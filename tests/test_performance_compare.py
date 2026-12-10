@@ -142,7 +142,7 @@ def test_回帰の結果とIC(env):
 class Srv:
     def __init__(self, app):
         self.httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.make_handler(app, extra_hosts=('127.0.0.1',)))
-        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=self.httpd.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True).start()
 
     def get(self, path, q=None, host=None):
         c = http.client.HTTPConnection('127.0.0.1', self.httpd.server_address[1], timeout=60)
