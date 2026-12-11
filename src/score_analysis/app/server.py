@@ -9,7 +9,8 @@
       タブ(T56): (a) 和声(和音・調・終止)、(b) 句(句の頭・旋律の線)、(c) IDyOM(T50。結果は <analysis>/idyom/<組>/<楽譜名>.<流れ>.tsv、GET /api/idyom)
       和音の判定の単位(T55): (b') ha_direct を楽譜ごとの単位の指定(<analysis>/<楽譜名>.units.tsv)どおりに判定する推定 'ha' と、
       指定を変える POST /api/units(和声のタブ。分析の TSV が (b') を元にしていれば、変わった範囲だけ判定し直す)
-      手法のタブ(T44): 手法の一覧 GET /api/methods、手法を走らせる POST /api/methods/run(画面を止めないように別のスレッドの処理。
+      手法のタブ(T44): 結果のファイルを読み込む POST /api/methods/import(T61。ha_rule_e・外部の手法。任意のパスを読む API なので、
+      Host の検査・手法名と結果のパスの検査・読むだけ・誤りに中身を含めない、を守る)、手法の一覧 GET /api/methods、手法を走らせる POST /api/methods/run(画面を止めないように別のスレッドの処理。
       進み具合は GET /api/job?id=、止めるのは POST /api/job/stop)、結果を消す POST /api/methods/delete、
       専門家の注釈との一致(全楽譜。compare_methods と同じ数え方)は POST /api/methods/accuracy の処理で求める
       リズムのタブ(T44): GET /api/rhythm(score_analysis/rhythm.py。読むだけ)
@@ -281,7 +282,8 @@ class App:
         m = self._method_name(body)
         d = self._describe_fix(methods.describe(m, self.chord_model or None))
         if not d['runnable']:
-            raise ValueError(f'{m} はアプリからは作れません: {d["reason"]}')
+            raise ValueError(f'{m} は「作る」ではなく、結果のファイルを読み込んで作ります: {d["reason"]}' if d['importable']
+                             else f'{m} はアプリからは作れません: {d["reason"]}')
         xs = self._targets(body)
         overwrite = bool(body.get('overwrite'))
         if not overwrite and not body.get('skip_edited'):
@@ -289,6 +291,10 @@ class App:
             if edited:
                 raise files.FileExists(edited[0], f'{m} の結果に人が直したものが {len(edited)} 個あります。作り直すなら確かめてください',
                                        suggestion=None, extra=dict(edited=edited, kind='run', method=m))
+        return self._start_run(m, xs, body, overwrite, f'{m} を作る')
+
+    def _start_run(self, m, xs, body, overwrite, title, result=None, fmt='labels'):
+        """手法を別のスレッドで走らせる(作る・読み込む共通)。result があれば結果のファイルを読み込む(T61)"""
         model_path = self.chord_model or None
         scope = '全楽譜' if body.get('scope') == 'all' else os.path.basename(xs[0])
 
@@ -296,11 +302,32 @@ class App:
             def progress(k, n, x):
                 job.done, job.total, job.current = k, n, os.path.basename(x) if x else ''
             c = methods.run(m, xs, self.methods_dir, overwrite, model_path=model_path, log=job.log.append, progress=progress,
-                            cancelled=lambda: job.stop)
+                            cancelled=lambda: job.stop, result=result, fmt=fmt)
             job.message = (f"{m}: {c['n']} 曲のうち 書いた {c['written']}" + (f"、人が直したので書かなかった {c['edited']}" if c['edited'] else '')
-                           + (f"、結果がない {c['missing']}" if c['missing'] else '') + ('(途中で止めました)' if c['stopped'] else ''))
+                           + (f"、結果がない {c['missing']}" if c['missing'] else '')
+                           + (f"、読めなかった {c['failed']}" if c['failed'] else '') + ('(途中で止めました)' if c['stopped'] else ''))
+            if result and c['failed'] and not c['written'] and not c['edited'] and not c['stopped']:   # 1 つも読めなければ失敗として出す
+                raise ValueError(job.message + '。' + (job.log[-1] if job.log else ''))
             return dict(c, method=m)
-        return self.start_job('run', f'{m} を作る({scope})', fn)
+        return self.start_job('run', f'{title}({scope})', fn)
+
+    def methods_import(self, body):
+        """結果のファイル(ha_rule_e の Algorithm E の出力・外部の手法のラベルの表)を読み込んで methods/<手法>/ の結果を作る(T61)。
+        楽譜 1 つか全楽譜。書き込みの規則は methods_run と同じ(人が直した結果は overwrite か skip_edited がなければ 409)。
+        読むだけで、元のファイルは変えない。誤りの文言にファイルの中身は含めない"""
+        m = (body.get('method') or '').strip() if isinstance(body.get('method'), str) else body.get('method')
+        fmt, result = methods.check_import(m, body.get('result'), body.get('format') or 'labels')
+        xs = self._targets(body)
+        if body.get('scope', 'score') == 'score' and methods.find_result(result, xs[0]) is None:
+            stem = methods.stem_of(xs[0]).replace('.harmony.tsv', '')
+            raise ValueError(f'フォルダの中にこの楽譜の結果がありません(<{stem}>.tsv / .csv / .txt か <{stem}>_*.xml が 1 つ): {result}')
+        overwrite = bool(body.get('overwrite'))
+        if not overwrite and not body.get('skip_edited'):
+            _, edited = methods.plan_delete(m, xs, self.methods_dir)
+            if edited:
+                raise files.FileExists(edited[0], f'{m} の結果に人が直したものが {len(edited)} 個あります。読み込み直すなら確かめてください',
+                                       suggestion=None, extra=dict(edited=edited, kind='import', method=m))
+        return self._start_run(m, xs, body, overwrite, f'{m} を読み込む', result, fmt)
 
     def methods_delete(self, body):
         """手法の結果を消す(楽譜 1 つか全楽譜)。人が直したものがあれば confirm がなければ 409、confirm なら .bak に残して消す"""
@@ -430,7 +457,7 @@ def make_handler(app, extra_hosts=()):
             try:
                 u = urllib.parse.urlparse(self.path)
                 if u.path not in ('/api/analysis', '/api/units', '/api/methods/run', '/api/methods/delete', '/api/methods/accuracy',
-                                  '/api/job/stop'):
+                                  '/api/methods/import', '/api/job/stop'):
                     return self._send(404, {'error': 'not found'})
                 n = int(self.headers.get('Content-Length') or 0)
                 body = json.loads(self.rfile.read(n) if n else b'{}')
@@ -440,6 +467,8 @@ def make_handler(app, extra_hosts=()):
                     return self._send(200, app.set_units(body.get('score', ''), body))
                 if u.path == '/api/methods/run':
                     return self._send(200, app.methods_run(body))
+                if u.path == '/api/methods/import':
+                    return self._send(200, app.methods_import(body))
                 if u.path == '/api/methods/delete':
                     return self._send(200, app.methods_delete(body))
                 if u.path == '/api/methods/accuracy':

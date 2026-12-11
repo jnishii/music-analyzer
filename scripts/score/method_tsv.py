@@ -17,6 +17,8 @@
   すでにあるファイルは、自動の出力のまま(auto-sha1 が合う)なら書き直す。人が直したものは --overwrite のときだけ(.bak を残す)
   比べるのは scripts/score/compare_methods.py
   中身は src/score_analysis/methods.py(T44 で移した。楽曲分析アプリの手法のタブと共有)。このスクリプトは引数を読んで呼ぶだけ
+  ha_rule_e と外部の手法の結果(--result)は、楽曲分析アプリの手法のタブの「結果のファイルを読み込む」からも読み込める(T61)。
+  --result で読んだ結果の TSV の頭には「# 読み込み元:」「# 読み込み日時:」を残す(アプリと同じ)
 
 harmonic_analysis の和音名(T53。docs/score_analysis/harmonic_analysis.md の 5 節):
   単位(<単位>): slice(切り口)/ beat / half(半小節)/ measure(小節。省いたときの既定)。まとめ方(<まとめ方>、(b') だけ):

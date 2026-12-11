@@ -192,6 +192,24 @@
         </div>
         <div id="me-msg" class="msg"></div>
       </div>
+      <h2>結果のファイルを読み込む(ha_rule_e・外部の手法)</h2>
+      <div class="box edit">
+        <div class="row">
+          <label>手法名 <input id="me-im-name" type="text" size="22" list="me-im-names" placeholder="例: ha_rule_e、augnet" autocomplete="off"></label>
+          <datalist id="me-im-names"></datalist>
+        </div>
+        <div class="row">
+          <label style="white-space:nowrap">結果のパス <input id="me-im-path" type="text" size="28" placeholder="/絶対/パス/ファイル か フォルダ" autocomplete="off"></label>
+        </div>
+        <div class="muted small">ha_rule_e[-単位]: Algorithm E の出力のフォルダ(<code>&lt;楽譜名&gt;_*.xml</code>)か 1 つの .xml。
+          そのほかの名前: ラベルの表(.tsv / .csv / .txt。列は method_tsv.py の説明)かそのフォルダ。読むだけで元のファイルは変えません。
+          自作の手法の名前(auto・lbdm・ha_direct など)は使えません</div>
+        <div class="row">
+          <button id="me-im-run" title="今の楽譜の結果を、指定したパスから読み込んで作る(自動の出力は書き直す)">この楽譜に読み込む</button>
+          <button id="me-im-run-all" title="PEDB のすべての楽譜について、指定したフォルダから読み込む">全楽譜に読み込む</button>
+        </div>
+        <div id="me-im-msg" class="msg"></div>
+      </div>
       <h2>(b') ha_direct を単位・まとめ方を選んで作る</h2>
       <div class="box edit">
         <div class="row">

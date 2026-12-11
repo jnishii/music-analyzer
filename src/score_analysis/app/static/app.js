@@ -1609,15 +1609,21 @@ function renderMethods() {
   $('methods-pane').innerHTML = `<table><tr><th>手法</th><th>系統</th><th>調・和声</th><th>終止</th><th>句</th>` +
     `<th>この楽譜${M.score ? '' : '(未選択)'}</th><th>全楽譜(${M.n_scores})</th><th>作った日時</th><th>説明</th></tr>` +
     M.methods.map((m) => `<tr class="m${m.name === S.meSel ? ' on' : ''}" data-m="${esc(m.name)}">` +
-      `<td><b>${esc(m.name)}</b>${m.runnable ? '' : ' <span class="cant" title="' + esc(m.reason) + '">(コマンドで)</span>'}</td>` +
+      `<td><b>${esc(m.name)}</b>${m.runnable ? '' : ' <span class="cant" title="' + esc(m.reason) + '">' + (m.importable ? '(読み込み)' : '(作れない)') + '</span>'}</td>` +
       `<td>${esc(m.family)}</td><td>${est(m, '調・和声')}</td><td>${est(m, '終止')}</td><td>${est(m, '句')}</td>` +
       `<td>${M.score ? cur[m.current] : '-'}</td>` +
       `<td>${m.have ? m.have : '<span class="no">0</span>'}${m.edited ? ` <span class="ed">(人が直した ${m.edited})</span>` : ''}` +
       `${m.files > m.have ? ` <span class="muted">+ほか ${m.files - m.have}</span>` : ''}</td>` +
-      `<td>${esc(m.created_text) || '<span class="no">-</span>'}</td><td class="note">${esc(m.note)}</td></tr>`).join('') +
+      `<td${m.source ? ' title="' + esc('読み込み元: ' + m.source) + '"' : ''}>${esc(m.created_text) || '<span class="no">-</span>'}</td>` +
+      `<td class="note">${esc(m.note)}</td></tr>`).join('') +
     `</table><div class="muted small" style="padding:4px 8px">置き場所: ${esc(M.methods_dir)}。「この楽譜」「全楽譜」は結果のファイルの有無(全楽譜は PEDB の楽譜のファイル名の数)。` +
     '推定は 人の修正 &gt; 専門家 &gt; 自動 &gt; 手法 の順で、手法の結果を元に直すのは和声・句のタブ。</div>';
-  for (const tr of $('methods-pane').querySelectorAll('tr.m')) tr.onclick = () => { S.meSel = tr.dataset.m; renderMethods(); };
+  for (const tr of $('methods-pane').querySelectorAll('tr.m')) tr.onclick = () => {
+    S.meSel = tr.dataset.m;
+    const m = M.methods.find((x) => x.name === S.meSel);
+    if (m && m.importable) $('me-im-name').value = m.name;   // 読み込みの手法名の入力に写す(書き換えてよい)
+    renderMethods();
+  };
   renderMethodSide();
 }
 
@@ -1631,7 +1637,8 @@ function renderMethodSide() {
       `<div class="small">${esc(m.note)}</div>` +
       `<div class="small muted">推定するもの: ${m.estimates.map(esc).join('・') || '-'}</div>` +
       (m.header_note ? `<div class="small muted">結果の頭の記録: ${esc(m.header_note)}</div>` : '') +
-      (m.runnable ? '' : `<div class="small cant">アプリからは作れません: ${esc(m.reason)}</div>`);
+      (m.source ? `<div class="small">読み込み元: <code>${esc(m.source)}</code> <span class="muted">(${esc(m.loaded)})</span></div>` : '') +
+      (m.runnable ? '' : `<div class="small cant">${m.importable ? '結果のファイルを読み込んで作ります(下の「結果のファイルを読み込む」)' : 'アプリからは作れません: ' + esc(m.reason)}</div>`);
   }
   const can = m && m.runnable && !busy;
   $('me-run').disabled = !can || !S.score;
@@ -1641,6 +1648,9 @@ function renderMethodSide() {
   $('me-show').disabled = !m || !m.current || !m.estimates.includes('調・和声');
   $('me-pshow').disabled = !m || !m.current || !m.estimates.includes('句');
   $('me-run').textContent = m && m.current ? 'この楽譜で作り直す' : 'この楽譜で作る';
+  $('me-im-names').innerHTML = M ? M.methods.filter((x) => x.importable).map((x) => `<option value="${esc(x.name)}">`).join('') : '';
+  $('me-im-run').disabled = busy || !S.score;
+  $('me-im-run-all').disabled = busy || !(M && M.n_scores);
   const haOk = M && M.methods.some((x) => x.name === 'ha_direct' && x.runnable);
   $('me-ha-run').disabled = !haOk || busy || !S.score;
   $('me-ha-run-all').disabled = !haOk || busy || !M.n_scores;
@@ -1691,6 +1701,30 @@ async function runMethod(body) {
     renderMethodSide();
     pollJob();
   } catch (e) { msg.textContent = e.message; status('作れませんでした: ' + e.message); }
+}
+
+// 結果のファイルを読み込む(POST /api/methods/import。T61)。手法名・結果のパスはサーバーが確かめ、誤りは言葉で返る
+async function importMethod(scope) {
+  const msg = $('me-im-msg');
+  msg.textContent = '';
+  const name = $('me-im-name').value.trim();
+  const body = { method: name, result: $('me-im-path').value.trim(), scope, score: S.score };
+  try {
+    let res = await postJSON('/api/methods/import', body);
+    if (res.status === 409) {
+      const info = await res.json();
+      const go = await askChoice(info.error, (info.edited || []).join('\n'), '上書きする(前のものは .bak に)', '人が直したものは飛ばす');
+      if (!go) { status(`${name}: 読み込みませんでした。`); return; }
+      res = await postJSON('/api/methods/import', { ...body, ...(go === 'alt' ? { skip_edited: true } : { overwrite: true }) });
+    }
+    const j = await res.json();
+    if (!res.ok) throw new Error(j.error || res.statusText);
+    S.job = j;
+    S.meSel = name;
+    status(`${j.label}: 始めました。`);
+    renderMethodSide();
+    pollJob();
+  } catch (e) { msg.textContent = e.message; status('読み込めませんでした: ' + e.message); }
 }
 
 async function deleteMethod(scope) {
@@ -1942,6 +1976,8 @@ $('show-melody').onchange = () => drawMelody();
 for (const id of ['rh-metric', 'rh-ima', 'rh-sync', 'rh-color']) $(id).onchange = () => { drawOverlay(); };
 $('me-run').onclick = () => runMethod({ method: S.meSel, scope: 'score' });
 $('me-run-all').onclick = () => runMethod({ method: S.meSel, scope: 'all' });
+$('me-im-run').onclick = () => importMethod('score');
+$('me-im-run-all').onclick = () => importMethod('all');
 $('me-del').onclick = () => deleteMethod('score');
 $('me-del-all').onclick = () => deleteMethod('all');
 $('me-show').onclick = () => showMethod('harmony');

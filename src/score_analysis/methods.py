@@ -9,8 +9,8 @@ scripts/score/method_tsv.py の中身をここに移した(楽曲分析アプリ
   lbdm                 物差し: 句の頭だけ(LBDM。T37、baselines.py)
   music21 / music21-simple   物差し: 調・和声だけ(music21。T37。music21 が入っているときだけ)
   ha_direct[-<単位>][-<まとめ方>][-<1 音の切り口>]   (b') 和音名を直接当てる DNN(T53・T55。重み models/ha_direct_bcmcl.npz が要る)
-  ha_rule_e[-<単位>]   (a) Algorithm E(T53)。harmonic_analysis の出力(--result)が要るので、アプリからは作らない(コマンドで)
-  そのほかの名前        外部の手法の結果(--result)。アプリからは作らない
+  ha_rule_e[-<単位>]   (a) Algorithm E(T53)。harmonic_analysis の出力(--result)を読む。アプリは手法のタブの「結果を読み込む」(T61)
+  そのほかの名前        外部の手法の結果(--result の「ラベルの表」)。同じく手法のタブの「結果を読み込む」(T61)から作れる
 書き込みの規則(今までと同じ): すでにあるファイルは、自動の出力のまま(auto-sha1 が合う)なら書き直す。人が直したもの(合わない)は
 overwrite のときだけ(.bak を残す)。消すのも同じで、人が直したものは confirm のときだけ(.bak に残してから消す)。
 """
@@ -18,6 +18,7 @@ import csv
 import glob
 import importlib.util
 import os
+import re
 import time
 import xml.etree.ElementTree as ET
 
@@ -65,7 +66,10 @@ def read_labels(path, xml_path=None):
     text = open(path, encoding='utf-8-sig').read()
     lines = [x for x in text.splitlines() if x.strip() and not x.startswith('#')]
     delim = '\t' if '\t' in lines[0] else ','
-    return [{k.strip(): (v or '').strip() for k, v in r.items() if k} for r in csv.DictReader(lines, delimiter=delim)]
+    rows = [{k.strip(): (v or '').strip() for k, v in r.items() if k} for r in csv.DictReader(lines, delimiter=delim)]
+    if rows and not {'key', 'roman', 'cadence', 'phrase'} & set(rows[0]):
+        raise ValueError('ラベルの表に key・roman・cadence・phrase のどの列もありません(1 行目は列名)')
+    return rows
 
 
 # ---------------------------------------------------------------- harmonic_analysis の和音名(T53)
@@ -213,14 +217,19 @@ def find_result(result, xml_path):
 MISSING = '# 推定しないもの: '
 
 
-def to_text(h, method, note):
+SOURCE, LOADED = '読み込み元', '読み込み日時'   # 結果のファイルを読み込んだ手法の TSV の頭に書く記録(T61)
+
+
+def to_text(h, method, note, source=None):
+    """source: 結果を読み込んだ元のパス(T61)。あれば頭に「# 読み込み元:」と「# 読み込み日時:」を足す"""
     text = harmony.to_text(h)
     head, rest = text.split('\n', 1)
     miss = f"{MISSING}{', '.join(h.missing)}\n" if getattr(h, 'missing', None) else ''
-    return f'{head}\n# 手法: {method}({note})。手法の比較用(scripts/score/method_tsv.py、compare_methods.py)\n{miss}{rest}'
+    src = f"# {SOURCE}: {source}\n# {LOADED}: {time.strftime('%Y-%m-%d %H:%M')}\n" if source else ''
+    return f'{head}\n# 手法: {method}({note})。手法の比較用(scripts/score/method_tsv.py、compare_methods.py)\n{src}{miss}{rest}'
 
 
-def write(h, path, method, note, overwrite=False):
+def write(h, path, method, note, overwrite=False, source=None):
     """書く。自動の出力のまま(auto-sha1 が合う)なら置き換える。人が直したファイルは overwrite のときだけ(.bak を残す)"""
     if os.path.exists(path):
         if harmony.is_edited(path):
@@ -229,7 +238,79 @@ def write(h, path, method, note, overwrite=False):
             files.backup(path)
         overwrite = True
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    return files.write_text(path, to_text(h, method, note), overwrite=overwrite)
+    return files.write_text(path, to_text(h, method, note, source), overwrite=overwrite)
+
+
+# ---------------------------------------------------------------- 結果のファイルを読み込む(楽曲分析アプリ。T61)
+
+NAME_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$')
+RESULT_EXTS = {'labels': ('.tsv', '.csv', '.txt'), HA_RULE_E: ('.xml', '.musicxml')}
+MAX_RESULT_BYTES = 64 * 1024 * 1024   # 結果のファイル 1 つの大きさの上限(フォルダの中のものは数えない)
+
+
+def reserved_names():
+    """自作の手法の名前(外部の結果で上書きできない)。大文字小文字を区別しないファイルシステムでも衝突しないよう casefold で比べる"""
+    return {n.casefold() for n in list(BUILTIN) + list(BASELINE) + list(CATALOG)}
+
+
+def check_import_name(method):
+    """読み込みの手法名を確かめる。ValueError(画面に出す言葉)。ha_rule_e[-<単位>] は Algorithm E、そのほかは外部の手法"""
+    if not isinstance(method, str) or not NAME_RE.match(method):
+        raise ValueError(f'手法の名前が使えません: {str(method)[:40]!r}(英数字・_・- だけ、先頭は英数字、64 字まで)')
+    base = method.split('-')[0]
+    if base == HA_RULE_E:
+        ha_options3(method)
+    elif method.casefold() in reserved_names() or base.casefold() in (HA_DIRECT, HA_RULE_E):
+        raise ValueError(f'{method} は自作の手法の名前なので、外部の結果で上書きできません。別の名前にしてください')
+
+
+def check_import(method, result, fmt='labels'):
+    """結果のパスと形を確かめて (形, 絶対パス) を返す。ValueError(画面に出す言葉)。読むだけで、ファイルの中身はここでは読まない"""
+    check_import_name(method)
+    fmt = HA_RULE_E if method.split('-')[0] == HA_RULE_E else (fmt or 'labels')
+    if fmt not in CONVERTERS:
+        raise ValueError(f'結果の形が読めません: {str(fmt)[:40]}(使えるもの: {", ".join(sorted(CONVERTERS))})')
+    if not isinstance(result, str) or not result.strip():
+        raise ValueError('結果のパスを指定してください')
+    result = result.strip()
+    if not os.path.isabs(os.path.expanduser(result)):
+        raise ValueError('結果のパスは絶対パスで指定してください(~ から始めてもよい)')
+    path = os.path.abspath(os.path.expanduser(result))
+    if not os.path.exists(path):
+        raise ValueError(f'結果のパスがありません: {path}')
+    if os.path.isdir(path):
+        if not os.access(path, os.R_OK | os.X_OK):
+            raise ValueError(f'結果のフォルダを読めません: {path}')
+    elif os.path.isfile(path):
+        exts = RESULT_EXTS.get(fmt, ())
+        if exts and os.path.splitext(path)[1].lower() not in exts:
+            raise ValueError(f'結果のファイルの拡張子が違います(使えるもの: {" ".join(exts)}): {os.path.basename(path)}')
+        if not os.access(path, os.R_OK):
+            raise ValueError(f'結果のファイルを読めません: {path}')
+        if os.path.getsize(path) > MAX_RESULT_BYTES:
+            raise ValueError(f'結果のファイルが大きすぎます(上限 {MAX_RESULT_BYTES // 1024 // 1024} MB): {os.path.basename(path)}')
+    else:
+        raise ValueError(f'結果のパスがファイルでもフォルダでもありません: {path}')
+    return fmt, path
+
+
+def explain(e):
+    """結果を読めなかった理由を、ファイルの中身を含めずに短く言う(画面に返すのはこれだけ)"""
+    if isinstance(e, KeyError):
+        return f'必要な列・項目がありません: {str(e.args[0])[:40] if e.args else ""}'
+    if isinstance(e, UnicodeDecodeError):
+        return '文字として読めません(UTF-8 の表ではありません)'
+    if isinstance(e, ET.ParseError):
+        return 'MusicXML(XML)として読めません'
+    if isinstance(e, (IndexError, csv.Error)):
+        return '表として読めません(空・列の区切りなど)'
+    if isinstance(e, PermissionError):
+        return '読む権限がありません'
+    if isinstance(e, FileNotFoundError):
+        return 'ファイルがありません'
+    if type(e) is ValueError:   # このリポジトリの検査の言葉(行・列の位置を言う)。長いものは切る
+        return str(e)[:120]
+    return f'形が読めません({type(e).__name__})'
 
 
 # ---------------------------------------------------------------- 手法を走らせる(コマンドとアプリで共通)
@@ -282,10 +363,12 @@ def compute(method, xml_path, model=None, units=None, result=None, fmt='labels')
 
 
 def run(method, paths, out_dir=None, overwrite=False, model=None, model_path=None, units=None, result=None, fmt='labels',
-        note='', log=print, progress=None, cancelled=None):
+        note='', log=print, progress=None, cancelled=None, source=None):
     """楽譜の並び paths で手法を走らせて書く(同じファイル名の楽譜は最初のものだけ)。
     人が直したファイルは overwrite でなければ書かず log に出す。progress(済んだ数, 全体, 楽譜のパス) は 1 曲ごと、
-    cancelled() が真なら次の楽譜の前で止める。戻り値: dict(n=曲の数, written, edited, missing, stopped, edited_paths)"""
+    cancelled() が真なら次の楽譜の前で止める。result があるときは、結果を読めなかった楽譜は log に理由を出して数え(failed)、続ける。
+    source は TSV の頭に書く読み込み元(既定は result の絶対パス。T61)。
+    戻り値: dict(n=曲の数, written, edited, missing, failed, stopped, edited_paths)"""
     out_dir = out_dir or DEFAULT_OUT
     if method.split('-')[0] == HA_RULE_E:
         fmt = HA_RULE_E
@@ -299,19 +382,27 @@ def run(method, paths, out_dir=None, overwrite=False, model=None, model_path=Non
             continue
         done.add(out)
         todo.append((x, out))
-    counts = dict(n=len(todo), written=0, edited=0, missing=0, stopped=False, edited_paths=[])
+    source = source or (os.path.abspath(result) if result else None)
+    counts = dict(n=len(todo), written=0, edited=0, missing=0, failed=0, stopped=False, edited_paths=[])
     for k, (x, out) in enumerate(todo):
         if cancelled is not None and cancelled():
             counts['stopped'] = True
             break
         if progress:
             progress(k, len(todo), x)
-        h = compute(method, x, model, units, result, fmt)
+        try:
+            h = compute(method, x, model, units, result, fmt)
+        except Exception as e:
+            if not result:
+                raise
+            log(f'{os.path.basename(x)}: 結果を読めませんでした。{explain(e)}')
+            counts['failed'] += 1
+            continue
         if h is None:
             counts['missing'] += 1
             continue
         try:
-            write(h, out, method, note, overwrite)
+            write(h, out, method, note, overwrite, source if result else None)
             counts['written'] += 1
         except files.FileExists as e:
             log(e.message)
@@ -332,7 +423,7 @@ def describe(method, model_path=None):
     """手法の説明: dict(name, family, note, estimates [推定するもの], runnable, reason)。
     runnable はこの環境で依存を足さずにアプリから作れるか。作れないなら reason に理由(画面に出す)"""
     base = method.split('-')[0]
-    d = dict(name=method, family='', note='', estimates=list(ESTIMATES), runnable=True, reason='')
+    d = dict(name=method, family='', note='', estimates=list(ESTIMATES), runnable=True, importable=False, reason='')
     if method in BUILTIN:
         d.update(family='自作', note=BUILTIN[method][0])
     elif method == 'lbdm':
@@ -355,11 +446,12 @@ def describe(method, model_path=None):
     elif base == HA_RULE_E:
         d.update(family="(a) harmonic_analysis", estimates=['調・和声'], runnable=False,
                  note='(a) harmonic_analysis の Algorithm E の和音名。調は自作の自動分析の局所の調',
-                 reason='harmonic_analysis(リポジトリの外、別の環境)の出力が要るので、作るのはコマンドで: '
+                 importable=True,
+                 reason='harmonic_analysis(リポジトリの外、別の環境)の出力が要るので、「結果を読み込む」(T61)か、コマンドで: '
                         f'python3 scripts/score/method_tsv.py {method} --result <Algorithm_E の出力のフォルダ>')
     else:
-        d.update(family='外部', note='外部の手法の結果', runnable=False,
-                 reason='外部の手法は別の環境で動かした結果を読むので、作るのはコマンドで: '
+        d.update(family='外部', note='外部の手法の結果', runnable=False, importable=True,
+                 reason='外部の手法は別の環境で動かした結果を読むので、「結果を読み込む」(T61)か、コマンドで: '
                         f'python3 scripts/score/method_tsv.py {method} --result <結果のフォルダ>')
     return d
 
@@ -427,7 +519,7 @@ def listing(out_dir, xml_paths, model_path=None, current=None):
             state = 'edited' if harmony.is_edited(os.path.join(mdir, cur)) else 'auto'
         rows.append(dict(d, folder=os.path.isdir(mdir), files=len(all_files), have=have, total=len(stems), edited=edited,
                          created=newest, created_text=time.strftime('%Y-%m-%d %H:%M', time.localtime(newest)) if newest else '',
-                         header_note=info.get('手法', ''), current=state))
+                         header_note=info.get('手法', ''), source=info.get(SOURCE, ''), loaded=info.get(LOADED, ''), current=state))
     return rows
 
 

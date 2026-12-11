@@ -178,8 +178,15 @@ IDyOM(予期の統計モデル。[idyom.md](idyom.md))の結果を、楽譜に�
   (PEDB の楽譜のファイル名の数のうち。人が直した数、PEDB にない楽譜の結果の数)・作った日時(結果のファイルの最も新しい日時)・説明。
   手法の一覧は `score_analysis/methods.py` の CATALOG と、結果のフォルダのある手法(ha_direct の変種・外部の手法)
 - **作る**: 選んだ手法を この楽譜で / 全楽譜(PEDB の楽譜)で作る。別のスレッドで動かし、進み具合(n/全体・今の楽譜)・ログ・止める(今の楽譜が終わったら止まる)を右の欄に出す。
-  処理は 1 度に 1 つ。アプリから作れるのは auto・auto-phrase-cadence・lbdm・music21・music21-simple・ha_direct とその変種。
-  ha_rule_e と外部の手法(`--result` の要るもの)は「(コマンドで)」と理由を出し、作るのはコマンド(`scripts/score/method_tsv.py`)。(b') の重みがなければ ha_direct も作れない(理由を出す)
+  処理は 1 度に 1 つ。アプリから「作る」のは auto・auto-phrase-cadence・lbdm・music21・music21-simple・ha_direct とその変種。
+  ha_rule_e と外部の手法(`--result` の要るもの)は「(読み込み)」と出し、下の「結果のファイルを読み込む」で作る(コマンド `scripts/score/method_tsv.py` でもよい)。
+  (b') の重みがなければ ha_direct は作れない(理由を出す)
+- **結果のファイルを読み込む**(T61): 手法名と結果のパス(この機械の上の絶対パス。`~` 可。入力欄だけ)を指定して、この楽譜・全楽譜に `methods/<手法>/` の結果を作る。
+  ha_rule_e[-<単位>](-half・-beat・-slice はコマンドと同じ)は Algorithm E の出力のフォルダ(`<楽譜名>_*.xml`)か 1 つの .xml、そのほかの名前は外部の手法で、
+  ラベルの表(.tsv・.csv・.txt、列は method_tsv.py の説明)かそのフォルダ(`<楽譜名>.tsv/.csv/.txt`)。手法名は英数字・`_`・`-` だけ(先頭は英数字、64 字まで)で、
+  自作の名前(auto・lbdm・music21・ha_direct など)は大文字小文字を問わず断る。ない・読めない・拡張子が違う・大きすぎる(64 MB)パスや、読めない形は言葉の誤りで返し、
+  ファイルの中身は応答に含めない。読むだけで元のファイルは変えない。書き込みの規則・別のスレッド・進み具合・止める・1 度に 1 つは「作る」と同じ。
+  結果の TSV の頭に `# 読み込み元:` と `# 読み込み日時:` を残し、一覧(作った日時の欄の注と、選んだ手法の欄)に出す
 - **(b') ha_direct の変種**: 単位(小節・半小節・拍・切り口)・まとめ方(prob・vote・pool)・1 音の切り口(none・carry・pool・keep)を選ぶと手法名
   (method_tsv.py と同じ。例 `ha_direct-half-vote`)を出し、その名前で作る
 - **書き込みの規則**(method_tsv.py と同じ): 自動の出力のままのファイル(auto-sha1 が合う)は書き直す。人が直したファイルがあれば 409 で確かめる:
@@ -190,6 +197,6 @@ IDyOM(予期の統計モデル。[idyom.md](idyom.md))の結果を、楽譜に�
   (別のスレッド)。表は TEST 合計・DEV 合計・曲ごとを選んで見る。結果のない曲がある手法は合計に印。TEST の数字を見て手法を調整しない(evaluation_policy.md)。
   起動スクリプト(scripts/score/analysis_app.py)が compare_methods を渡したときだけ使える
 - API: `GET /api/methods?score=`(一覧・ha の選択肢・動いている処理)、`POST /api/methods/run {method | ha: {unit, how, single}, scope: score|all, score, overwrite, skip_edited}`
-  (409 は {error, edited, kind: run})、`POST /api/methods/delete {method, scope, score, confirm}`(409 は {error, edited, kind: delete})、
+  (409 は {error, edited, kind: run})、`POST /api/methods/import {method, result, format: labels, scope, score, overwrite, skip_edited}`(T61。409 は kind: import)、`POST /api/methods/delete {method, scope, score, confirm}`(409 は {error, edited, kind: delete})、
   `POST /api/methods/accuracy`、`GET /api/job?id=`(state: running・done・stopped・error、done/total・current・log・result)、`POST /api/job/stop {id}`
 - 実装: 手法を走らせる中身は `src/score_analysis/methods.py`(と物差しの `baselines.py`)。`scripts/score/method_tsv.py` と `baseline_methods.py` はその入口(コマンドの動作・出力は同じ)
