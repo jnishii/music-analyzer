@@ -2212,5 +2212,8 @@ numpy の計算(対応付け・局所テンポ・note_table・(b') の和音名�
 - 文書の整理(ユーザーの依頼、2026-12-12): IDyOM 自体の記録(docs/score_analysis/idyom.md の 1〜5 節)を idyom-bridge の docs/setup.md(1・2 節)・verification.md(3・5 節)・
   speed.md(4 節)に節の番号のまま移し、idyom.md には移した先の表だけを残した(工程表などの「idyom.md の 4.2」はその表で引ける)。6 節以降(BCMCL・PEDB・アプリ)は残した
 - ライセンス(2026-12-12 のユーザーの決定): idyom-bridge の Python 側・検査・文書は MIT、src/idyom_bridge/lisp/ は GPL-3.0-or-later(IDyOM の関数を同じプロセスで呼ぶため)。
-  v0.1.1 で付け、music-analyzer の依存を v0.1.1 にした。著作権者の表示は git の名前 jnishii(本名・所属機関に変えるかはユーザーが決める)
+  v0.1.1 で付け、music-analyzer の依存を v0.1.1 にした。
+- idyom-env の置き場所と入れ方(ユーザーの決定、2026-12-12、idyom-bridge v0.2.0): 探す順番は IDYOM_ENV -> idyom-bridge の clone の中の .idyom-env ->
+  ~/.local/share/idyom-env。`python -m idyom_bridge.install`(--local・--prefix・--check)で SHA-256 を照らし合わせて入れる(一時フォルダで約 20 秒・57MB を確かめた)。
+  この Mac の /Users/jun/git/8-Claude/idyom-env は動かさず、~/.local/share/idyom-env からシンボリックリンクで指した。music-analyzer の依存を v0.2.0 にした。著作権者の表示は git の名前 jnishii(本名・所属機関に変えるかはユーザーが決める)
 
