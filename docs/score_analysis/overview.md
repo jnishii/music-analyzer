@@ -46,16 +46,16 @@
 | PEDB のバッハの 5 曲の和音名(既定は小節ごと。楽曲分析アプリで自作と並べて見る) | 済 | T53 | [harmonic_analysis.md](harmonic_analysis.md) 5 節 |
 | 和音の判定の単位を和声のタブで全曲・範囲ごとに指定(小節・半小節・拍・切り口とまとめ方 prob・vote・pool。楽譜ごとの units.tsv。変えた範囲だけ判定し直し人が直した和音は残す。取り消しは〔和声〕)。推定の一覧の「(b') ha_direct」をその場で判定 | 済 | T55 | [app_spec.md](app_spec.md) 判定の単位 |
 | (b') の 1 音の切り口を除く(既定。1 音だけの単位は和音なし)と、弱起・分けた小節の拍と半小節 | 済 | T55 | [harmonic_analysis.md](harmonic_analysis.md) 6 節 |
-| IDyOM の導入と動作の確認(リポジトリの外、BCMCL で確かめた) | 済 | T47 | [idyom.md](idyom.md) |
+| IDyOM の導入と動作の確認(リポジトリの外、BCMCL で確かめた) | 済 | T47 | idyom-bridge の docs/setup.md・verification.md |
 | IDyOM の入出力(楽譜にも演奏にも使う出来事の形・対応表・結果の TSV、music_io/idyom.py)と BCMCL の流れ(旋律・バス・4 声の切り口・和音名、score_analysis/idyom.py) | 済 | T48 | [idyom.md](idyom.md) 6 節 |
 | IDyOM による BCMCL の旋律・バス・和声のサプライズとエントロピー(組を守る交差検証で設定を選び、123 曲の結果を output/score_analysis/idyom/bcmcl/ に) | 済 | T49 | [idyom.md](idyom.md) 7・8 節 |
 | IDyOM の PEDB のバッハの 5 曲への当てはめ(BCMCL 全体で学習。旋律・バスは voice の線、和声は (b') の和音名を主音からの相対に。output/score_analysis/idyom/pedb/) | 済 | T54 | [idyom.md](idyom.md) 10 節 |
 | アプリのタブ分け((a) 和声・終止 / (b) 句 / (c) IDyOM の骨組み。帯は 和音・調・終止・句 の順に常に出し、今のタブの帯を太く。タブは URL の #。取り消しは全体で 1 本) | 済 | T56 | [app_spec.md](app_spec.md) タブ |
 | 句の頭を和音と別の位置で持つ TSV の形(形式 2。古い形も読む)と、句のタブでの句の頭の置く・消す・動かす(和音は分かれない)・句の一覧・旋律の線 | 済 | T56 | [evaluation.md](evaluation.md) 人が直すファイル、[app_spec.md](app_spec.md) 句のタブ |
 | IDyOM のタブの中身(流れごとの IC・エントロピーの線の段・音符の IC の色分け・位置ごとの IC の平均の表・設定の表示。和声・句の帯は読むだけで重ねる) | 済 | T50 | [app_spec.md](app_spec.md) IDyOM のタブ、[idyom.md](idyom.md) 9 節 |
-| IDyOM の速さの改善: 観点の自動選択を候補の評価ごとの SBCL で並べる(8 本で 6〜8 倍、同じ系が選ばれ評価値も一致。idyom_analyze.py select の --workers)と、出力を要る列だけの compact にする(h-cpitch の STM で 263 秒・370MB -> 16 秒・377KB。Lisp の既定に) | 済 | T58 | [idyom.md](idyom.md) 4.2・4.3 |
+| IDyOM の速さの改善: 観点の自動選択を候補の評価ごとの SBCL で並べる(8 本で 6〜8 倍、同じ系が選ばれ評価値も一致。idyom_analyze.py select の --workers)と、出力を要る列だけの compact にする(h-cpitch の STM で 263 秒・370MB -> 16 秒・377KB。Lisp の既定に) | 済 | T58 | idyom-bridge の docs/speed.md 4.2・4.3 |
 | IDyOM の音符ごとの表(note_table)の列 idyom_melody_*・idyom_bass_*・idyom_harmony_*(和声は chord_d_rel の、その音を含む切り口・和音の値) | 済 | T50 | [idyom.md](idyom.md) 9 節 |
-| IDyOM の入出力と Lisp のスクリプトを別のリポジトリ idyom-bridge(../idyom-bridge)に切り出し(MIDI・数値の列からの入力と run を足した。music_io/idyom.py はそれを読み込み、固有の部分だけを持つ) | 済 | T62 | [idyom.md](idyom.md) の頭、工程表 T62 |
+| IDyOM の入出力と Lisp のスクリプト・IDyOM 自体の文書を別のリポジトリ idyom-bridge(../idyom-bridge)に切り出し(MIDI・数値の列からの入力と run を足した。music_io/idyom.py はそれを読み込み、固有の部分だけを持つ) | 済 | T62 | [idyom.md](idyom.md) 1〜5 節の表、工程表 T62 |
 | 新しい評価データ(PEDB にない DCML の曲)での比較 | 検討中 | — | [methods.md](methods.md) 推奨、[evaluation.md](evaluation.md) 次にすること |
 | 自作の改良(半終止の点数、句の長さをそろえる規則、内声に移る旋律、LBDM の音高の列を手がかりに足す) | 検討中 | — | 下の 6 |
 | MusicXML の繰り返し記号の展開 | 検討中 | — | CLAUDE.md の次の作業の候補 5 |

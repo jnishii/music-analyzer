@@ -21,9 +21,13 @@
   - performance_analysis は採譜のコードに依存せず、MIDI ファイルで受け取る
   - dev_dashboard(開発管理アプリ、make dev、T45)は music_io だけに依存し、docs/ と CLAUDE.md を読んで並べるだけ。文書の形に頼る読み取りは sources.py に集める
   - scripts/ も同じ単位(transcribe/, performance/, score/, dev/)に分ける
-  - IDyOM の入出力(出来事の形・:lisp・出力・SBCL の呼び出し・観点の選択)と Lisp のスクリプトは別のリポジトリ idyom-bridge(隣の `../idyom-bridge`、T62)。
-    pyproject.toml で editable に読み込み、music_io/idyom.py・idyom_select.py はその名前をそのまま見せて、このリポジトリに固有の部分(結果の置き場所・note_table の列)だけを持つ。
-    idyom-bridge を変えたらこのリポジトリの検査も通す
+  - IDyOM の入出力(出来事の形・:lisp・出力・SBCL の呼び出し・観点の選択)と Lisp のスクリプト、IDyOM 自体の文書(入れ方・振る舞いの確かめ・かかる時間)は
+    別のリポジトリ idyom-bridge(https://github.com/jnishii/idyom-bridge、private。手元は隣の `../idyom-bridge`、T62)。
+    pyproject.toml で git のタグ(今は v0.1.0)を指して読み込み、music_io/idyom.py・idyom_select.py はその名前をそのまま見せて、
+    このリポジトリに固有の部分(結果の置き場所・note_table の列)だけを持つ。IDyOM の文書のうちこのリポジトリに残すのは BCMCL・PEDB・アプリに固有のこと(docs/score_analysis/idyom.md の 6 節以降)
+  - idyom-bridge を変えるとき: 手元の ../idyom-bridge で直して `uv run pytest` -> このリポジトリで `uv pip install -e ../idyom-bridge` にして
+    `python -m pytest tests` -> idyom-bridge にタグ(v0.1.1 など)を付けて push -> このリポジトリで
+    `uv add "idyom-bridge @ git+https://github.com/jnishii/idyom-bridge" --tag <タグ>`(pyproject.toml と uv.lock を一緒にコミット。uv sync で editable は戻る)
 - 中心のデータ構造は「楽譜の音符1つを1行とする表」(performance_analysis/note_table.py)。楽譜分析の結果も、演奏のずれも、この表の列として足していく
 - 処理の流れ: 録音 -> [採譜] -> 演奏MIDI -> [楽譜との対応付け] -> 音符ごとの表 -> [楽譜分析の列を追加] -> 統計分析
 - 録音からの推定は「楽譜情報つき」: 楽譜から予測した時刻の近くだけを探す。採譜モデルの下書きを楽譜で補正する形を目指す

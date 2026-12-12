@@ -2193,7 +2193,9 @@ numpy の計算(対応付け・局所テンポ・note_table・(b') の和音名�
 - 結果の頭の「IDyOM:」の記録を「idyom-bridge の lisp/」に(idyom_analyze.py・idyom_pedb.py・idyom_performance.py)
 
 決めたこと
-- 名前は idyom-bridge(IDyOM 本体は含まず、Python との橋渡しだけ)。場所は music-analyzer の隣。リモート(GitHub など)はまだ作らない(作るかはユーザーが決める)。
+- 名前は idyom-bridge(IDyOM 本体は含まず、Python との橋渡しだけ)。手元の場所は music-analyzer の隣。2026-12-12 のユーザーの依頼で GitHub に private で作り
+  (https://github.com/jnishii/idyom-bridge)、music-analyzer は git のタグ v0.1.0 を指して読み込む(初めは隣のフォルダを editable で読んでいた)。
+  idyom-bridge を直すときの手順は CLAUDE.md の設計の要点
   ライセンスもまだ付けていない(Lisp のスクリプトは GPL-3 の IDyOM の関数を呼ぶので、公開するなら GPL 互換にするのが安全)
 - 結果の TSV の印は idyom-bridge では `# idyom-bridge result`。前の印のファイルも自分で書いたものとして読み・上書きする(output/ の既存の結果はそのまま使える)
 - music_io が外のパッケージ idyom_bridge に依存する(このリポジトリのパッケージ間の向きは変わらない。tests/test_dependencies.py はこのリポジトリのパッケージだけを見る)
@@ -2202,10 +2204,12 @@ numpy の計算(対応付け・局所テンポ・note_table・(b') の和音名�
 
 確かめたこと
 - idyom-bridge の検査 20 件(IDyOM を動かす 2 件を含む: 曲集の交差検証・自分で決めた分割、数値の列で学習して MIDI の 1 曲を予測、秒の時刻の和声)
-- music-analyzer の全検査 369 件が通る(IDyOM を動かす test_idyom_end_to_end を含む)。uv sync --locked が通る。
+- music-analyzer の全検査 369 件が通る(IDyOM を動かす test_idyom_end_to_end を含む。editable のときと、git のタグから入れたときの両方)。git から入れた形でも lisp/ のファイルがパッケージに入る。uv sync --locked が通る。
   既存の結果(output/score_analysis/idyom/bcmcl/ の TSV、前の印)を read_result で読めた。scripts/score/idyom/run.sh init-db が新しい場所の Lisp で動いた
 
 残した問題
-- idyom-bridge は隣のフォルダへのパスで読み込む(別の機械では ../idyom-bridge に置くか、リモートを作って git の依存に変える)
-- docs/score_analysis/idyom.md の 1〜4 節と idyom-bridge の docs/setup.md は内容が重なる(導入の手順を変えるときは idyom-bridge の方を正本にする)
+- idyom-bridge は private なので、別の機械で uv sync するには GitHub の認証(gh auth login など)が要る
+- 文書の整理(ユーザーの依頼、2026-12-12): IDyOM 自体の記録(docs/score_analysis/idyom.md の 1〜5 節)を idyom-bridge の docs/setup.md(1・2 節)・verification.md(3・5 節)・
+  speed.md(4 節)に節の番号のまま移し、idyom.md には移した先の表だけを残した(工程表などの「idyom.md の 4.2」はその表で引ける)。6 節以降(BCMCL・PEDB・アプリ)は残した
+- ライセンスはまだ付けていない(ユーザーが決める)
 

@@ -1124,11 +1124,7 @@ wheels = [
 [[package]]
 name = "idyom-bridge"
 version = "0.1.0"
-source = { editable = "../idyom-bridge" }
-
-[package.metadata]
-requires-dist = [{ name = "pytest", marker = "extra == 'dev'" }]
-provides-extras = ["dev"]
+source = { git = "https://github.com/jnishii/idyom-bridge?tag=v0.1.0#972f4a01d265d00d07cedd438e8cd5eef12f85de" }
 
 [[package]]
 name = "iniconfig"
@@ -1937,7 +1933,7 @@ transcribe = [
 [package.metadata]
 requires-dist = [
     { name = "audioread", marker = "extra == 'transcribe'" },
-    { name = "idyom-bridge", editable = "../idyom-bridge" },
+    { name = "idyom-bridge", git = "https://github.com/jnishii/idyom-bridge?tag=v0.1.0" },
     { name = "matplotlib", marker = "extra == 'analysis'" },
     { name = "music21", marker = "extra == 'score'" },
     { name = "numpy" },
