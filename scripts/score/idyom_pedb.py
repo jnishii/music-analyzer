@@ -283,7 +283,7 @@ def cmd_write(a):
                 '予測する観点(target)': '(cpitch)',
                 '使う観点(source)': SOURCE[st],
                 'モデル': MODELS[st],
-                'IDyOM': f'{version}(オリジナル、SBCL。scripts/score/idyom/)',
+                'IDyOM': f'{version}(オリジナル、SBCL。idyom-bridge の lisp/)',
                 '学習データ': f'BCMCL {len(prep["bcmcl_names"])} 曲すべて(LTM の事前学習 pretraining。曲名の並びの SHA-1 {prep["bcmcl_sha1"]})。'
                           f'PEDB の曲は学習に入れない(k=1。{"BOTH+ の + と STM はこの曲の中だけで学ぶ" if MODELS[st] == "both+" else "LTM だけ"})',
                 '分割': 'なし(この曲だけのデータセットを k=1 で解析。設定は T49 で BCMCL の組を守る 10 分割の交差検証だけで選んだもの)',

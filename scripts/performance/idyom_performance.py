@@ -328,7 +328,7 @@ def cmd_write(a):
                 '予測する観点(target)': '(cpitch)',
                 '使う観点(source)': source_of(d['kind']),
                 'モデル': m,
-                'IDyOM': f'{version}(オリジナル、SBCL。scripts/score/idyom/)',
+                'IDyOM': f'{version}(オリジナル、SBCL。idyom-bridge の lisp/)',
                 '学習データ': ('なし(STM はこの演奏の中だけで学ぶ)' if m == 'stm' else
                           f'PEDB のバッハのほかの 4 曲の演奏 {len(tr["train"])}(1 曲抜き。同じ曲の別の演奏は入れない): ' + ' '.join(tr['train'])),
                 '分割': 'なし(この演奏だけのデータセットを k=1 で解析。演奏ごとに別のデータセット)',

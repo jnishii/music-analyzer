@@ -8,6 +8,7 @@
   performance_analysis -> music_io, score_analysis, alignment
   dev_dashboard        -> music_io(開発管理アプリ。文書を読むだけ)
 scripts/ の下のフォルダも、対応するパッケージと同じ規則に従う。
+外のパッケージ(numpy・idyom_bridge など)は見ない。music_io/idyom.py は別のリポジトリ idyom-bridge の idyom_bridge を使う(T62)。
 """
 import ast
 import pathlib

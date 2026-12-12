@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """コラール集 BCMCL の IDyOM の解析(T48・T49)
 
-IDyOM(オリジナルの 1.8、SBCL)を scripts/score/idyom/run.sh で動かす。入れ方は docs/score_analysis/idyom.md。
+IDyOM(オリジナルの 1.8、SBCL)を idyom-bridge(../idyom-bridge)の lisp/run.sh で動かす。入れ方は docs/score_analysis/idyom.md(idyom-bridge の docs/setup.md)。
 作業のフォルダ(--work)に、分け方ごとのデータベースと IDyOM の作業のフォルダを作る(既定のデータベース output/idyom/idyom.sqlite は使わない):
     <work>/streams/<流れ>.lisp        IDyOM の入力(:lisp)
     <work>/streams/<流れ>.map.json    対応表(曲の番号・出来事の番号 -> 音符 ID など)
@@ -288,7 +288,7 @@ def cmd_write(a):
             '予測する観点(target)': target_of(a.stream),
             '使う観点(source)': a.source,
             'モデル': a.models,
-            'IDyOM': f'{version}(オリジナル、SBCL。scripts/score/idyom/)',
+            'IDyOM': f'{version}(オリジナル、SBCL。idyom-bridge の lisp/)',
             '学習データ': f'BCMCL {len(names)} 曲のうち、この曲を含まない分割の {len(train)} 曲(曲名の並びの SHA-1 {mi.list_sha1(train)})。'
                       f'全曲の並びの SHA-1 {prep["names_sha1"]}',
             '分割': f'組を守る 10 分割の {fold + 1} 番目(同じ旋律・a/b の版を同じ分割に。score_analysis/idyom.py の make_groups・group_folds)',

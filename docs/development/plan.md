@@ -82,6 +82,7 @@
 | T59 | 共通 | Mac(Apple Silicon)向けに速くできる処理の検討: 時間を測り、効果と手間を比べた案をユーザーに出す(実装は案の了承の後) | — | Opus | 完了 |
 | T60 | 共通 | Mac 向けの高速化の実装(T59 の勧めの 1〜5: テストのサーバーの待ち、採譜の STFT と区間のまとめ、和声の自動分析のキャッシュ、note_table を並べる、IDyOM の動かし方の文書) | T59 | Opus | 完了 |
 | T61 | 楽曲分析 | 手法のタブから結果のファイル(ha_rule_e・外部の手法)を読み込む | T44 | Sonnet | 完了 |
+| T62 | 共通 | IDyOM の入出力を別のリポジトリ idyom-bridge に切り出す(MIDI・数値の列からの入力を足し、music-analyzer はそれを読み込む) | T58 | Opus | 完了 |
 
 上から順に進める。依存がすべて `完了` のタスクから選ぶ。
 
@@ -2169,3 +2170,42 @@ numpy の計算(対応付け・局所テンポ・note_table・(b') の和音名�
 - パスは入力欄だけ(ファイルの選択画面なし)。結果の中身を読み込む前に見る手段はない
 - 全楽譜に読み込む対象は PEDB の楽譜だけ(T44 と同じ)。外部の手法の出力の形(AugmentedNet など)のラベルの表への変換は、手法ごとに CONVERTERS に足す(`format` の選択肢は今は labels だけ)
 - 読み込み元の日時は読み込んだ時刻で、結果のファイルの更新日時ではない。結果のファイルの中身が後で変わったかは追わない
+
+## T62 IDyOM の入出力を別のリポジトリ idyom-bridge に切り出す
+
+依頼(2026-12-12、ユーザーの決定): このリポジトリで作った IDyOM の入出力を、music-analyzer とは別の目的の解析に使いたい。独立したリポジトリに切り出す。
+入力はまず MIDI と、ほかの形式の音程を表す数値の列を想定する。
+
+完了条件
+- [x] 新しいリポジトリ ../idyom-bridge(パッケージ idyom_bridge、依存なし)に、music_io/idyom.py の汎用の部分・music_io/idyom_select.py・scripts/score/idyom/ の Lisp と run.sh を移す
+- [x] MIDI(拍か秒)・整数の音高の列・記号の列から出来事の列を作る関数と、取り込みから出来事ごとの IC までをまとめて動かす `run` を足す
+- [x] music-analyzer は idyom-bridge を editable で読み込み(pyproject.toml の `[tool.uv.sources]`、uv.lock)、今の呼び出し(`from music_io import idyom as mi` など)をそのまま使えるようにする
+- [x] 既存の結果のファイル(印 `# music-analyzer IDyOM result`)をそのまま読み、上書きできる
+- [x] 両方のリポジトリの検査が、実際に IDyOM を動かすものも含めて通る
+
+作ったもの
+- ../idyom-bridge: `core.py`(Event・Sequence・to_lisp・和声の切り口・read_output・attach・write_resampling・結果の TSV・Idyom)、`select.py`、`lisp/`(init・init-db・import・analyse・
+  select・evaluate・events・run.sh)、`inputs.py`(`read_midi`・`from_midi`・`from_pitches`・`from_symbols`)、`pipeline.py`(`run`・`write_tsv`)、README.md・docs/setup.md(この文書の idyom.md の 1〜4 節から)・CLAUDE.md
+- music_io/idyom.py: idyom_bridge.core の名前をそのまま見せ、このリポジトリに固有の部分(結果の置き場所・楽譜の音符への対応・note_table の列)だけを持つ。
+  `write_result` は上書きを断るときに今までどおり `files.FileExists` を出す
+- music_io/idyom_select.py: idyom_bridge.select をそのまま見せる
+- scripts/score/idyom/run.sh: idyom-bridge の lisp/run.sh を呼ぶだけ(文書の今のコマンドがそのまま動く)。Lisp のスクリプトはこのリポジトリから消した
+- 結果の頭の「IDyOM:」の記録を「idyom-bridge の lisp/」に(idyom_analyze.py・idyom_pedb.py・idyom_performance.py)
+
+決めたこと
+- 名前は idyom-bridge(IDyOM 本体は含まず、Python との橋渡しだけ)。場所は music-analyzer の隣。リモート(GitHub など)はまだ作らない(作るかはユーザーが決める)。
+  ライセンスもまだ付けていない(Lisp のスクリプトは GPL-3 の IDyOM の関数を呼ぶので、公開するなら GPL 互換にするのが安全)
+- 結果の TSV の印は idyom-bridge では `# idyom-bridge result`。前の印のファイルも自分で書いたものとして読み・上書きする(output/ の既存の結果はそのまま使える)
+- music_io が外のパッケージ idyom_bridge に依存する(このリポジトリのパッケージ間の向きは変わらない。tests/test_dependencies.py はこのリポジトリのパッケージだけを見る)
+- 秒の時刻(演奏)は、run が全音符 = 4000(1 単位 = 1ms)の刻みで IDyOM に渡す(to_lisp の既定の 96 では 1/24 秒になるため)。music-analyzer の今の呼び出しは to_lisp の既定のまま
+- run の作業のフォルダは専用にし、呼ぶたびに init-db から始める(印のファイル .idyom-bridge-work がなく中身のあるフォルダは断る)
+
+確かめたこと
+- idyom-bridge の検査 20 件(IDyOM を動かす 2 件を含む: 曲集の交差検証・自分で決めた分割、数値の列で学習して MIDI の 1 曲を予測、秒の時刻の和声)
+- music-analyzer の全検査 369 件が通る(IDyOM を動かす test_idyom_end_to_end を含む)。uv sync --locked が通る。
+  既存の結果(output/score_analysis/idyom/bcmcl/ の TSV、前の印)を read_result で読めた。scripts/score/idyom/run.sh init-db が新しい場所の Lisp で動いた
+
+残した問題
+- idyom-bridge は隣のフォルダへのパスで読み込む(別の機械では ../idyom-bridge に置くか、リモートを作って git の依存に変える)
+- docs/score_analysis/idyom.md の 1〜4 節と idyom-bridge の docs/setup.md は内容が重なる(導入の手順を変えるときは idyom-bridge の方を正本にする)
+

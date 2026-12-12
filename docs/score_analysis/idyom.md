@@ -5,6 +5,11 @@ IDyOM(Information Dynamics of Music。Pearce の予期の統計モデル)をリ�
 コラールの流れ(6 節、T48)、交差検証による設定の選択と曲集の解析(7・8 節、T49)、楽曲分析アプリの IDyOM のタブと note_table の列(9 節、T50)、PEDB のバッハの 5 曲への当てはめ(10 節、T54)。速さの改善(観点の選択を並べる・出力を要る列だけにする)は 4.2・4.3(T58)。
 方針は工程表(docs/development/plan.md)の「IDyOM の導入」。
 
+> **2026-12-12(T62)に、入出力(music_io/idyom.py の汎用の部分・music_io/idyom_select.py)と Lisp のスクリプト(scripts/score/idyom/)を、
+> 別のリポジトリ idyom-bridge(`../idyom-bridge`、パッケージ idyom_bridge)に移した。** music_io/idyom.py・idyom_select.py は idyom_bridge の名前をそのまま見せ、
+> `scripts/score/idyom/run.sh` は idyom-bridge の `src/idyom_bridge/lisp/run.sh` を呼ぶだけになった(下のコマンドはそのまま動く)。
+> 導入の手順(1・2 節)の正本は idyom-bridge の docs/setup.md。この文書の 3 節以降の記録は当時のパスのまま。
+
 ## 1. 入れたもの
 
 | もの | 版 | 場所 | 入れ方 |
@@ -39,7 +44,7 @@ unzip -q idyom-1.8.zip && mv idyom-1.8 ../quicklisp/local-projects/
 
 ## 2. 動かし方
 
-Lisp のスクリプトは `scripts/score/idyom/`。どれも `run.sh` から動かす
+Lisp のスクリプトは idyom-bridge の `src/idyom_bridge/lisp/`(T62 より前は `scripts/score/idyom/`)。どれも `run.sh` から動かす(`scripts/score/idyom/run.sh` はそれを呼ぶ)
 (中身は `sbcl --dynamic-space-size 8192 --noinform --non-interactive --no-userinit --load init.lisp --load <スクリプト> --end-toplevel-options <引数>`)。
 引数は `key=value`(値は Lisp の読み方。記号はキーワードになる。例 `source=(cpitch (cpint cpintfref))`)。
 

@@ -55,6 +55,7 @@
 | IDyOM のタブの中身(流れごとの IC・エントロピーの線の段・音符の IC の色分け・位置ごとの IC の平均の表・設定の表示。和声・句の帯は読むだけで重ねる) | 済 | T50 | [app_spec.md](app_spec.md) IDyOM のタブ、[idyom.md](idyom.md) 9 節 |
 | IDyOM の速さの改善: 観点の自動選択を候補の評価ごとの SBCL で並べる(8 本で 6〜8 倍、同じ系が選ばれ評価値も一致。idyom_analyze.py select の --workers)と、出力を要る列だけの compact にする(h-cpitch の STM で 263 秒・370MB -> 16 秒・377KB。Lisp の既定に) | 済 | T58 | [idyom.md](idyom.md) 4.2・4.3 |
 | IDyOM の音符ごとの表(note_table)の列 idyom_melody_*・idyom_bass_*・idyom_harmony_*(和声は chord_d_rel の、その音を含む切り口・和音の値) | 済 | T50 | [idyom.md](idyom.md) 9 節 |
+| IDyOM の入出力と Lisp のスクリプトを別のリポジトリ idyom-bridge(../idyom-bridge)に切り出し(MIDI・数値の列からの入力と run を足した。music_io/idyom.py はそれを読み込み、固有の部分だけを持つ) | 済 | T62 | [idyom.md](idyom.md) の頭、工程表 T62 |
 | 新しい評価データ(PEDB にない DCML の曲)での比較 | 検討中 | — | [methods.md](methods.md) 推奨、[evaluation.md](evaluation.md) 次にすること |
 | 自作の改良(半終止の点数、句の長さをそろえる規則、内声に移る旋律、LBDM の音高の列を手がかりに足す) | 検討中 | — | 下の 6 |
 | MusicXML の繰り返し記号の展開 | 検討中 | — | CLAUDE.md の次の作業の候補 5 |
@@ -246,7 +247,7 @@
 
 ### 4.9 IDyOM(予期の統計モデル、T47〜T49・T54)
 
-- 方法: IDyOM 1.8(Common Lisp、外の環境)で、BCMCL のソプラノ・バス・4 声・和音名を取り込んで解析した(出典: idyom.md)。入出力は music_io/idyom.py、流れは score_analysis/idyom.py(T48)
+- 方法: IDyOM 1.8(Common Lisp、外の環境)で、BCMCL のソプラノ・バス・4 声・和音名を取り込んで解析した(出典: idyom.md)。入出力は music_io/idyom.py(T62 から汎用の部分は idyom-bridge)、流れは score_analysis/idyom.py(T48)
 - 設定の選択(T49): 同じ旋律・a/b の版を同じ組にした 10 分割の交差検証。曲ごとの平均 IC(bit、組を守る / 守らない)
 
 | 流れ | 設定 | 平均 IC | 基準 |
