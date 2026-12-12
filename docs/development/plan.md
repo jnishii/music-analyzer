@@ -1847,8 +1847,8 @@ numpy の計算(対応付け・局所テンポ・note_table・(b') の和音名�
 - [x] PEDB のバッハの 5 曲の和音名が楽曲分析アプリで見られる
 
 作業記録
-- 2026-12-04 手順 1・2(Opus、9fa8139)。専用の環境 /Users/jun/git/8-Claude/harmonic_analysis-env(Python 3.8 + music21 5.1.0。numpy 1.21・matplotlib 3.5・scipy 1.7.3・pandas 1.4 は
-  Apple Silicon で入る最も古い版にずらした)と、学習用の /Users/jun/git/8-Claude/harmonic_analysis-env-ml(Python 3.12 + numpy・scikit-learn)。scripts/score/harmonic_analysis/ の 6 本
+- 2026-12-04 手順 1・2(Opus、9fa8139)。専用の環境 /Users/jun/git/8-Claude/music-analysis/harmonic_analysis-env(Python 3.8 + music21 5.1.0。numpy 1.21・matplotlib 3.5・scipy 1.7.3・pandas 1.4 は
+  Apple Silicon で入る最も古い版にずらした)と、学習用の /Users/jun/git/8-Claude/music-analysis/harmonic_analysis-env-ml(Python 3.12 + numpy・scikit-learn)。scripts/score/harmonic_analysis/ の 6 本
   (作業用のコピー・規則を動かす・切り口・学習・数字の書き戻し・比べる)。harmonic_analysis のコードは作業用のコピーから読み、リポジトリに写さない
 - 再現: Algorithm A〜D の出力が BCMCL v1.0 と完全に一致(123 曲、切り口 A 9,331・B〜D 9,617、MusicXML の歌詞も一致。D で和音名が 2 つ以上の切り口 471 は論文の Table 1 と同じ)。1 つの算法に約 9 分
 - 数字付き低音なしの道(正解は BCMCL の D、9,617 切り口。根音 / 三和音 / 完全一致): (a) Algorithm E 85.8 / 83.4 / 74.8%、(b') 直接の DNN の作り直し 88.9 / 87.0 / 83.8%、
@@ -1879,6 +1879,9 @@ numpy の計算(対応付け・局所テンポ・note_table・(b') の和音名�
     明らかな誤り: (b') が 1 声の所で根拠の弱い和音を返す(inv002 の 1〜2 小節)、前奏曲で七の和音・減七を落とす(3・5・6・14・22 小節)
   - 確かめていないこと: PEDB の 5 曲の和音名の正しさ(人が確かめた和音名がない)、(c') の PEDB への当てはめ、同梱の TF1 のモデル
   - T55 に渡す論点: 1 声・1 音の切り口の扱い、分散和音の曲で範囲ごとにまとめ方も選ぶか、2 声に減らしたコラールでの学習、和音名の並びから調を決め直すか、評価用に人が直した TSV
+- 2026-12-12 環境の版の記録: 2 つの環境の版を uv pip freeze で scripts/score/harmonic_analysis/requirements-rules.txt・requirements-ml.txt に書き出し、
+  文書の作り方をこれを使う形にした(scratchpad で作り直して同じ版になることを確かめた)。環境の場所は後で /Users/jun/git/8-Claude/music-analysis/ の下に移っていたので、
+  文書とスクリプトの説明を直した。環境は楽曲分析アプリには要らないので消してよい(重み models/ha_direct_bcmcl.npz は消さない)
 
 
 ## T54 PEDB のバッハの曲の IDyOM の解析

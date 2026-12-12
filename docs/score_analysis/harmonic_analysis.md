@@ -24,20 +24,25 @@ BCMCL(バッハのコラールの和音名のデータ)を作ったプログラ�
 |---|---|---|
 | harmonic_analysis の clone | /Users/jun/git/A-Download/harmonic_analysis(リポジトリ直下のリンク `harmonic_analysis/`) | 書き換えない |
 | BCMCL v1.0 | /Users/jun/git/B-Data/BCMCL(リンク `BCMCL/`) | 読むだけ |
-| 規則を動かす環境 | /Users/jun/git/8-Claude/harmonic_analysis-env | Python 3.8.20(uv)、music21 5.1.0、mido 1.2.9、matplotlib 3.5.0、numpy 1.21.0、scipy 1.7.3、pandas 1.4.0、seaborn 0.11.1、pyparsing 2.4.7、python-dateutil 2.8.1 |
-| 学習の道を作り直す環境 | /Users/jun/git/8-Claude/harmonic_analysis-env-ml | Python 3.12、numpy、scikit-learn 1.9.1 |
+| 規則を動かす環境 | /Users/jun/git/8-Claude/music-analysis/harmonic_analysis-env(リポジトリの隣) | Python 3.8.20(uv)、music21 5.1.0、mido 1.2.9、matplotlib 3.5.0、numpy 1.21.0、scipy 1.7.3、pandas 1.4.0、seaborn 0.11.1、pyparsing 2.4.7、python-dateutil 2.8.1。全体の版は scripts/score/harmonic_analysis/requirements-rules.txt |
+| 学習の道を作り直す環境 | /Users/jun/git/8-Claude/music-analysis/harmonic_analysis-env-ml(リポジトリの隣) | Python 3.12、numpy 2.5.5、scikit-learn 1.9.1。全体の版は scripts/score/harmonic_analysis/requirements-ml.txt |
 | 作業用のコピー | 使う人が決める(この記録では scratchpad の T53/work) | prepare_work.py が写す |
 
-規則の環境の作り方:
+2 つの環境は楽曲分析アプリには要らない(ha_direct は重み models/ha_direct_bcmcl.npz だけで動き、ha_rule_e は書き出した結果を読む)。
+(a) を新しい楽譜に当てるときと (b') を学習し直すときだけ使うので、消してよい。git には入れず、版の一覧(requirements-*.txt、2026-12-12 に uv pip freeze で書き出した)から作り直す。
+**重み models/ha_direct_bcmcl.npz(git の管理外)は消さない**(作り直すには 2 つの環境と作業用のコピーが要る)。
+規則の環境は Python 3.8 と Apple Silicon で入る最も古い版の組み合わせなので、uv が Python 3.8 を配らなくなると作れなくなるおそれがある。
+
+作り方(リポジトリの直下で。2026-12-12 に scratchpad で作り直し、同じ版になることを確かめた):
 
 ```
-uv venv --python 3.8 /Users/jun/git/8-Claude/harmonic_analysis-env
-uv pip install --python /Users/jun/git/8-Claude/harmonic_analysis-env/bin/python \
+E=/Users/jun/git/8-Claude/music-analysis
+uv venv --python 3.8 $E/harmonic_analysis-env
+uv pip install --python $E/harmonic_analysis-env/bin/python \
   --only-binary numpy,matplotlib,kiwisolver,pillow,scipy,pandas \
-  numpy==1.21.0 matplotlib==3.5.0 music21==5.1.0 mido==1.2.9 pyparsing==2.4.7 python-dateutil==2.8.1 \
-  scipy==1.7.3 pandas==1.4.0 seaborn==0.11.1
-uv venv --python 3.12 /Users/jun/git/8-Claude/harmonic_analysis-env-ml
-uv pip install --python /Users/jun/git/8-Claude/harmonic_analysis-env-ml/bin/python numpy scikit-learn
+  -r scripts/score/harmonic_analysis/requirements-rules.txt
+uv venv --python 3.12 $E/harmonic_analysis-env-ml
+uv pip install --python $E/harmonic_analysis-env-ml/bin/python -r scripts/score/harmonic_analysis/requirements-ml.txt
 ```
 
 - Python 3.8 にしたのは、コードが `xml.etree.cElementTree`(3.9 で削除)を使うため。music21 5.1.0 は requirements_cpu.txt の版のまま入った(ソースから組み立て)

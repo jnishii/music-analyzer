@@ -1,6 +1,6 @@
 """(b') を BCMCL の全曲で学習し、重みを numpy の .npz に書き出す(T53 の手順 3)
 
-**学習の環境で動かす**(/Users/jun/git/8-Claude/harmonic_analysis-env-ml)。設定は train_models.py と同じ
+**学習の環境で動かす**(/Users/jun/git/8-Claude/music-analysis/harmonic_analysis-env-ml)。設定は train_models.py と同じ
 (入力 117 次元、12 の調に移して増やす、隠れ層 300 × 3・Adam・検証 10% で早めに止める、乱数の種 0)。交差検証はしない(全曲)。
 score_analysis/chord_dnn.py が scikit-learn なしで読む。確かめのため、入力の見本と scikit-learn の predict・predict_proba も入れる
 (tests/test_chord_dnn.py が同じ結果になるかを見る)。

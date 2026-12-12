@@ -1,0 +1,23 @@
+# 規則を動かす環境(harmonic_analysis-env、Python 3.8)の版。2026-12-12 に uv pip freeze で書き出した(T53)
+# 作り方は docs/score_analysis/harmonic_analysis.md の「置き場所と環境」
+cycler==0.12.1
+fonttools==4.57.0
+kiwisolver==1.4.7
+matplotlib==3.5.0
+mido==1.2.9
+music21==5.1.0
+numpy==1.21.0
+packaging==26.2
+pandas==1.4.0
+pillow==10.4.0
+pyparsing==2.4.7
+python-dateutil==2.8.1
+pytz==2026.6
+scipy==1.7.3
+seaborn==0.11.1
+setuptools==75.3.4
+setuptools-scm==10.3.4
+six==1.17.0
+tomli==2.5.0
+typing-extensions==4.13.2
+vcs-versioning==2.6.0

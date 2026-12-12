@@ -1,6 +1,6 @@
 """数字付き低音なしで和音名を出す 2 つの学習の道を、今の Python と scikit-learn で作り直して交差検証する(T53)
 
-**専用の環境で動かす**(/Users/jun/git/8-Claude/harmonic_analysis-env-ml: Python 3.12 + numpy + scikit-learn)。
+**専用の環境で動かす**(/Users/jun/git/8-Claude/music-analysis/harmonic_analysis-env-ml: Python 3.12 + numpy + scikit-learn)。
 harmonic_analysis のコードは使わない。論文(Ju et al. ISMIR 2019・2020)とコードの読み取りから、考え方だけを同じにして書いた。
 
 (b') 直接の和音名(ISMIR 2019 の Model 3「direct harmonic analysis」と同じ考え方)

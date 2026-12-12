@@ -1,6 +1,6 @@
 """(b') の判定の単位(切り口・拍・半小節・小節)とまとめ方を BCMCL で比べる(T53 の手順 3)
 
-**学習の環境で動かす**(/Users/jun/git/8-Claude/harmonic_analysis-env-ml)。交差検証の分け方と DNN の設定は train_models.py と同じ
+**学習の環境で動かす**(/Users/jun/git/8-Claude/music-analysis/harmonic_analysis-env-ml)。交差検証の分け方と DNN の設定は train_models.py と同じ
 (旋律でまとめた組の 10 分割。各曲はその曲を学習に使っていないモデルで判定する)。
 
 まとめ方(単位ごと。正解は単位に重なる切り口の D の和音名の長さの多数。bcmcl_units.py):

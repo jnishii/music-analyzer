@@ -1,0 +1,9 @@
+# 学習の環境(harmonic_analysis-env-ml、Python 3.12)の版。2026-12-12 に uv pip freeze で書き出した(T53)
+# 作り方は docs/score_analysis/harmonic_analysis.md の「置き場所と環境」
+cloudpickle==3.1.3
+joblib==1.6.0
+narwhals==2.30.0
+numpy==2.5.5
+scikit-learn==1.9.1
+scipy==1.18.1
+threadpoolctl==3.8.0
