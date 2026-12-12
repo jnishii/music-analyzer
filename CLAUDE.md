@@ -26,7 +26,7 @@
     pyproject.toml で git のタグ(今は v0.2.0)を指して読み込み、music_io/idyom.py・idyom_select.py はその名前をそのまま見せて、
     このリポジトリに固有の部分(結果の置き場所・note_table の列)だけを持つ。IDyOM の文書のうちこのリポジトリに残すのは BCMCL・PEDB・アプリに固有のこと(docs/score_analysis/idyom.md の 6 節以降)
   - idyom-bridge を変えるとき: 手元の ../idyom-bridge で直して `uv run pytest` -> このリポジトリで `uv pip install -e ../idyom-bridge` にして
-    `python -m pytest tests` -> idyom-bridge にタグ(v0.1.1 など)を付けて push -> このリポジトリで
+    `python -m pytest tests` -> idyom-bridge にタグ(v0.2.0 の次の v0.2.1 など)を付けて push -> このリポジトリで
     `uv add "idyom-bridge @ git+https://github.com/jnishii/idyom-bridge" --tag <タグ>`(pyproject.toml と uv.lock を一緒にコミット。uv sync で editable は戻る)
 - 中心のデータ構造は「楽譜の音符1つを1行とする表」(performance_analysis/note_table.py)。楽譜分析の結果も、演奏のずれも、この表の列として足していく
 - 処理の流れ: 録音 -> [採譜] -> 演奏MIDI -> [楽譜との対応付け] -> 音符ごとの表 -> [楽譜分析の列を追加] -> 統計分析
