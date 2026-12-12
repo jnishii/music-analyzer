@@ -2194,7 +2194,7 @@ numpy の計算(対応付け・局所テンポ・note_table・(b') の和音名�
 
 決めたこと
 - 名前は idyom-bridge(IDyOM 本体は含まず、Python との橋渡しだけ)。手元の場所は music-analyzer の隣。2026-12-12 のユーザーの依頼で GitHub に private で作り
-  (https://github.com/jnishii/idyom-bridge)、music-analyzer は git のタグ v0.1.0 を指して読み込む(初めは隣のフォルダを editable で読んでいた)。
+  (https://github.com/jnishii/idyom-bridge)、music-analyzer は git のタグ(v0.1.0、ライセンスを付けた v0.1.1 から後はその版)を指して読み込む(初めは隣のフォルダを editable で読んでいた)。
   idyom-bridge を直すときの手順は CLAUDE.md の設計の要点
   ライセンスもまだ付けていない(Lisp のスクリプトは GPL-3 の IDyOM の関数を呼ぶので、公開するなら GPL 互換にするのが安全)
 - 結果の TSV の印は idyom-bridge では `# idyom-bridge result`。前の印のファイルも自分で書いたものとして読み・上書きする(output/ の既存の結果はそのまま使える)
@@ -2211,5 +2211,6 @@ numpy の計算(対応付け・局所テンポ・note_table・(b') の和音名�
 - idyom-bridge は private なので、別の機械で uv sync するには GitHub の認証(gh auth login など)が要る
 - 文書の整理(ユーザーの依頼、2026-12-12): IDyOM 自体の記録(docs/score_analysis/idyom.md の 1〜5 節)を idyom-bridge の docs/setup.md(1・2 節)・verification.md(3・5 節)・
   speed.md(4 節)に節の番号のまま移し、idyom.md には移した先の表だけを残した(工程表などの「idyom.md の 4.2」はその表で引ける)。6 節以降(BCMCL・PEDB・アプリ)は残した
-- ライセンスはまだ付けていない(ユーザーが決める)
+- ライセンス(2026-12-12 のユーザーの決定): idyom-bridge の Python 側・検査・文書は MIT、src/idyom_bridge/lisp/ は GPL-3.0-or-later(IDyOM の関数を同じプロセスで呼ぶため)。
+  v0.1.1 で付け、music-analyzer の依存を v0.1.1 にした。著作権者の表示は git の名前 jnishii(本名・所属機関に変えるかはユーザーが決める)
 

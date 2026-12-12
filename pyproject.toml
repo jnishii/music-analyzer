@@ -26,4 +26,4 @@ dev = ["pytest"]
 where = ["src"]
 
 [tool.uv.sources]
-idyom-bridge = { git = "https://github.com/jnishii/idyom-bridge", tag = "v0.1.0" }
+idyom-bridge = { git = "https://github.com/jnishii/idyom-bridge", tag = "v0.1.1" }
