@@ -119,6 +119,7 @@ def local_tonic_units(xml, units):
 
 def cmd_prepare(a):
     t0 = time.time()
+    a.bcmcl = ia.bcmcl_io.data_dir(a.bcmcl)  # なければ確かめた版を初回だけ落とす
     names, pieces = ia.build(a.bcmcl)
     log(f'BCMCL: {len(names)} 曲を読んだ({time.time() - t0:.1f} 秒)')
     bc = {st: [pieces[n]['streams'][st] for n in names] for st in ('melody', 'bass')}
@@ -431,7 +432,7 @@ def cmd_summary(a):
 
 def main():
     ap = argparse.ArgumentParser(description='PEDB のバッハの曲の IDyOM の解析(T54)')
-    ap.add_argument('--bcmcl', default=os.environ.get('BCMCL_DIR', ia.DEFAULT_BCMCL))
+    ap.add_argument('--bcmcl', default=None, help='BCMCL の場所(既定は idyom_analyze.py と同じ。music_io/bcmcl.py)')
     ap.add_argument('--data', default=None, help='PEDB の場所(既定は環境変数 PEDB_DIR かリポジトリ直下の data)')
     ap.add_argument('--analysis-dir', default=None, help='楽曲分析の TSV・単位の指定の置き場所(既定 output/score_analysis)')
     ap.add_argument('--work', default=DEFAULT_WORK)

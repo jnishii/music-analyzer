@@ -387,7 +387,7 @@ DEV は bac-inv001 だけで、ほかの 4 曲は TEST(evaluation_policy.md)。�
 
 - BCMCL: Ju, Y. ほか (2020). Automatic Chord Labelling: A Figured Bass Approach. *Proceedings of the 7th International Conference on
   Digital Libraries for Musicology (DLfM 2020)*(題と会議は BCMCL の README による。著者の全員は論文で確かめる)。
-  データ: https://github.com/juyaolongpaul/BCMCL (v1.0、CC BY 4.0)。リポジトリには入れず、直下のリンク `BCMCL/` で読む
+  データ: https://github.com/juyaolongpaul/BCMCL (v1.0、CC BY 4.0)。リポジトリには入れない(場所は music_io/bcmcl.py: `--bcmcl` > 環境変数 BCMCL_DIR > 直下のリンク `BCMCL/`(あれば)> 確かめた版 fe99000 を初回だけ GitHub から落としたキャッシュ ~/.cache/bcmcl(環境変数 BCMCL_CACHE)。clone はなくてよい)
 - IDyOM: https://github.com/mtpearce/idyom(v1.8、GPL-3)。Pearce, M. T. (2005). *The Construction and Evaluation of Statistical Models of Melodic Structure
   in Music Perception and Composition*. Doctoral dissertation, City University London. Pearce, M. T. (2018). Statistical learning and probabilistic prediction
   in music cognition: mechanisms of stylistic enculturation. *Annals of the New York Academy of Sciences*, 1423, 378–395.

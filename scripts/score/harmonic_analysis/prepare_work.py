@@ -19,12 +19,11 @@ import os
 import shutil
 import subprocess
 import sys
-import tarfile
-import tempfile
-import urllib.request
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(REPO / 'src'))
+from music_io.github_fetch import FETCHED, cache_root, fetch_pinned  # noqa: E402  (標準ライブラリだけ)
 # 写さないもの(大きい・使わない)。genos-corpus は学習用の別の曲集
 IGNORE = shutil.ignore_patterns('.git', 'genos-corpus', 'Github_Page', '_includes', '_layouts',
                                 '__pycache__', '*.pyc', '*.mscx', 'translated_kern', 'translated_mei',
@@ -41,48 +40,9 @@ def default_src():
 # 確かめた版(docs/score_analysis/harmonic_analysis.md)。clone なら違えば警告だけ出して続ける。--fetch はこの版を落とす
 PINNED = {'.': ('juyaolongpaul/harmonic_analysis', '372ee8a1f32078fab0ffa9ff2cd27800e9b6b0d8'),
           'Bach_chorale_FB': ('juyaolongpaul/Bach_chorale_FB', '2b0684a4ffe78009bd2676aeaa8bcfdd52e68f68')}
-FETCHED = '.fetched'  # 落として展開し終えた印(中身は版)
-
-
-def default_cache():
-    env = os.environ.get('HARMONIC_ANALYSIS_CACHE')
-    return Path(env) if env else Path.home() / '.cache' / 'harmonic_analysis'
-
-
-def extract(url, dest):
-    """GitHub の tar.gz を落とし、最上位のフォルダ(<名前>-<版>/)を外して dest に展開する"""
-    print(f'落とす: {url}', file=sys.stderr)
-    with tempfile.TemporaryFile() as tmp:
-        with urllib.request.urlopen(url) as r:
-            shutil.copyfileobj(r, tmp)
-        tmp.seek(0)
-        with tarfile.open(fileobj=tmp, mode='r:gz') as tf:
-            members = []
-            for m in tf.getmembers():
-                parts = Path(m.name).parts
-                if len(parts) < 2:
-                    continue
-                m.name = str(Path(*parts[1:]))
-                members.append(m)
-            kw = {'filter': 'data'} if hasattr(tarfile, 'data_filter') else {}
-            tf.extractall(dest, members=members, **kw)
-
-
-def fetch(cache):
-    """確かめた版をキャッシュに用意して、その場所を返す(あれば落とさない)"""
-    ver = PINNED['.'][1][:7]
-    src = cache / f'harmonic_analysis-{ver}'
-    if (src / FETCHED).exists():
-        return src
-    if src.exists():
-        shutil.rmtree(src)  # 途中で止まった残り
-    src.mkdir(parents=True)
-    for sub, (repo, sha) in PINNED.items():
-        dest = src / sub
-        dest.mkdir(parents=True, exist_ok=True)
-        extract(f'https://codeload.github.com/{repo}/tar.gz/{sha}', dest)
-    (src / FETCHED).write_text(' '.join(f'{sub}={sha}' for sub, (_, sha) in PINNED.items()) + '\n')
-    return src
+def fetch():
+    """確かめた版をキャッシュ(HARMONIC_ANALYSIS_CACHE、既定 ~/.cache/harmonic_analysis)に用意して、その場所を返す"""
+    return fetch_pinned(cache_root('HARMONIC_ANALYSIS_CACHE', 'harmonic_analysis') / f"harmonic_analysis-{PINNED['.'][1][:7]}", PINNED)
 
 
 def check_commit(src):
@@ -109,7 +69,7 @@ def main():
 
     if args.fetch and args.src:
         sys.exit('--src と --fetch は一緒に使えない')
-    src = fetch(default_cache().resolve()) if args.fetch else (args.src or default_src()).resolve()
+    src = fetch().resolve() if args.fetch else (args.src or default_src()).resolve()
     work = args.work.resolve()
     if not (src / 'FB2lyrics.py').exists():
         sys.exit(f'harmonic_analysis が見つからない: {src}(clone がなければ --fetch で確かめた版を落とす)')

@@ -39,9 +39,9 @@ sys.path.insert(0, os.path.join(ROOT, 'src'))
 
 from music_io import idyom as mi  # noqa: E402
 from music_io import idyom_select  # noqa: E402
+from music_io import bcmcl as bcmcl_io  # noqa: E402
 from score_analysis import idyom as si  # noqa: E402
 
-DEFAULT_BCMCL = os.path.join(ROOT, 'BCMCL')
 DEFAULT_WORK = os.path.join(ROOT, 'output', 'idyom', 'bcmcl')
 DEFAULT_OUT = os.path.join(ROOT, 'output', 'score_analysis', 'idyom', 'bcmcl')
 DATASETS = dict(melody=1, bass=2, harmony=3, harmony_pcset=4, chord_a=5, chord_b=6, chord_c=7, chord_d=8,
@@ -109,6 +109,7 @@ def pcset_sequences(names, pieces):
 
 def cmd_prepare(a):
     t0 = time.time()
+    a.bcmcl = bcmcl_io.data_dir(a.bcmcl)  # なければ確かめた版を初回だけ落とす
     names, pieces = build(a.bcmcl)
     log(f'BCMCL: {len(names)} 曲を読んだ({time.time() - t0:.1f} 秒)')
     streams = {st: [pieces[n]['streams'][st] for n in names] for st in ('melody', 'bass', 'harmony', 'chord_a', 'chord_b', 'chord_c', 'chord_d')}
@@ -382,7 +383,7 @@ def cmd_summary(a):
 
 def main():
     ap = argparse.ArgumentParser(description='BCMCL の IDyOM の解析(T48・T49)')
-    ap.add_argument('--bcmcl', default=os.environ.get('BCMCL_DIR', DEFAULT_BCMCL))
+    ap.add_argument('--bcmcl', default=None, help='BCMCL の場所(既定: BCMCL_DIR > リンク BCMCL/ > 確かめた版を初回だけ落としたキャッシュ。music_io/bcmcl.py)')
     ap.add_argument('--work', default=DEFAULT_WORK, help='データベースと作業のファイル(既定 output/idyom/bcmcl)')
     ap.add_argument('--out', default=DEFAULT_OUT, help='結果のファイル(既定 output/score_analysis/idyom/bcmcl)')
     sub = ap.add_subparsers(dest='cmd', required=True)

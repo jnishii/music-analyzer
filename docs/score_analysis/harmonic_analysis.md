@@ -31,7 +31,7 @@ BCMCL(バッハのコラールの和音名のデータ)を作ったプログラ�
 | もの | 場所 | 中身 |
 |---|---|---|
 | harmonic_analysis の元のコード | `prepare_work.py --fetch` のキャッシュ(~/.cache/harmonic_analysis/harmonic_analysis-372ee8a)。2026-12-15 に手元の clone とリンク `harmonic_analysis/` をやめた | 書き換えない |
-| BCMCL v1.0 | /Users/jun/git/B-Data/BCMCL(リンク `BCMCL/`) | 読むだけ |
+| BCMCL v1.0 | /Users/jun/git/B-Data/BCMCL(リンク `BCMCL/`)。なければ music_io/bcmcl.py が確かめた版 fe99000 を初回だけ落とす(~/.cache/bcmcl) | 読むだけ |
 | 規則を動かす環境 | /Users/jun/git/8-Claude/music-analysis/harmonic_analysis-env(リポジトリの隣) | Python 3.8.20(uv)、music21 5.1.0、mido 1.2.9、matplotlib 3.5.0、numpy 1.21.0、scipy 1.7.3、pandas 1.4.0、seaborn 0.11.1、pyparsing 2.4.7、python-dateutil 2.8.1。全体の版は scripts/score/harmonic_analysis/requirements-rules.txt |
 | 学習の道を作り直す環境 | /Users/jun/git/8-Claude/music-analysis/harmonic_analysis-env-ml(リポジトリの隣) | Python 3.12、numpy 2.5.5、scikit-learn 1.9.1。全体の版は scripts/score/harmonic_analysis/requirements-ml.txt |
 | 作業用のコピー | 使う人が決める(この記録では scratchpad の T53/work) | prepare_work.py が写す |

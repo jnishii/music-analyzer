@@ -1891,6 +1891,9 @@ numpy の計算(対応付け・局所テンポ・note_table・(b') の和音名�
   初回 5.5 秒、2 回目は落とさない。作業用のコピーは clone からのものと diff で同じ
 - 2026-12-15 手元の clone をやめる: リポジトリ直下と隣のリンク harmonic_analysis/ を消し、文書の置き場所と使い方を --fetch に改めた。
   clone がないときのエラーで --fetch を案内する。あわせて ~/.local/share/idyom-env のリンク先(移った idyom-env)を直し、CLAUDE.md を合わせた
+- 2026-12-15 BCMCL も clone なしで: 落としてキャッシュに置く処理を music_io/github_fetch.py にまとめ(prepare_work.py もこれを使う)、
+  music_io/bcmcl.py が --bcmcl > BCMCL_DIR > リンク BCMCL/ > 確かめた版 fe99000 のキャッシュ(~/.cache/bcmcl)の順に場所を決める。
+  idyom_analyze.py・idyom_pedb.py の prepare がこれを使う。落とした BCMCL は clone と diff で同じ(約 2 秒)。検査 tests/test_github_fetch.py(通信しない)
 
 
 ## T54 PEDB のバッハの曲の IDyOM の解析
