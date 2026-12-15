@@ -112,7 +112,7 @@ def main():
     src = fetch(default_cache().resolve()) if args.fetch else (args.src or default_src()).resolve()
     work = args.work.resolve()
     if not (src / 'FB2lyrics.py').exists():
-        sys.exit(f'harmonic_analysis が見つからない: {src}')
+        sys.exit(f'harmonic_analysis が見つからない: {src}(clone がなければ --fetch で確かめた版を落とす)')
     if not (src / 'Bach_chorale_FB' / 'FB_source' / 'musicXML_master').is_dir():
         sys.exit('サブモジュール Bach_chorale_FB がない(git submodule update --init)')
     check_commit(src)

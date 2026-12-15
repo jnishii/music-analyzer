@@ -30,7 +30,7 @@ BCMCL(バッハのコラールの和音名のデータ)を作ったプログラ�
 
 | もの | 場所 | 中身 |
 |---|---|---|
-| harmonic_analysis の clone | /Users/jun/git/A-Download/harmonic_analysis(リポジトリ直下のリンク `harmonic_analysis/`) | 書き換えない |
+| harmonic_analysis の元のコード | `prepare_work.py --fetch` のキャッシュ(~/.cache/harmonic_analysis/harmonic_analysis-372ee8a)。2026-12-15 に手元の clone とリンク `harmonic_analysis/` をやめた | 書き換えない |
 | BCMCL v1.0 | /Users/jun/git/B-Data/BCMCL(リンク `BCMCL/`) | 読むだけ |
 | 規則を動かす環境 | /Users/jun/git/8-Claude/music-analysis/harmonic_analysis-env(リポジトリの隣) | Python 3.8.20(uv)、music21 5.1.0、mido 1.2.9、matplotlib 3.5.0、numpy 1.21.0、scipy 1.7.3、pandas 1.4.0、seaborn 0.11.1、pyparsing 2.4.7、python-dateutil 2.8.1。全体の版は scripts/score/harmonic_analysis/requirements-rules.txt |
 | 学習の道を作り直す環境 | /Users/jun/git/8-Claude/music-analysis/harmonic_analysis-env-ml(リポジトリの隣) | Python 3.12、numpy 2.5.5、scikit-learn 1.9.1。全体の版は scripts/score/harmonic_analysis/requirements-ml.txt |
@@ -80,7 +80,7 @@ run_rules.py の `--guard-end` は、曲の終わりで「次の和音」を探�
 
 ```
 W=<作業のフォルダ>; MX=$W/Bach_chorale_FB/FB_source/musicXML_master
-python scripts/score/harmonic_analysis/prepare_work.py --src harmonic_analysis --work $W   # clone がなければ --src の代わりに --fetch
+python scripts/score/harmonic_analysis/prepare_work.py --fetch --work $W   # clone を使うなら --fetch の代わりに --src <clone>
 <規則の環境>/bin/python scripts/score/harmonic_analysis/run_rules.py --work $W --steps extract,align,A,B,C,D,E
 python scripts/score/harmonic_analysis/compare.py reproduce --ours $MX/BCMCL --ref BCMCL
 <規則の環境>/bin/python scripts/score/harmonic_analysis/slices.py --work $W --out $W/slices

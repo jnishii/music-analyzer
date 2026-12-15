@@ -50,7 +50,7 @@
   DCML の注釈(`expert/dcml/<mozart_piano_sonatas など>/harmonies/*.tsv` と LICENSE)。**CC BY-NC-SA 4.0 なのでリポジトリに入れない・公開しない**。
   PEDB の 6 曲に対応(score_analysis/expert.py)。和声・終止・句は「人が直した TSV > 専門家の注釈 > 自動分析」の順に使う
 - IDyOM の学習データ: バッハのコラール集 BCMCL(リポジトリ直下のリンク `BCMCL/`、git の管理外、CC BY 4.0)。IDyOM 本体(GPL-3、Common Lisp)もリポジトリの外に置く
-  (idyom-env。入れ方は `python -m idyom_bridge.install`、既定の場所は ~/.local/share/idyom-env。この Mac ではそこが /Users/jun/git/8-Claude/idyom-env へのリンク)
+  (idyom-env。入れ方は `python -m idyom_bridge.install`、既定の場所は ~/.local/share/idyom-env。この Mac ではそこが /Users/jun/git/8-Claude/music-analysis/idyom-env へのリンク)
 
 ## これまでの結果(2026-11-19〜12-10)
 

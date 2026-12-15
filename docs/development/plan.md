@@ -1889,6 +1889,8 @@ numpy の計算(対応付け・局所テンポ・note_table・(b') の和音名�
   clone の取り方を docs/score_analysis/harmonic_analysis.md の出典の節に書いた
 - 2026-12-15 clone しない取り方: prepare_work.py に --fetch(確かめた版の tar.gz を初回だけ落としてキャッシュに置く)を足した。
   初回 5.5 秒、2 回目は落とさない。作業用のコピーは clone からのものと diff で同じ
+- 2026-12-15 手元の clone をやめる: リポジトリ直下と隣のリンク harmonic_analysis/ を消し、文書の置き場所と使い方を --fetch に改めた。
+  clone がないときのエラーで --fetch を案内する。あわせて ~/.local/share/idyom-env のリンク先(移った idyom-env)を直し、CLAUDE.md を合わせた
 
 
 ## T54 PEDB のバッハの曲の IDyOM の解析
