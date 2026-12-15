@@ -1887,6 +1887,8 @@ numpy の計算(対応付け・局所テンポ・note_table・(b') の和音名�
 - 2026-12-15 ライセンスと版の固定: harmonic_analysis の clone は元の 372ee8a のまま(手元の変更なし)と確かめ、フォークは作らず外から包む形を続けると決めた。
   元のモジュールを読み込む run_rules.py だけを GPL-3.0-or-later とし(このリポジトリは公開のため)、prepare_work.py が clone の版を確かめて違えば警告するようにした。
   clone の取り方を docs/score_analysis/harmonic_analysis.md の出典の節に書いた
+- 2026-12-15 clone しない取り方: prepare_work.py に --fetch(確かめた版の tar.gz を初回だけ落としてキャッシュに置く)を足した。
+  初回 5.5 秒、2 回目は落とさない。作業用のコピーは clone からのものと diff で同じ
 
 
 ## T54 PEDB のバッハの曲の IDyOM の解析

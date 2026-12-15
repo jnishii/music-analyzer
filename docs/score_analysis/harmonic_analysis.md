@@ -16,7 +16,10 @@ BCMCL(バッハのコラールの和音名のデータ)を作ったプログラ�
 - BCFB(サブモジュール Bach_chorale_FB、2b0684a): **CC BY 4.0**。BCMCL v1.0(https://github.com/juyaolongpaul/BCMCL、fe99000): **CC BY 4.0**
 - 論文の PDF はリポジトリ直下の papers/(git の管理外)
 - clone の取り方: `git clone --recurse-submodules https://github.com/juyaolongpaul/harmonic_analysis` の後、`git checkout 372ee8a`(サブモジュールは 2b0684a)。
-  pip・uv で入れられるパッケージの形(setup.py・pyproject.toml)ではないので、clone が要る。prepare_work.py は版が違うと警告する
+  pip・uv で入れられるパッケージの形(setup.py・pyproject.toml)ではない。prepare_work.py は clone の版が違うと警告する
+- clone しない取り方: `prepare_work.py --fetch --work <作業のフォルダ>` で、上の 2 つの版の tar.gz を GitHub から落とす。落とすのは初回だけで、
+  キャッシュ(既定 ~/.cache/harmonic_analysis、環境変数 HARMONIC_ANALYSIS_CACHE、約 210 MB)に展開して次からはそれを使う。
+  作業用のコピーは clone から作ったものと同じ中身になる(2026-12-15 に diff で確認)
 - このリポジトリでのライセンスの扱い(2026-12-15 の決定): 元のコードは写さず、clone は書き換えず、外から包む・作り直す形で使う(フォークは作らない)。
   元のモジュール(FB2lyrics)を読み込んで関数を包む scripts/score/harmonic_analysis/run_rules.py だけは GPL-3.0-or-later とし、ファイルの冒頭に書いた。
   元のコードを直す必要が出たら、GitHub でフォークして直し、その版を指す
@@ -60,7 +63,7 @@ uv pip install --python $E/harmonic_analysis-env-ml/bin/python -r scripts/score/
 
 | スクリプト | 環境 | すること |
 |---|---|---|
-| prepare_work.py | どれでも(標準ライブラリ) | clone から作業用のコピーを作る(.git・genos-corpus などを除く。37 MB) |
+| prepare_work.py | どれでも(標準ライブラリ) | clone か、`--fetch` で落とした版(初回だけ)から作業用のコピーを作る(.git・genos-corpus などを除く。37 MB) |
 | run_rules.py | 規則の環境 | FB2lyrics.py の手順を __main__ と同じ順に呼ぶ(extract・align・A〜D、E)。matplotlib は Agg、plt.show は何もしない |
 | slices.py | 規則の環境 | 切り口ごとの特徴量と数字付き低音の正解を JSON に書く((b')(c') の学習用。自作) |
 | train_models.py | 学習の環境 | (b')(c') を学習してコラール単位の交差検証で予測する(自作) |
@@ -77,7 +80,7 @@ run_rules.py の `--guard-end` は、曲の終わりで「次の和音」を探�
 
 ```
 W=<作業のフォルダ>; MX=$W/Bach_chorale_FB/FB_source/musicXML_master
-python scripts/score/harmonic_analysis/prepare_work.py --src harmonic_analysis --work $W
+python scripts/score/harmonic_analysis/prepare_work.py --src harmonic_analysis --work $W   # clone がなければ --src の代わりに --fetch
 <規則の環境>/bin/python scripts/score/harmonic_analysis/run_rules.py --work $W --steps extract,align,A,B,C,D,E
 python scripts/score/harmonic_analysis/compare.py reproduce --ours $MX/BCMCL --ref BCMCL
 <規則の環境>/bin/python scripts/score/harmonic_analysis/slices.py --work $W --out $W/slices
