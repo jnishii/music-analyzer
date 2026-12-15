@@ -14,6 +14,7 @@ GPL のコードはこのリポジトリには入れない(写す先はリポジ
 import argparse
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -31,6 +32,22 @@ def default_src():
     return REPO / 'harmonic_analysis'
 
 
+# 確かめた版(docs/score_analysis/harmonic_analysis.md)。違えば警告だけ出して続ける
+PINNED = {'.': '372ee8a', 'Bach_chorale_FB': '2b0684a'}
+
+
+def check_commit(src):
+    for sub, want in PINNED.items():
+        try:
+            head = subprocess.run(['git', '-C', str(src / sub), 'rev-parse', 'HEAD'], capture_output=True,
+                                  text=True, check=True).stdout.strip()
+        except (OSError, subprocess.CalledProcessError):
+            print(f'注意: {src / sub} の版を確かめられない(git の clone でない)', file=sys.stderr)
+            continue
+        if not head.startswith(want):
+            print(f'注意: {src / sub} は {head[:7]}。確かめた版は {want}', file=sys.stderr)
+
+
 def main():
     ap = argparse.ArgumentParser(description='harmonic_analysis の作業用のコピーを作る')
     ap.add_argument('--src', type=Path, default=None, help='harmonic_analysis の clone(既定: 環境変数 HARMONIC_ANALYSIS_DIR か リポジトリ直下の harmonic_analysis)')
@@ -44,6 +61,7 @@ def main():
         sys.exit(f'harmonic_analysis が見つからない: {src}')
     if not (src / 'Bach_chorale_FB' / 'FB_source' / 'musicXML_master').is_dir():
         sys.exit('サブモジュール Bach_chorale_FB がない(git submodule update --init)')
+    check_commit(src)
     if work == REPO or REPO in work.parents:
         sys.exit('作業のフォルダはリポジトリの外に置く(GPL のコードを混ぜないため)')
     if work.exists():

@@ -15,6 +15,11 @@ BCMCL(バッハのコラールの和音名のデータ)を作ったプログラ�
 - コード: https://github.com/juyaolongpaul/harmonic_analysis(**GPL-3**。最後の更新 2021-04-14、372ee8a)。リポジトリに入れない・写さない
 - BCFB(サブモジュール Bach_chorale_FB、2b0684a): **CC BY 4.0**。BCMCL v1.0(https://github.com/juyaolongpaul/BCMCL、fe99000): **CC BY 4.0**
 - 論文の PDF はリポジトリ直下の papers/(git の管理外)
+- clone の取り方: `git clone --recurse-submodules https://github.com/juyaolongpaul/harmonic_analysis` の後、`git checkout 372ee8a`(サブモジュールは 2b0684a)。
+  pip・uv で入れられるパッケージの形(setup.py・pyproject.toml)ではないので、clone が要る。prepare_work.py は版が違うと警告する
+- このリポジトリでのライセンスの扱い(2026-12-15 の決定): 元のコードは写さず、clone は書き換えず、外から包む・作り直す形で使う(フォークは作らない)。
+  元のモジュール(FB2lyrics)を読み込んで関数を包む scripts/score/harmonic_analysis/run_rules.py だけは GPL-3.0-or-later とし、ファイルの冒頭に書いた。
+  元のコードを直す必要が出たら、GitHub でフォークして直し、その版を指す
 
 ## 置き場所と環境
 

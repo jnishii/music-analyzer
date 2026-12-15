@@ -1884,6 +1884,9 @@ numpy の計算(対応付け・局所テンポ・note_table・(b') の和音名�
   文書とスクリプトの説明を直した。環境は楽曲分析アプリには要らないので消してよい(重み models/ha_direct_bcmcl.npz は消さない)
 - 2026-12-12 新しい版で規則を動かす試み: Python 3.12・music21 10.5.2 で cElementTree を差し替えるだけで動くが、BCMCL と A 99.5%・D 98.0%(書き方をそろえた後)で、
   違いの多くは新しい版で和音名がなくなる・七の音のない七の和音になるなどの悪化。規則の環境を残す(docs/score_analysis/harmonic_analysis.md の 7 節)
+- 2026-12-15 ライセンスと版の固定: harmonic_analysis の clone は元の 372ee8a のまま(手元の変更なし)と確かめ、フォークは作らず外から包む形を続けると決めた。
+  元のモジュールを読み込む run_rules.py だけを GPL-3.0-or-later とし(このリポジトリは公開のため)、prepare_work.py が clone の版を確かめて違えば警告するようにした。
+  clone の取り方を docs/score_analysis/harmonic_analysis.md の出典の節に書いた
 
 
 ## T54 PEDB のバッハの曲の IDyOM の解析

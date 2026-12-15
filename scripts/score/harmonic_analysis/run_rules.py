@@ -1,5 +1,10 @@
 """harmonic_analysis の規則(FB2lyrics.py の Algorithm A〜E)を作業用のコピーで動かす(T53)
 
+ライセンス: このファイルだけは GPL-3.0-or-later とする(リポジトリのほかのファイルとは別)。
+harmonic_analysis(https://github.com/juyaolongpaul/harmonic_analysis、GPL-3)のモジュール FB2lyrics を
+読み込み、その関数を包んで呼ぶため。harmonic_analysis のコード自体はこのリポジトリに入れない。
+SPDX-License-Identifier: GPL-3.0-or-later
+
 **専用の環境で動かす**(Python 3.8 + music21 5.1.0。docs/score_analysis/harmonic_analysis.md)。リポジトリの .venv では動かない。
 harmonic_analysis のコードは prepare_work.py で写した作業のフォルダから読み込む(このリポジトリには入れない)。
 
