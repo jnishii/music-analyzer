@@ -26,7 +26,7 @@ def run(wav, path):
         import torch
         from piano_transcribe import transkun
         torch.set_num_threads(THREADS)
-        _model = transkun.Transcriber()
+        _model = transkun.Transcriber(device='cpu')  # 複数のプロセスで並べるので CPU
     t = time.time()
     x, sr = audio.load_wav(wav, mono=False)
     notes, pedal = _model.transcribe(x, sr)

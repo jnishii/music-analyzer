@@ -376,11 +376,11 @@ class Store:
                 job.update(state='error', message=f'{type(e).__name__}: {e}')
 
     def _transcribe_main(self, job, x, sr):
-        """Transkun で音符とペダルを求める(x は [標本, チャンネル])。Mac の mps での動作は確かめていないので、cuda がなければ CPU"""
-        from piano_transcribe import kong, transkun
+        """Transkun で音符とペダルを求める(x は [標本, チャンネル])。デバイスは transkun の既定(cuda > mps > cpu)"""
+        from piano_transcribe import transkun
         if self.main is None:
             job.update(message='採譜モデル(Transkun)を読み込み中', done=0, total=0)
-            self.main = transkun.Transcriber(device='cuda' if 'cuda' in kong.available_devices() else 'cpu')
+            self.main = transkun.Transcriber()
         job.update(state='running', message='採譜中(2/2 Transkun: 音符とペダル)', done=0, total=0)
         return self.main.transcribe(x, sr, lambda n, total: job.update(done=n, total=total))
 

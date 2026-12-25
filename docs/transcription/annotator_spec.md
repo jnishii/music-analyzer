@@ -105,8 +105,8 @@ MIDI を直すとき)。モデルは裏で実行し(再調整・見落としの�
 音符とペダルは Transkun V2(`piano_transcribe/transkun.py`。`transcribe_to_midi.py` の既定と同じ)、録音の手がかりは
 Kong(`piano_transcribe/kong.py`)のフレームごとの出力を使う(T64)。Kong の出力は model.npz に残し、再調整・見落としの候補(しきい値 0.1、
 `CAND_THRESHOLD`)・提案の根拠に使う。2つのモデルの時刻の一定のずれとベロシティの尺度は、両方が検出した音から求めた換算でそろえる
-(`piano_transcribe/combine.py`)。Transkun は cuda がなければ CPU で動かす(mps では確かめていない)。
-42 秒の録音で、モデルの読み込みを含めて 21 秒(M2 Pro)。T64 より前の Kong だけのプロジェクトはそのまま開け、「採譜し直す」で Transkun に替えられる。
+(`piano_transcribe/combine.py`)。Transkun のデバイスも cuda > mps > cpu(mps では特徴量と復号だけ CPU。T65)。
+42 秒の録音で、モデルの読み込みを含めて 11 秒(M2 Pro、mps)。T64 より前の Kong だけのプロジェクトはそのまま開け、「採譜し直す」で Transkun に替えられる。
 
 再調整では、Transkun の音の離鍵(鍵を離した時刻)は決め直さず、発音と一緒に動かす。人が足した音の離鍵は Kong の出力から決める。
 

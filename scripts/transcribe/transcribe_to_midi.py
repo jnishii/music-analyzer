@@ -44,7 +44,7 @@ x, sr = audio.load_wav(a.wav, mono=a.method != 'transkun')
 pedal = []
 if a.method == 'transkun':
     from piano_transcribe import transkun
-    notes, pedal = transkun.Transcriber(device=a.device or 'cpu').transcribe(x, sr)
+    notes, pedal = transkun.Transcriber(device=a.device).transcribe(x, sr)
 elif a.method in ('kong', 'hybrid'):
     from piano_transcribe import kong
     knotes, pedal = kong.Transcriber(device=a.device).transcribe(x, sr)

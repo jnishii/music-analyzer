@@ -85,6 +85,7 @@
 | T62 | 共通 | IDyOM の入出力を別のリポジトリ idyom-bridge に切り出す(MIDI・数値の列からの入力を足し、music-analyzer はそれを読み込む) | T58 | Opus | 完了 |
 | T63 | 採譜 | 採譜モデル Transkun V2 を PEDB の全 100 演奏で Kong と同じ条件で比べる | — | Opus | 完了 |
 | T64 | 採譜 | 録音の MIDI 化の既定を Transkun にする(ブランチ transkun-local の 05a9d0b を今の annotator に移す) | T63 | Opus | 完了 |
+| T65 | 採譜 | Transkun を Mac の GPU(mps)で動かして速くする | T64 | Opus | 完了 |
 
 上から順に進める。依存がすべて `完了` のタスクから選ぶ。
 
@@ -2280,3 +2281,19 @@ Transkun V2(Yan & Duan、ISMIR 2024)を、これまでの Kong と同じ条件(P
 - Transkun の mps での動作と速さは確かめていない(CPU で動かす)。長い録音での annotator の採譜の時間も測っていない
 - Transkun を基本にしたプロジェクトでの見落としの候補(Kong のしきい値 0.1)が、どれだけ正しいかは測っていない
 - 工程表の T24・T25・T27 の評価(抜けの判定器・余分な音の判定器・ベロシティの役割)は Kong の音のまま
+
+## T65 Transkun を Mac の GPU(mps)で速くする
+
+完了条件
+- [x] 時間の内訳を測り、結果が CPU と同じで速い動かし方を既定にする
+- [x] mac_speed.md に測定と、試して採らなかった案を残す
+
+作業記録
+- 2026-12-26 完了(Opus)。本体(Transformer)だけを mps、特徴量(FFT)と復号(CRF)は CPU で動かす(transkun.py の _split_for_mps)。
+  既定のデバイスは cuda > mps > cpu。run_transkun.py は複数のプロセスで並べるので CPU のまま
+- 123 秒の録音で 13.5 / 12.8 -> 8.4 / 8.3 秒。annotator の採譜は 42 秒の録音で 21 -> 11 秒(読み込みを含む)、364 秒の録音で 50 秒
+- 13 曲・832 秒の録音で、保存してある CPU の結果と音の数・音高・ベロシティが同じ、時刻の差は最大 0.03ms
+- 区間をまとめて GPU に送る案(Kong で効いた方法)は、Transkun では速くならず主記憶だけ増えるので採らない
+
+残した問題
+- cuda での速さと結果は確かめていない。残りの 87 録音は mps で確かめていない
