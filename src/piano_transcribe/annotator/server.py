@@ -369,7 +369,7 @@ class Store:
                 self.update_meta(name, 'transcription', info)
                 if os.path.exists(self.path(name, 'start.mid')):
                     job.update(message='出発点の MIDI と録音のずれを推定中')
-                    self.estimate_start_lag(name, notes)   # 採譜し直したときも推定し直す(補正の選択は選び直す)
+                    self.estimate_start_lag(name, notes)   # 採譜し直したときも推定し直す(保存の前なら、補正も選び直す)
                 job.update(state='ready', message='完了')
             except Exception as e:  # 画面に理由を出す
                 traceback.print_exc()
@@ -392,11 +392,14 @@ class Store:
         tr = self.read_meta(name).get('transcription') or {}
         pj = self.path(name, 'project.json')
         saved = json.load(open(pj, encoding='utf-8')) if os.path.exists(pj) else None
+        base = self.start_base(name, z)
+        edited = (retranscribe.summarize(saved, dict(notes=z['notes'], cand=z['cand'], pedal=z['pedal'])) if base is None
+                  else retranscribe.summarize_start(saved, *base[:3]))
         return dict(model=base_model(z), models=list(MODELS), onset_threshold=tr.get('model_threshold') or 0.3,
                     cand_threshold=tr.get('cand_threshold', CAND_THRESHOLD),
                     device=(tr.get('device') or '').split(':')[0] or None, devices=kong.available_devices(),
                     has_output=all(k in z.files for k in ('reg_onset_output', 'frame_output', 'velocity_output')),
-                    edits=retranscribe.summarize(saved, dict(notes=z['notes'], cand=z['cand'], pedal=z['pedal'])),
+                    edits=edited, start=base is not None,
                     saved_mtime=os.path.getmtime(pj) if saved is not None else None)
 
     def retranscribe(self, name, body):
@@ -438,12 +441,20 @@ class Store:
                 raise files.FileExists(pj, '別の画面で保存されています。読み直してから採譜し直してください', suggestion=None)
         keep = bool(body.get('keep', True))
         old = dict(notes=z['notes'], cand=z['cand'], pedal=z['pedal'])
+        start_old = self.start_base(name, z)   # 出発点の MIDI があれば、音符のもとは MIDI のまま
 
         def merge(new):
             if not os.path.exists(pj):
                 return lambda: dict(keep=keep, project=False)
             saved = json.load(open(pj, encoding='utf-8'))
-            if keep:
+            if start_old is not None:
+                offered = self.start_base(name, new)[2]
+                if keep:
+                    proj, count = retranscribe.merge_start(saved, start_old[2], offered)
+                else:
+                    proj = retranscribe.fresh_start(*start_old[:2], offered)
+                    count = dict(discarded=retranscribe.summarize_start(saved, *start_old[:3]))
+            elif keep:
                 proj, count = retranscribe.merge(saved, old, new)
             else:
                 proj, count = retranscribe.fresh(new), dict(discarded=retranscribe.summarize(saved, old))
@@ -461,14 +472,18 @@ class Store:
 
     def estimate_start_lag(self, name, model_notes):
         """出発点の MIDI と録音のずれを推定して meta.json の start.estimate に書く(失敗しても採譜は成功させる)。
-        補正するかの選択(start.applied_lag)は、推定し直したら選び直す"""
+        補正するかの選択(start.applied_lag)は、推定し直したら選び直す。ただし project.json を保存した後は
+        変えない(保存した音符はすでに補正した、またはしない時刻になっている)"""
         try:
             sn, _ = start.read_start(self.path(name, 'start.mid'))
             est = start.estimate_lag(sn, model_notes)
         except Exception as e:
             traceback.print_exc()
             est = dict(lag=None, error=f'{type(e).__name__}: {e}')
-        info = dict(self.read_meta(name).get('start') or {}, estimate=est, applied_lag=None)
+        info = dict(self.read_meta(name).get('start') or {}, estimate=est)
+        if not os.path.exists(self.path(name, 'project.json')):
+            info['applied_lag'] = None
+        info.setdefault('applied_lag', None)
         self.update_meta(name, 'start', info)
         return info
 

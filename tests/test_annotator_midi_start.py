@@ -196,3 +196,78 @@ def test_ずれの推定_負のずれと外れた音():
     assert abs(est['lag'] + 0.08) < 0.003
     assert est['n_matched'] >= 55
     assert start.estimate_lag(s, np.zeros((0, 4)))['lag'] is None
+
+
+# ---- 採譜し直したときの引き継ぎ(T66)
+
+def retranscribe(setup, name, model, **body):
+    """新しい採譜の結果を model(音符の配列)にして採譜し直し、読み直した中身を返す"""
+    srv, store = setup['srv'], setup['store']
+    store.transcriber, store.main = FakeTranscriber(model, setup['pedal']), FakeMain(model, setup['pedal'])
+    store.transcriber.device = 'fake'
+    store.transcriber.to = lambda device: None
+    mt = srv.json('GET', f'/api/projects/{name}')[1]['saved_mtime']
+    st, r = srv.json('POST', f'/api/projects/{name}/retranscribe', dict(dict(device='cpu', base_mtime=mt), **body))
+    assert st == 200, r
+    wait_ready(srv, name)
+    return srv.json('GET', f'/api/projects/{name}')[1]
+
+
+def save_edited(setup):
+    """出発点の音を1つ消し、1つ動かし、候補(MIDI から抜いた m10)を受け入れ、1音足して保存する"""
+    srv = setup['srv']
+    name = open_project(srv, setup['wav'], setup['mid'])
+    srv.json('POST', f'/api/projects/{name}/start_lag', dict(apply=True))
+    s = srv.json('GET', f'/api/projects/{name}')[1]['start']
+    ns = s['notes']
+    notes = [dict(ns[1], on=ns[1]['on'] + 0.02, edited=True)] + ns[2:] + [
+        dict(s['candidates'][0], src='cand', edited=True),
+        dict(id='u1', on=2.0, off=2.2, pitch=100, vel=50, src='user', edited=True)]
+    st, r = srv.json('POST', f'/api/projects/{name}/save', dict(
+        notes=notes, candidates=[], deleted=[ns[0]], pedal=s['pedal'], base_mtime=None,
+        judgments={'extra:i5': dict(status='ok', kind='extra'), 'extra:m10': dict(status='ok', kind='extra')}))
+    assert st == 200, r
+    return name, s, notes, r['edits']
+
+
+def test_採譜し直しても出発点の音と補正と修正が残る(setup):
+    name, s, notes, before = save_edited(setup)
+    new = np.vstack([[[0.05, 0.2, 35, 60]], setup['model'], [[5.0, 5.2, 36, 70]]])   # 行番号が1つずれ、2音増えた結果
+    d = retranscribe(setup, name, new, keep=True)
+    assert d['meta']['start']['applied_lag'] == s['applied_lag'] > 0   # 保存した音符は補正した時刻のまま
+    got = {n['id']: n for n in d['saved']['notes']}
+    want = {n['id']: n for n in notes}
+    want['m11'] = want.pop('m10')   # 受け入れた候補は、新しい結果の行番号に付け直す
+    assert set(got) == set(want)
+    for i, n in want.items():
+        assert [got[i][k] for k in ('on', 'off', 'pitch', 'vel')] == [n[k] for k in ('on', 'off', 'pitch', 'vel')]
+    assert [n['id'] for n in d['saved']['deleted']] == ['i0']
+    assert [c['id'] for c in d['saved']['candidates']] == ['m0', 'm61']   # 新しく見つかった音は、音符にせず候補に出す
+    assert np.allclose(d['saved']['pedal'], s['pedal'])
+    assert set(d['saved']['judgments']) == {'extra:i5', 'extra:m11'}
+    e = d['meta']['edits']
+    assert {k: e[k] for k in ('base', 'deleted', 'moved', 'added', 'accepted_candidates', 'rejected_candidates')} == \
+        {k: before[k] for k in ('base', 'deleted', 'moved', 'added', 'accepted_candidates', 'rejected_candidates')}
+
+
+def test_修正を捨てて採譜し直すと出発点のMIDIに戻る(setup):
+    name, s, _, _ = save_edited(setup)
+    d = retranscribe(setup, name, setup['model'], keep=False)
+    assert [n['id'] for n in d['saved']['notes']] == [n['id'] for n in s['notes']]
+    assert np.allclose([n['on'] for n in d['saved']['notes']], [n['on'] for n in s['notes']])
+    assert [c['id'] for c in d['saved']['candidates']] == ['m10'] and d['saved']['judgments'] == {}
+    assert d['meta']['start']['applied_lag'] == s['applied_lag']
+
+
+def test_採譜し直す前の件数は出発点と比べ_消した候補は戻らない(setup):
+    srv = setup['srv']
+    name, s, _, _ = save_edited(setup)
+    e = srv.json('GET', f'/api/projects/{name}/retranscribe')[1]['edits']
+    assert (e['user'], e['modified'], e['accepted'], e['deleted'], e['rejected'], e['pedal_edited']) == (1, 1, 1, 1, 0, False)
+    # 候補を却下して保存 -> 採譜し直しても候補に出ない
+    mt = srv.json('GET', f'/api/projects/{name}')[1]['saved_mtime']
+    st, r = srv.json('POST', f'/api/projects/{name}/save', dict(notes=s['notes'], candidates=[], deleted=[],
+                                                                pedal=s['pedal'], base_mtime=mt))
+    assert st == 200 and r['edits']['rejected_candidates'] == 1
+    d = retranscribe(setup, name, setup['model'], keep=True)
+    assert d['saved']['candidates'] == [] and len(d['saved']['notes']) == len(s['notes'])

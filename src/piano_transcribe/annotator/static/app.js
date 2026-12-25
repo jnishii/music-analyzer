@@ -2195,9 +2195,13 @@ async function retranscribeProject() {
       .filter(([, v]) => v).map(([k, v]) => `${k} ${v}`);
     if (e.pedal_edited) parts.push('ペダルの修正');
     const c = await askChoice('保存してある修正があります', parts.join('、') +
-      '\n\n修正を残す: 人が足した・修正した音はそのまま残し、モデルの出力のままの音だけを新しい結果に入れ替えます。' +
-      '削除・却下した音は、新しい結果の同じ音高・近い時刻(±50ms)の音も消します。\n' +
-      '修正を捨てる: 新しい結果だけにします。\nどちらでも、前の結果は model.npz.bak と project.json.bak に残ります。',
+      (info.start
+        ? '\n\n修正を残す: 出発点の MIDI の音と修正はそのまま残し、候補だけを新しい結果に入れ替えます。\n' +
+          '修正を捨てる: 出発点の MIDI の音に戻します。\n'
+        : '\n\n修正を残す: 人が足した・修正した音はそのまま残し、モデルの出力のままの音だけを新しい結果に入れ替えます。' +
+          '削除・却下した音は、新しい結果の同じ音高・近い時刻(±50ms)の音も消します。\n' +
+          '修正を捨てる: 新しい結果だけにします。\n') +
+      'どちらでも、前の結果は model.npz.bak と project.json.bak に残ります。',
       [['keep', '修正を残す', true], ['discard', '修正を捨てる'], ['cancel', 'やめる']]);
     if (c === 'cancel') return;
     keep = c === 'keep';

@@ -40,6 +40,12 @@ id の付け直し(新しいモデルの音の id とぶつからないように
   - diffs(保存したときの違いの一覧)は古くなるので捨てる(次の照合で出し直す)
 
 ペダル: 保存したペダルがモデルの出力のままなら新しい結果に、人が変えていればそのまま残す。
+
+出発点の MIDI があるプロジェクト(start.py)では、音符のもと(i<番号>)は MIDI で、採譜し直しても変わらない。
+変わるのは候補(MIDI にないモデルの音 m<行>・見落としの候補 c<行>)だけなので、merge_start を使う
+  - 音符・削除・ペダル・ほかの判定はそのまま残す。モデルの音を音符に足すことはしない(新しく見つかった音は候補に出す)
+  - 受け入れた候補は、同じ音高・近い発音の新しい候補の id に付け直す。なければ u<番号>(人が残した音)にする
+  - 却下した候補・消した音・人が足した音に当たる新しい候補は出さない
 """
 import numpy as np
 
@@ -132,6 +138,106 @@ def summarize(saved, old_model):
 def _same_pedal(a, b):
     a, b = _arr(a, 2), _arr(b, 2)
     return a.shape == b.shape and (not len(a) or float(np.max(np.abs(a - b))) <= PEDAL_TOL)
+
+
+def summarize_start(saved, base_notes, base_pedal, offered):
+    """summarize の、出発点の MIDI があるときの版。base_notes・base_pedal は出発点(ずれの補正の後)、
+    offered は示した候補 [(id, 行)](start.candidates)"""
+    # モデルの出力の代わりに出発点と比べる。i<番号> を m<番号> と読み替えれば規則は同じ。示した候補は c<番号> にする
+    to = {i: f'c{k}' for k, (i, _) in enumerate(offered)}
+
+    def rename(i):
+        k = _index(i, 'i')
+        return f'm{k}' if k is not None else to.get(i, 'u:' + str(i))
+    if saved:
+        one = lambda n: dict(n, id=rename(n['id'])) if isinstance(n, dict) and 'id' in n else n
+        oc = saved.get('onset_checks')
+        oc = {rename(k): v for k, v in oc.items()} if isinstance(oc, dict) else [one(c) for c in oc or []]
+        saved = dict(saved, onset_checks=oc, **{k: [one(n) for n in saved.get(k) or []]
+                                               for k in ('notes', 'candidates', 'deleted')})
+    return summarize(saved, dict(notes=base_notes, cand=[r for _, r in offered], pedal=base_pedal))
+
+
+def fresh_start(base_notes, base_pedal, offered):
+    """修正を捨てたときの project.json の中身(出発点の MIDI のまま)"""
+    res = fresh(dict(notes=[], cand=[], pedal=base_pedal))
+    res.update(notes=[model_note(r, i, 'i', 'start') for i, r in enumerate(_arr(base_notes))],
+               candidates=[dict(model_note(r, 0, src='cand'), id=i) for i, r in offered])
+    return res
+
+
+def merge_start(saved, old_offered, new_offered):
+    """merge の、出発点の MIDI があるときの版。old_offered・new_offered: 前と新しい候補 [(id, 行)](start.candidates)。
+    戻り値は merge と同じ形。規則はこのファイルの先頭を参照"""
+    saved = dict(saved)
+    old = dict(old_offered)
+    pool = _Pool(_arr([r for _, r in new_offered]))
+    notes, deleted = saved.get('notes', []), saved.get('deleted', [])
+    count = dict(base='start', kept=len(notes), kept_accepted=0, renamed=0, rejected_carried=0)
+    next_u = 1 + max([_index(n['id'], 'u') or 0 for n in notes] + [0])
+    idmap = {}
+
+    def take(n):
+        """n(元の候補の位置、なければ今の位置)に当たる新しい候補の id"""
+        at = [(int(old[n['id']][2]), float(old[n['id']][0]))] if n['id'] in old else []
+        for p, t in at + [(int(n['pitch']), float(n['on']))]:
+            j = pool.take(p, t)
+            if j is not None:
+                return new_offered[j][0]
+        return None
+
+    def carry(n, keep):
+        nonlocal next_u
+        if n['id'][:1] not in 'mc':
+            if n['id'][:1] != 'i':   # 人が足した音: 同じ音を候補に出さない
+                take(n)
+            idmap[n['id']] = n['id']
+            return n
+        new = take(n)
+        if keep:
+            count['kept_accepted'] += 1
+            if new is None:
+                new, next_u = f'u{next_u}', next_u + 1
+        if new is None:
+            return None
+        idmap[n['id']] = new
+        if new == n['id']:
+            return n
+        count['renamed'] += 1
+        return dict(n, id=new, prev_id=n['id'], src='user' if new[0] == 'u' else 'cand')
+
+    # 候補から来た音を先に対応させる(近くの人が足した音に取られないように)。並びは元のまま
+    order = sorted(range(len(notes)), key=lambda k: notes[k]['id'][:1] not in 'mc')
+    done = {k: carry(notes[k], True) for k in order}
+    out_notes = [done[k] for k in range(len(notes))]
+    out_deleted = [d for d in (carry(d, False) for d in deleted) if d is not None]
+    seen = {n['id'] for k in ('notes', 'candidates', 'deleted') for n in saved.get(k, [])}
+    for i, r in old_offered:
+        if i not in seen and pool.take(int(r[2]), float(r[0])) is not None:
+            count['rejected_carried'] += 1
+    for c in saved.get('candidates', []):   # 未確認の候補に付いた判定も、id を付け直す
+        r = old.get(c['id'], (c['on'], 0, c['pitch']))
+        j = pool.find(int(r[2]), float(r[0]))
+        if j is not None:
+            idmap.setdefault(c['id'], new_offered[j][0])
+    judgments = {}
+    for key, v in (saved.get('judgments') or {}).items():
+        if key.startswith('extra:'):
+            nid = idmap.get(key[len('extra:'):])
+            if nid is None:
+                continue
+            key = 'extra:' + nid
+        judgments[key] = v
+    res = {k: v for k, v in saved.items() if k not in ('diffs', 'saved_at')}
+    oc = saved.get('onset_checks')
+    if isinstance(oc, dict):
+        res['onset_checks'] = {idmap[k]: v for k, v in oc.items() if k in idmap}
+    elif oc:
+        res['onset_checks'] = [dict(c, id=idmap[c['id']]) for c in oc if isinstance(c, dict) and c.get('id') in idmap]
+    candidates = [dict(model_note(r, 0, src='cand'), id=i) for k, (i, r) in enumerate(new_offered) if k not in pool.used]
+    res.update(notes=out_notes, candidates=candidates, deleted=out_deleted, judgments=judgments)
+    count.update(notes=len(out_notes), candidates=len(candidates))
+    return res, count
 
 
 def fresh(new_model):
