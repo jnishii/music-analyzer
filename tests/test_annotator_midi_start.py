@@ -29,6 +29,15 @@ def model_notes(n=60, seed=0):
     return np.stack([on, on + 0.25, p, rng.integers(30, 100, n)], axis=1).astype(float)
 
 
+class FakeMain:
+    """Transkun の代わり"""
+    def __init__(self, notes, pedal):
+        self.notes, self.pedal = notes, pedal
+
+    def transcribe(self, x, sr, progress=None):
+        return self.notes, self.pedal
+
+
 class FakeTranscriber:
     def __init__(self, notes, pedal):
         self.notes, self.pedal = notes, pedal
@@ -65,7 +74,7 @@ def setup(tmp_path, monkeypatch):
     mid = str(src / 'take.mid')
     midi.write_midi(mid, mid_notes.tolist(), (pedal + LAG).tolist())
     store = server.Store(str(tmp_path / 'projects'))
-    store.transcriber = FakeTranscriber(mn, pedal)
+    store.transcriber, store.main = FakeTranscriber(mn, pedal), FakeMain(mn, pedal)
     httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.make_handler(store, extra_hosts=('127.0.0.1',)))
     serve_in_thread(httpd)
     yield dict(srv=Server(httpd, store.root), store=store, wav=wav, mid=mid, model=mn, pedal=pedal)

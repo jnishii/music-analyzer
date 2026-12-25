@@ -222,7 +222,7 @@ footer { padding: 5px 12px; border-top: 1px solid var(--border); color: var(--te
   background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 20px 24px; width: 480px;
 }
 #retx-title { font-weight: 600; margin-bottom: 10px; }
-#retx .retx-grid { display: grid; grid-template-columns: auto 90px 1fr; gap: 6px 10px; align-items: center; }
+#retx .retx-grid { display: grid; grid-template-columns: auto 120px 1fr; gap: 6px 10px; align-items: center; }
 #retx .retx-grid input, #retx .retx-grid select { width: 100%; }
 #retx .hint { color: var(--text-2); font-size: 11px; }
 #retx-detail { color: var(--text-2); font-size: 12px; margin: 10px 0 14px; white-space: pre-wrap; }

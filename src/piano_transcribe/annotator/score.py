@@ -9,7 +9,9 @@
              足す音の発音時刻・ベロシティ(方法 A)・離鍵を提案する。手がかりの強さを信頼度とする
   余分       再検出(同じ音高の直前の音が 30ms 以内に終わっている)/ 倍音(1〜2 オクターブ・12度下の音が ±50ms)/
              その他 に分ける。信頼度は、その位置の発音の出力の山(peak)の段ごとの検証での正しさ。peak ≥ 0.9 は本物の可能性が
-             高いので提案しない。それ以外は削除を提案する(直前の同じ音が 30ms 以内に終わっていれば、その音とつなぐ提案)
+             高いので提案しない。それ以外は削除を提案する(直前の同じ音が 30ms 以内に終わっていれば、その音とつなぐ提案)。
+             音符が Transkun のもの(T64)なら、余分な音の多くは実際に弾いた音なので、再検出の形か、Kong が検出していない音だけに
+             提案する(信頼度は種類ごと)
   弾き間違い 楽譜の音高と弾いた音高のどちらに発音の手がかりが強いかを比べ、楽譜の音高への変更を提案する
   リズム     提案なし(演奏の表現として扱う)
 """
@@ -19,7 +21,7 @@ from alignment import align, notation
 from alignment.notation import STRIP_OPTIONS, STRIP_RATIO, render_strip  # noqa: F401(server.py が score.render_strip を使う)
 from music_io import musicxml, roles
 
-from .. import refine
+from .. import combine, refine
 
 # 余分な音を消すのが正しかった割合を、その音の位置の発音の出力の山(peak: ±30ms の reg_onset_output の最大)の段ごとに
 # (PEDB の TEST 77演奏・2,728 音、scripts/transcribe/eval_extra_removal.py、docs/transcription/extra_removal_evaluation.md)。
@@ -30,6 +32,12 @@ KEEP_PEAK = 0.9
 # scripts/transcribe/eval_missing_recovery.py、docs/transcription/missing_recovery_evaluation.md の e ≥ τ の表から段ごとに求めた)。
 # 抜けの候補の半分は奏者が弾いていない音(主に和音の内声)で、手がかりのない候補(e < 0.02)は足して正しいのが約 3 割
 ADD_BY_EVIDENCE = [(0.02, 0.30), (0.05, 0.59), (0.1, 0.68), (float('inf'), 0.745)]   # (e の上限, 足すのが正しかった割合)
+# 音符が Transkun のときの値(PEDB の TEST 77演奏、scripts/transcribe/eval_score_autofix.py --base transkun、
+# docs/transcription/transkun_evaluation.md)。規則と段の区切りは DEV で決めた
+TRANSKUN_DELETE = {'redetect': 0.96, 'harmonic': 0.88, 'other': 0.56}   # 消すのが正しかった割合
+TRANSKUN_KEEP_REAL = 0.89   # 両方のモデルが検出した、楽譜にない音(再検出の形を除く)が本物だった割合
+TRANSKUN_ADD = [(0.02, 0.16), (0.3, 0.35), (float('inf'), 0.61)]        # (e の上限, 足すのが正しかった割合)
+TRANSKUN_ADD_FROM = 0.3     # 手がかりがこれ以上なら「足す」を先に勧める
 DELETE_LABEL = {'redetect': '再検出(1つの音が割れた)', 'harmonic': '倍音', 'other': 'その他'}
 WEAK = 0.02   # これ未満は録音に発音の手がかりがない(refine.py と同じ)
 
@@ -47,6 +55,8 @@ def analyze(xml_path, notes, out):
     nid = lambda row: notes[int(order[row])]['id']
     tpqn, score, dups = musicxml.load_musicxml(xml_path)
     rows, miss = align.align(tpqn, score, dups, arr)
+    transkun = 'kong_notes' in out   # 音符は Transkun、手がかりは Kong(server._transcribe)
+    both = combine.supported(sk, out['kong_notes']) if transkun else None
     diffs, place, orig_kind, measures, tpqn, tm = notation.compare(xml_path, rows, miss)
     beat_to_time = lambda b: float(np.interp(b, tm.b, tm.t)) if len(tm.b) > 1 else 0.0
     chord_roles = roles.score_roles(score)   # 楽譜の同じ時刻の音の中での位置(和音の内声かを見る)
@@ -63,7 +73,7 @@ def analyze(xml_path, notes, out):
             nxt = sk[(sk[:, 2] == p) & (sk[:, 0] > t + 0.03), 0]
             off = refine.find_offset(out, p, t, float(nxt.min()) if len(nxt) else None) if strong else t + 0.25
             vel = refine.velocity_at(out, p, t)   # 手がかりがなくても予測時刻で読む(方法 A。固定値より相関が高い。T24)
-            conf = next(c for lim, c in ADD_BY_EVIDENCE if e < lim)
+            conf = next(c for lim, c in (TRANSKUN_ADD if transkun else ADD_BY_EVIDENCE) if e < lim)
             # 文脈(T24: 弾かれていない側に効く手がかり)。和音の内声は奏者が省きやすく、同じ音高の音が鳴っている途中は
             # 打ち直しが録音に出にくい
             inner = chord_roles.get(d['ids'][0], {}).get('role') == 'inner'
@@ -74,8 +84,8 @@ def analyze(xml_path, notes, out):
                                + f'(この段で足すのが正しかった割合 {conf:.0%})'
                                + (f'。{"・".join(ctx)}(弾かれていないことが多い)' if ctx else ''),
                         context=dict(inner=inner, sounding=sounding),
-                        # 手がかりのない候補は足して正しいのが約 3 割なので、画面では「演奏どおり」を先に勧める
-                        recommend='add' if strong else 'performance',
+                        # 足して正しいのが半分に届かない段では、画面で「演奏どおり」を先に勧める
+                        recommend='add' if e >= (TRANSKUN_ADD_FROM if transkun else WEAK) else 'performance',
                         suggestion=dict(action='add', label='楽譜の音を足す',
                                         note=dict(on=t, off=float(off), pitch=p, vel=int(round(vel or 40)),
                                                   weak=not strong)))
@@ -87,13 +97,18 @@ def analyze(xml_path, notes, out):
             cat = 'redetect' if len(prev) else ('harmonic' if harm else 'other')
             peak = float(refine.find_onset(out, int(pch), float(on), 0.03)[1])
             item.update(key='extra:' + nid(j), time=float(on), note_id=nid(j))
-            if peak >= KEEP_PEAK:   # 録音にはっきり発音がある: 本物の可能性が高い(楽譜にない音を弾いた等)
+            if transkun and both[j] and cat != 'redetect':
+                item.update(confidence=None, suggestion=None,
+                            reason=f'{DELETE_LABEL[cat]}。ただし2つのモデルが検出していて、本物の可能性が高い'
+                                   f'(検証で {TRANSKUN_KEEP_REAL:.0%} が本物。提案なし)')
+            elif not transkun and peak >= KEEP_PEAK:   # 録音にはっきり発音がある: 本物の可能性が高い(楽譜にない音を弾いた等)
                 item.update(confidence=None, suggestion=None,
                             reason=f'{DELETE_LABEL[cat]}。ただし発音の出力の山 {peak:.2f} で、本物の可能性が高い'
                                    f'(検証で 93% が本物。提案なし)')
             else:
-                conf = next(c for lim, c in DELETE_BY_PEAK if peak < lim)
+                conf = TRANSKUN_DELETE[cat] if transkun else next(c for lim, c in DELETE_BY_PEAK if peak < lim)
                 item.update(confidence=conf, reason=f'{DELETE_LABEL[cat]}。発音の出力の山 {peak:.2f}'
+                                                    + ('、Kong は検出していない' if transkun and not both[j] else '') +
                                                     f'(この段で消すのが正しかった割合 {conf:.0%})',
                             suggestion=dict(action='delete', label='この音を消す'))
                 # 1つの音が割れたもの(直前の同じ音が 30ms 以内に終わる): 消すより前の音とつなぐほうがよい

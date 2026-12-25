@@ -2076,11 +2076,9 @@ score = [
 transcribe = [
     { name = "audioread" },
     { name = "piano-transcription-inference" },
+    { name = "soxr" },
     { name = "torch", version = "2.14.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-]
-transkun = [
-    { name = "soxr" },
     { name = "transkun" },
 ]
 
@@ -2094,12 +2092,12 @@ requires-dist = [
     { name = "pandas", marker = "extra == 'analysis'" },
     { name = "piano-transcription-inference", marker = "extra == 'transcribe'" },
     { name = "pytest", marker = "extra == 'dev'" },
-    { name = "soxr", marker = "extra == 'transkun'" },
+    { name = "soxr", marker = "extra == 'transcribe'" },
     { name = "torch", marker = "extra == 'transcribe'" },
-    { name = "transkun", marker = "extra == 'transkun'", specifier = ">=2.0.1" },
+    { name = "transkun", marker = "extra == 'transcribe'", specifier = ">=2.0.1" },
     { name = "verovio", marker = "extra == 'score'" },
 ]
-provides-extras = ["transcribe", "analysis", "score", "dev", "transkun"]
+provides-extras = ["transcribe", "analysis", "score", "dev"]
 
 [[package]]
 name = "music21"

@@ -1,7 +1,9 @@
 """採譜の確認・修正用の GUI(ブラウザで開く)のサーバー
 
-流れ: 録音(WAV)を読み込む -> 採譜モデルで MIDI を作る -> 録音と MIDI を再生して確かめる ->
+流れ: 録音(WAV)を読み込む -> 採譜モデル(Transkun)で MIDI を作る -> 録音と MIDI を再生して確かめる ->
       ピアノロールで間違いを直す -> 直した音を録音に合わせて詰め直す(refine.py) -> MIDI に保存
+音符とペダルは Transkun、録音の手がかり(再調整・見落としの候補・提案の根拠)は Kong のフレームごとの出力を使う
+(combine.py で Transkun の時刻とベロシティの尺度に換算)。以前の Kong だけのプロジェクトもそのまま開ける。
 楽譜(MusicXML)を指定すると、楽譜と照合して違いと補正の提案を出し(score.py)、元の楽譜と
 MIDI から書き起こした楽譜を並べて表示する。違いごとの判定は project.json に残る。
 楽譜の機能には music21 と verovio が必要(なければ楽譜なしで動く)。
@@ -12,7 +14,7 @@ MIDI から書き起こした楽譜を並べて表示する。違いごとの判
 作業の単位は「プロジェクト」(<projects>/<名前>/)。中身:
   audio.wav     録音の複製(WAV 以外は ffmpeg で PCM 24bit の WAV に変換したもの)
   source.json   元の録音の記録(元のパス・大きさ・更新時刻・SHA-1・変換したか。同じ録音の判定に使う)
-  model.npz     採譜モデルの結果(音符・ペダル・見落としの候補・フレームごとの出力)。採譜し直すと前のものは model.npz.bak
+  model.npz     採譜モデルの結果(音符・ペダル・見落としの候補・フレームごとの出力。Transkun が基本なら base・Kong の音符・換算も)。採譜し直すと前のものは model.npz.bak
   score.xml     楽譜(MusicXML の複製。指定したときだけ)
   start.mid     出発点の MIDI の複製(作るときに MIDI を指定したときだけ。start.py)。画面の最初の音符・ペダルはこれ
   project.json  修正後の音符・ペダル・削除した音・違いごとの判定・発音時刻の確認(onset_checks、onset_eval.py)・保存時刻
@@ -50,13 +52,20 @@ import numpy as np
 
 from alignment import notation
 from music_io import audio, files, midi, webutil
-from piano_transcribe import onset_check, onset_eval, refine
+from piano_transcribe import combine, onset_check, onset_eval, refine
 from piano_transcribe.annotator import analysis, edits, start, view
 
 STATIC = os.path.abspath(os.path.join(os.path.dirname(__file__), 'static'))
 SCORE_EXTS = ('.xml', '.musicxml', '.mxl')
 MIDI_EXTS = ('.mid', '.midi')
-CAND_THRESHOLD = 0.1  # 見落としの候補を取り出す発音のしきい値(モデルの既定は 0.3)
+CAND_THRESHOLD = 0.1  # 見落としの候補を Kong の出力から取り出す発音のしきい値(モデルの既定は 0.3)
+MODELS = ('transkun', 'kong')   # 音符とペダルに使う採譜モデル(先頭が既定)
+NOT_OUTPUT = ('notes', 'pedal', 'cand', 'duration', 'base')  # model.npz のうち、録音の手がかりとして使わないもの
+
+
+def base_model(z):
+    """model.npz の音符のもとのモデル。記録がなければ Kong(T64 より前のプロジェクト)"""
+    return str(z['base']) if 'base' in z.files else 'kong'
 
 
 def safe_name(s):
@@ -79,7 +88,8 @@ class Store:
         os.makedirs(self.root, exist_ok=True)
         self.jobs = {}
         self.lock = threading.Lock()
-        self.transcriber = None
+        self.transcriber = None  # Kong(フレームごとの出力)
+        self.main = None  # Transkun(音符とペダル)
         self.outputs = {}  # 名前 -> フレームごとの出力(最近使った2つ)
         self.audios = {}  # 名前 -> (録音の標本, 標本化周波数)(最近使った2つ。発音時刻の確認用)
         self.render_thread = RENDER_THREAD
@@ -276,12 +286,14 @@ class Store:
         return name
 
     def _transcribe(self, name, onset_threshold=None, cand_threshold=CAND_THRESHOLD, device=None,
-                    reuse_output=False, merge=None):
+                    reuse_output=False, merge=None, model=MODELS[0]):
         """採譜して model.npz を書く(裏のスレッドで動く。進み具合は self.jobs[name])。
         採譜し直すとき(T08):
           onset_threshold  発音のしきい値(None ならモデルの既定 0.3 のまま)。cand_threshold は見落としの候補の
           device           採譜モデルのデバイス(None なら今のまま)
-          reuse_output     採譜モデルを走らせず、model.npz のフレームごとの出力から、しきい値だけ変えて決め直す
+          reuse_output     Kong を走らせず、model.npz のフレームごとの出力から、しきい値だけ変えて決め直す
+          model            音符とペダルに使うモデル。transkun なら、Kong の出力は手がかりだけに使い、onset_threshold は使わない。
+                           reuse_output で、前も Transkun なら音符は model.npz のまま、前が Kong なら Transkun だけ走らせる
           merge            新しい結果 dict(notes, cand, pedal) を受け、model.npz を書いたあとに呼ぶ関数を返す関数。
                            model.npz を書く前に呼ぶので、そこで失敗すれば何も書き換わらない
         model.npz がすでにあれば model.npz.bak に残してから置き換える。meta.json の前の "transcription" は
@@ -298,41 +310,56 @@ class Store:
             try:
                 from piano_transcribe import kong
                 npz = self.path(name, 'model.npz')
-                x, sr = audio.load_wav(self.path(name, 'audio.wav'))
+                stereo, sr = audio.load_wav(self.path(name, 'audio.wav'), mono=False)
+                x = stereo.mean(1)
+                extra = {}
                 prev = self.read_meta(name).get('transcription')
                 t0 = time.time()
                 if reuse_output:
                     job.update(state='running', message='モデルの出力から決め直し中', started=time.time())
                     z = np.load(npz)
                     out = {k: z[k].astype(np.float32) for k in kong.OUTPUT_KEYS if k in z.files}
-                    notes, _ = kong.events_from_output(out, onset_threshold=onset_threshold or 0.3)
-                    pedal = z['pedal']   # ペダルは発音のしきい値に関係しない
+                    notes, pedal = kong.events_from_output(out, onset_threshold=onset_threshold or 0.3)
+                    if base_model(z) == 'kong':
+                        pedal = z['pedal']   # ペダルは発音のしきい値に関係しない
+                    main = (z['notes'], z['pedal']) if model == base_model(z) == 'transkun' else None
                 else:
+                    main = None
                     if self.transcriber is None:
-                        job.update(state='loading', message='採譜モデルを読み込み中')
+                        job.update(state='loading', message='採譜モデル(Kong)を読み込み中')
                         with contextlib.redirect_stdout(Progress()):
                             self.transcriber = kong.Transcriber(device=device)
                     elif device and getattr(self.transcriber, 'device', device) != device:
                         self.transcriber.to(device)
-                    job.update(state='running', message='採譜中', started=time.time())
+                    job.update(state='running', message='採譜中' if model == 'kong' else '採譜中(1/2 Kong: 録音の手がかり)',
+                               started=time.time())
                     with contextlib.redirect_stdout(Progress()):
                         notes, pedal, out = self.transcriber.transcribe(x, sr, keep_output=True)
-                    if onset_threshold not in (None, 0.3):   # 既定のしきい値ならモデルの結果のまま
+                    if model == 'kong' and onset_threshold not in (None, 0.3):   # 既定のしきい値ならモデルの結果のまま
                         notes, _ = kong.events_from_output(out, onset_threshold=onset_threshold)
                 cand, _ = kong.events_from_output(out, onset_threshold=cand_threshold)
+                if model == 'transkun':
+                    if reuse_output:   # 換算と一致の判定には、既定のしきい値の Kong の音符を使う
+                        notes, _ = kong.events_from_output(out)
+                    kong_notes = notes
+                    notes, pedal = main or self._transcribe_main(job, stereo, sr)
+                    conv = combine.fit(notes, kong_notes)
+                    cand = combine.to_base(cand, conv)
+                    extra = dict(conv, base='transkun', kong_notes=combine.to_base(kong_notes, conv))
                 cand = _new_candidates(cand, notes)
                 after = merge(dict(notes=notes, cand=cand, pedal=pedal)) if merge else None
                 files.backup(npz)
                 with files.writing(npz, overwrite=True) as tmp, open(tmp, 'wb') as f:  # annotator 自身のファイル
                     np.savez_compressed(f, notes=notes, pedal=pedal, cand=cand, duration=len(x) / sr,
-                                        **{k: v.astype(np.float16) for k, v in out.items()})
+                                        **extra, **{k: v.astype(np.float16) for k, v in out.items()})
                 self.outputs.pop(name, None)
                 if reuse_output:
                     info = dict(prev or {}, at=time.strftime('%Y-%m-%d %H:%M:%S'),
                                 elapsed_seconds=round(time.time() - t0, 2))
                 else:
                     info = _transcription_info(self.transcriber, len(x) / sr, time.time() - t0)
-                info.update(cand_threshold=cand_threshold, model_threshold=onset_threshold or 0.3,
+                info.update(cand_threshold=cand_threshold, model=model, transkun=_transkun_version() if model == 'transkun' else None,
+                            model_threshold=None if model == 'transkun' else onset_threshold or 0.3,
                             reused_output=bool(reuse_output), notes=len(notes), candidates=len(cand))
                 if after:
                     info['retranscribe'] = after()
@@ -348,6 +375,15 @@ class Store:
                 traceback.print_exc()
                 job.update(state='error', message=f'{type(e).__name__}: {e}')
 
+    def _transcribe_main(self, job, x, sr):
+        """Transkun で音符とペダルを求める(x は [標本, チャンネル])。Mac の mps での動作は確かめていないので、cuda がなければ CPU"""
+        from piano_transcribe import kong, transkun
+        if self.main is None:
+            job.update(message='採譜モデル(Transkun)を読み込み中', done=0, total=0)
+            self.main = transkun.Transcriber(device='cuda' if 'cuda' in kong.available_devices() else 'cpu')
+        job.update(state='running', message='採譜中(2/2 Transkun: 音符とペダル)', done=0, total=0)
+        return self.main.transcribe(x, sr, lambda n, total: job.update(done=n, total=total))
+
     def retranscribe_info(self, name):
         """採譜し直す画面の既定値: 今のしきい値・デバイス、使えるデバイス、保存してある修正の件数"""
         from piano_transcribe import kong
@@ -356,14 +392,16 @@ class Store:
         tr = self.read_meta(name).get('transcription') or {}
         pj = self.path(name, 'project.json')
         saved = json.load(open(pj, encoding='utf-8')) if os.path.exists(pj) else None
-        return dict(onset_threshold=tr.get('model_threshold', 0.3), cand_threshold=tr.get('cand_threshold', CAND_THRESHOLD),
+        return dict(model=base_model(z), models=list(MODELS), onset_threshold=tr.get('model_threshold') or 0.3,
+                    cand_threshold=tr.get('cand_threshold', CAND_THRESHOLD),
                     device=(tr.get('device') or '').split(':')[0] or None, devices=kong.available_devices(),
                     has_output=all(k in z.files for k in ('reg_onset_output', 'frame_output', 'velocity_output')),
                     edits=retranscribe.summarize(saved, dict(notes=z['notes'], cand=z['cand'], pedal=z['pedal'])),
                     saved_mtime=os.path.getmtime(pj) if saved is not None else None)
 
     def retranscribe(self, name, body):
-        """採譜し直す(T08)。body: onset_threshold, cand_threshold, device(空なら変えない), keep(修正を残すか),
+        """採譜し直す(T08)。body: model(空なら変えない), onset_threshold(Kong のときだけ), cand_threshold,
+        device(Kong のデバイス。空なら変えない), keep(修正を残すか),
         base_mtime(読み込んだときの project.json の更新時刻。違えば FileExists), overwrite。
         デバイスを変えないときは、採譜モデルを走らせずに model.npz の出力から決め直す(速い)。
         project.json があれば、修正を残す(retranscribe.merge)か捨てる(新しい結果のまま)かして保存し直す
@@ -384,6 +422,9 @@ class Store:
         tr = self.read_meta(name).get('transcription') or {}
         reuse = device is None or device == (tr.get('device') or '').split(':')[0]   # 'mps:0' と 'mps' は同じ
         z = np.load(self.path(name, 'model.npz'))
+        model = body.get('model') or base_model(z)
+        if model not in MODELS:
+            raise ValueError(f'採譜モデルは {"・".join(MODELS)} のどれかです: {model}')
         if reuse and 'reg_onset_output' not in z.files:
             raise ValueError('model.npz にフレームごとの出力がないので、デバイスを選んで採譜し直してください')
         if not reuse:
@@ -415,8 +456,8 @@ class Store:
                                duration=float(z['duration']))
         threading.Thread(target=self._transcribe, args=(name,), daemon=True,
                          kwargs=dict(onset_threshold=onset, cand_threshold=cand, device=device,
-                                     reuse_output=reuse, merge=merge)).start()
-        return dict(name=name, reuse_output=reuse)
+                                     reuse_output=reuse, merge=merge, model=model)).start()
+        return dict(name=name, reuse_output=reuse, model=model)
 
     def estimate_start_lag(self, name, model_notes):
         """出発点の MIDI と録音のずれを推定して meta.json の start.estimate に書く(失敗しても採譜は成功させる)。
@@ -615,7 +656,7 @@ class Store:
         if name not in self.outputs:
             z = np.load(self.path(name, 'model.npz'))
             self.outputs[name] = {k: z[k].astype(np.float32) for k in z.files
-                                  if k not in ('notes', 'pedal', 'cand', 'duration')}
+                                  if k not in NOT_OUTPUT}
             while len(self.outputs) > 2:
                 self.outputs.pop(next(iter(self.outputs)))
         return self.outputs[name]
@@ -632,7 +673,7 @@ class Store:
         z = np.load(self.path(name, 'model.npz'))
         to_notes = lambda a, pre, src: [dict(id=f'{pre}{i}', on=float(r[0]), off=float(r[1]), pitch=int(r[2]),
                                              vel=int(round(r[3])), src=src) for i, r in enumerate(a)]
-        res = dict(name=safe_name(name), duration=float(z['duration']),
+        res = dict(name=safe_name(name), duration=float(z['duration']), base=base_model(z),
                    model_notes=to_notes(z['notes'], 'm', 'model'),
                    candidates=to_notes(z['cand'], 'c', 'cand'),
                    model_pedal=[[float(a), float(b)] for a, b in z['pedal']])
@@ -811,6 +852,14 @@ def _transcription_info(transcriber, seconds, elapsed):
     return info
 
 
+def _transkun_version():
+    from importlib import metadata
+    try:
+        return metadata.version('transkun')
+    except metadata.PackageNotFoundError:
+        return None
+
+
 def _new_candidates(cand, notes, tol=0.05):
     """しきい値を下げて得た音のうち、すでにある音(同じ音高で発音±50ms)でないもの"""
     keep = []
@@ -967,7 +1016,10 @@ def make_handler(store, extra_hosts=()):
                     if sub == 'compare':
                         return self._send(200, store.compare(name, body['notes']))
                     if sub == 'refine':
-                        res = refine.refine_notes(store.output(name), body['notes'], body['ids'])
+                        out = store.output(name)
+                        for n in body['notes']:   # Transkun の音は、離鍵(鍵を離した時刻)を残す
+                            n['keep_dur'] = 'kong_notes' in out and n.get('src') == 'model'
+                        res = refine.refine_notes(out, body['notes'], body['ids'])
                         return self._send(200, res)
                     if sub == 'onset_candidates':
                         x, sr = store.audio(name)

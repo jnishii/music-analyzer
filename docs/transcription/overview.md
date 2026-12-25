@@ -1,6 +1,6 @@
 # annotator(採譜: 録音 -> 演奏 MIDI)の概要
 
-> 最終更新: 2026-12-26(タスク T63 まで。採譜に関係する最後のタスクは T63)。この文書は要約と索引。詳しい仕様・評価・経緯はリンク先が正本で、数字はリンク先からそのまま写す。
+> 最終更新: 2026-12-26(タスク T64 まで。採譜に関係する最後のタスクは T64)。この文書は要約と索引。詳しい仕様・評価・経緯はリンク先が正本で、数字はリンク先からそのまま写す。
 
 ## 1. 概要
 
@@ -25,8 +25,7 @@
 | 機能 | 状態 | タスク | 仕様・説明 |
 |---|---|---|---|
 | 録音からの採譜(Kong。音符・ペダル・見落としの候補・フレームごとの出力を model.npz に保存) | 済 | (初期) | [annotator_spec.md](annotator_spec.md)「採譜」 |
-| 採譜モデル Transkun V2 での採譜(コマンドだけ。annotator はまだ Kong) | 済 | T63 | [transkun_evaluation.md](transkun_evaluation.md) |
-| 採譜の既定を Transkun にする | 予定 | T64 | [plan.md](../development/plan.md) T64 |
+| 音符とペダルは Transkun V2、録音の手がかりは Kong(換算は combine.py)。Kong だけの以前のプロジェクトも開ける | 済 | T63, T64 | [annotator_spec.md](annotator_spec.md)「採譜」、[transkun_evaluation.md](transkun_evaluation.md) |
 | 採譜の高速化(GPU で 10 秒の区間をまとめる(mps は 16 ずつ)。mps では STFT を torch.stft で。既定のデバイスは cuda > mps > cpu) | 済 | T21, T60 | 同「採譜し直す」 |
 | 録音以外の入口: WAV 以外の録音(ffmpeg)、.mxl、同じ録音を SHA-1 で判定(source.json) | 済 | T04, T05 | 同「開く」 |
 | ファイルの選択画面・フォルダから開く(録音と楽譜を自動で選ぶ) | 済 | T06, T19 | 同「開く」 |
@@ -122,7 +121,7 @@ TEST はそれ以外の 35 曲・77 演奏。正解は Disklavier の同時記�
   発音誤差の中央値 8.2ms / 1.9ms / 1.9ms
 - 詳しくは: [kong_evaluation.md](kong_evaluation.md)、[README.md](../../README.md)「採譜の評価」、`scripts/transcribe/report_kong.py`・`eval_transcription.py`
 
-**Transkun V2 との比較**(T63、全 100 演奏。出典: [transkun_evaluation.md](transkun_evaluation.md))。annotator の採譜はまだ Kong(切り替えは T64)
+**Transkun V2 との比較**(T63、全 100 演奏。出典: [transkun_evaluation.md](transkun_evaluation.md))。採譜の既定は Transkun(T64)
 
 | 指標 | Kong | Transkun V2 |
 |---|---|---|
@@ -167,6 +166,8 @@ TEST はそれ以外の 35 曲・77 演奏。正解は Disklavier の同時記�
 
 ### 4.4 楽譜との照合の提案(抜けの拾い直し・余分な音の削除とつなぐ・信頼度の段)
 
+- 音符が Transkun のとき(T64): 余分な音は、再検出の形(96% 正しい)と Kong が検出していない音(倍音 88%、その他 56%)だけに提案する。
+  抜けは手がかり 0.3 以上で 61%、0.02〜0.3 で 35%、それ未満で 16%。出典: [transkun_evaluation.md](transkun_evaluation.md)。以下は Kong の音での方法と値
 - 方法: Kong の出力を楽譜と対応付け(`alignment.align`)、楽譜の音と対応しないものを違いにして、根拠つきの提案を作る。
   提案は自動で当てはめず、人が判定する(正しさが 73〜91% で、黙って直せる水準ではないため)。
   - 抜けた音: 予測時刻(正しく対応した音から作る「拍 -> 時刻」の写像)±100ms の発音の山 e があればそこに、なければ予測時刻に置く
@@ -252,7 +253,8 @@ TEST はそれ以外の 35 曲・77 演奏。正解は Disklavier の同時記�
   ([missing_recovery_evaluation.md](missing_recovery_evaluation.md)「結論」)
 - 提案の確率は奏者・曲で較正がずれる(DEV で弾かれていた割合 62%、TEST で 48%)。判定器は DEV の 899 候補だけで学習した。
   予測時刻から 100ms 以上離れた抜けが 5.6% ある(plan.md T24・T26)
-- 採譜の既定は、Transkun より精度の低い Kong のまま(T64 で替える)
+- 人が足した音の離鍵は Kong の出力から決めるので、ペダル中は「音が止んだ時刻」になり、Transkun の音の離鍵と意味が違う。
+  Transkun は mps で確かめておらず CPU で動かす([transkun_evaluation.md](transkun_evaluation.md))
 - peak の段は採譜モデルとその設定に依存する。モデルを変えたら `eval_extra_removal.py` で測り直す。段の区切りは DEV で決まるが、TEST の分布を見た後に決めた
   ([extra_removal_evaluation.md](extra_removal_evaluation.md)「残した問題」)
 - ベロシティ: 絶対値は録音環境で変わる(補正なしで推定が平均 +15)。和音ごとの旋律 − 伴奏の差の傾きは 0.8 で、効果の大きさが約 0.8 倍に小さく出る。

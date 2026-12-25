@@ -958,7 +958,7 @@ function acceptCandidates(ids) {
 async function refine(ids) {
   if (!ids.length) { status('再調整する音がありません。'); return; }
   status(`${ids.length} 音を再調整中…`);
-  const payload = { ids, notes: S.notes.map((n) => ({ id: n.id, on: n.on, off: n.off, pitch: n.pitch, vel: n.vel,
+  const payload = { ids, notes: S.notes.map((n) => ({ id: n.id, on: n.on, off: n.off, pitch: n.pitch, vel: n.vel, src: n.src,
                                                       fixed_off: !!n.fixed_off, fixed_vel: !!n.fixed_vel })) };
   try {
     const res = await (await api(`/api/projects/${encodeURIComponent(S.name)}/refine`, {
@@ -1242,7 +1242,7 @@ async function openProject(name) {
     S.autoStopped = false; S.autoAt = null; S.midiStale = false; clearTimeout(autosaveTimer);
     clampView(); setDirty(false);
     history.replaceState(null, '', `?p=${encodeURIComponent(d.name)}`);
-    $('proj-name').textContent = `${d.name}(${Math.round(d.duration)} 秒)` + (sv ? ` 保存 ${sv.saved_at}` : '') + startLabel(d.start);
+    $('proj-name').textContent = `${d.name}(${Math.round(d.duration)} 秒、採譜 ${MODEL_NAME[d.base] || d.base})` + (sv ? ` 保存 ${sv.saved_at}` : '') + startLabel(d.start);
     $('proj-name').classList.remove('none');
     document.body.classList.remove('noproj');
     $('btn-open').classList.remove('primary');
@@ -2130,9 +2130,13 @@ function askChoice(title, detail, choices) {
   });
 }
 
-// しきい値とデバイスの画面。決めたら {onset, cand, device}、やめたら null
+const MODEL_NAME = { transkun: 'Transkun', kong: 'Kong' };
+// モデル・しきい値・デバイスの画面。決めたら {model, onset, cand, device}、やめたら null
 function retxDialog(info) {
-  const dlg = $('retx'), dev = $('retx-device');
+  const dlg = $('retx'), dev = $('retx-device'), mod = $('retx-model');
+  mod.innerHTML = '';
+  for (const m of info.models) { const o = document.createElement('option'); o.value = m; o.textContent = MODEL_NAME[m] || m; mod.appendChild(o); }
+  mod.value = info.model;
   $('retx-onset').value = info.onset_threshold;
   $('retx-cand').value = info.cand_threshold;
   dev.innerHTML = '';
@@ -2141,19 +2145,20 @@ function retxDialog(info) {
   for (const d of info.devices) if (d !== info.device) add(d, d);
   dev.value = info.has_output ? '' : (info.devices[0] || '');
   const hint = () => {
+    $('retx-onset').disabled = mod.value === 'transkun';   // 発音のしきい値は Kong の音符にだけ効く
     $('retx-device-hint').textContent = dev.value === ''
-      ? '保存してあるモデルの出力から、しきい値だけ変えて決め直す(数秒)'
+      ? mod.value === 'transkun' && info.model !== 'transkun' ? 'Transkun だけを走らせ、録音の手がかりは保存してある Kong の出力を使う' : '保存してあるモデルの出力から、しきい値だけ変えて決め直す(数秒)'
       : '採譜モデルを走らせ直す(録音の長さに応じて時間がかかる)';
   };
-  dev.onchange = hint; hint();
+  dev.onchange = hint; mod.onchange = hint; hint();
   $('retx-detail').textContent = info.devices.length ? '' : '採譜モデル(torch)がないので、デバイスは変えられません。';
   return new Promise((resolve) => {
     const done = (v) => { dlg.hidden = true; window.removeEventListener('keydown', onKey, true); resolve(v); };
     const ok = () => {
       const onset = +$('retx-onset').value, cand = +$('retx-cand').value;
       if (!(onset > 0 && onset < 1 && cand > 0 && cand < 1)) { $('retx-detail').textContent = 'しきい値は 0 より大きく 1 より小さい値にしてください。'; return; }
-      if (cand >= onset) { $('retx-detail').textContent = '見落としの候補のしきい値は、発音のしきい値より低くしてください。'; return; }
-      done({ onset, cand, device: dev.value || null });
+      if (mod.value === 'kong' && cand >= onset) { $('retx-detail').textContent = '見落としの候補のしきい値は、発音のしきい値より低くしてください。'; return; }
+      done({ model: mod.value, onset, cand, device: dev.value || null });
     };
     const onKey = (e) => {
       e.stopPropagation();   // 画面を開いている間は再生などの操作を受けない
@@ -2164,7 +2169,7 @@ function retxDialog(info) {
     $('retx-cancel').onclick = () => done(null);
     window.addEventListener('keydown', onKey, true);
     dlg.hidden = false;
-    $('retx-onset').focus();
+    mod.focus();
   });
 }
 
@@ -2200,7 +2205,7 @@ async function retranscribeProject() {
   const before = S.notes.length;
   try {
     const res = await sendChecked((o) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ onset_threshold: opt.onset, cand_threshold: opt.cand, device: opt.device, keep,
+      body: JSON.stringify({ model: opt.model, onset_threshold: opt.onset, cand_threshold: opt.cand, device: opt.device, keep,
                              base_mtime: S.savedMtime, overwrite: !!o.overwrite }) }),
     { labels: { overwrite: 'このまま採譜し直す', cancel: 'やめる' }, onCancel: () => status('採譜し直すのをやめました。') });
     if (!res) return;
@@ -2209,7 +2214,7 @@ async function retranscribeProject() {
     const tr = (S.meta || {}).transcription || {};
     if (tr.at && S.name === name) {
       const r = tr.retranscribe || {};
-      status(`採譜し直しました(発音のしきい値 ${tr.model_threshold}、候補 ${tr.cand_threshold}、` +
+      status(`採譜し直しました(${MODEL_NAME[tr.model] || 'Kong'}${tr.model_threshold ? `、発音のしきい値 ${tr.model_threshold}` : ''}、候補 ${tr.cand_threshold}、` +
              `${tr.reused_output ? 'モデルの出力から決め直し' : `${tr.device} で採譜`}、${tr.elapsed_seconds} 秒): ` +
              `${before} 音 → ${S.notes.length} 音(モデルの音 ${tr.notes}、候補 ${tr.candidates})` +
              (r.project && r.keep ? `。残した修正 ${r.kept} 音、引き継いだ削除 ${r.deleted_carried + r.rejected_carried}` : '') +

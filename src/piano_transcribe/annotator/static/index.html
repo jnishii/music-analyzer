@@ -354,13 +354,16 @@
   <div class="box">
     <div id="retx-title">採譜し直す</div>
     <div class="retx-grid">
+      <label for="retx-model">採譜モデル</label>
+      <select id="retx-model"></select>
+      <span class="hint">音符とペダルのもと。Transkun のときも、録音の手がかりには Kong を使う</span>
       <label for="retx-onset">発音のしきい値</label>
       <input id="retx-onset" type="number" min="0.05" max="0.95" step="0.05">
-      <span class="hint">モデルの既定 0.3。下げると弱い音も音符になる</span>
+      <span class="hint">Kong だけ。既定 0.3。下げると弱い音も音符になる</span>
       <label for="retx-cand">見落としの候補のしきい値</label>
       <input id="retx-cand" type="number" min="0.01" max="0.95" step="0.01">
-      <span class="hint">既定 0.1。発音のしきい値より低くする</span>
-      <label for="retx-device">デバイス</label>
+      <span class="hint">既定 0.1。Kong のときは発音のしきい値より低くする</span>
+      <label for="retx-device">Kong のデバイス</label>
       <select id="retx-device"></select>
       <span class="hint" id="retx-device-hint"></span>
     </div>

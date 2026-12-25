@@ -274,3 +274,52 @@ def test_しきい値の範囲(app):
     make_project(store.root)
     st, body = cl.json('POST', '/api/projects/demo/retranscribe', dict(onset_threshold=1.5))
     assert st == 400 and 'しきい値' in body['error']
+
+
+# ---- 音符のもとを Transkun にする(T64)
+
+class FakeMain:
+    """Transkun の代わり"""
+    def __init__(self, notes):
+        self.notes, self.calls = np.array(notes, float), 0
+
+    def transcribe(self, x, sr, progress=None):
+        assert x.ndim == 2   # ステレオのまま渡す
+        self.calls += 1
+        progress(1, 1)
+        return self.notes, np.array([[0.1, 0.5]])
+
+
+def test_Kong_のプロジェクトを_Transkun_で採譜し直す(app):
+    store, cl = app
+    make_project(store.root)
+    store.update_meta('demo', 'transcription', dict(device='mps:0', model_threshold=0.3))
+    assert cl.json('GET', '/api/projects/demo')[1]['base'] == 'kong'
+    info = cl.json('GET', '/api/projects/demo/retranscribe')[1]
+    assert info['model'] == 'kong' and info['models'] == ['transkun', 'kong']
+    store.main = FakeMain([_row(0.197, 64, 0.3), _row(0.597, 60, 0.7)])
+    st, res = cl.json('POST', '/api/projects/demo/retranscribe', dict(model='transkun'))
+    assert st == 200 and res['reuse_output'] and res['model'] == 'transkun'
+    assert cl.wait('demo')['state'] == 'ready'
+    assert store.transcriber is None and store.main.calls == 1   # Kong は保存してある出力を使う
+    d = cl.json('GET', '/api/projects/demo')[1]
+    assert d['base'] == 'transkun' and d['model_pedal'] == [[0.1, 0.5]]
+    assert [n['on'] for n in d['model_notes']] == pytest.approx([0.197, 0.597])
+    out = store.output('demo')
+    assert float(out['time_shift']) == pytest.approx(0.003, abs=0.002)
+    assert out['kong_notes'][0, 0] == pytest.approx(0.197, abs=0.002)   # Transkun の時刻に直してある
+    # 候補(しきい値 0.25 の 60 @0.1)は残り、両方が検出した音は候補に出ない
+    assert [c['pitch'] for c in d['candidates']] == [60]
+    tr = store.read_meta('demo')['transcription']
+    assert tr['model'] == 'transkun' and tr['model_threshold'] is None
+    # 候補のしきい値だけを変えるときは、Transkun も走らせない
+    st, res = cl.json('POST', '/api/projects/demo/retranscribe', dict(cand_threshold=0.28))
+    assert st == 200 and cl.wait('demo')['state'] == 'ready' and store.main.calls == 1
+    d = cl.json('GET', '/api/projects/demo')[1]
+    assert d['candidates'] == [] and len(d['model_notes']) == 2 and d['base'] == 'transkun'
+    # 再調整: Transkun の音は長さを残し、人が足した音は離鍵も決め直す
+    ns = [dict(d['model_notes'][1], on=0.61, off=0.65), dict(id='u1', on=0.21, off=0.25, pitch=64, vel=40, src='user')]
+    r = cl.json('POST', '/api/projects/demo/refine', dict(notes=ns, ids=[n['id'] for n in ns]))[1]
+    assert r['m1']['off'] - r['m1']['on'] == pytest.approx(0.04) and r['m1']['on'] == pytest.approx(0.597, abs=0.003)
+    assert r['u1']['off'] > 0.4
+    assert cl.json('POST', '/api/projects/demo/retranscribe', dict(model='x'))[0] == 400

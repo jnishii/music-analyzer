@@ -26,7 +26,7 @@ Host ヘッダが localhost・IP 以外の要求は 403(DNS リバインディ�
 |---|---|
 | audio.wav | 録音の複製(WAV 以外は ffmpeg で PCM 24bit の WAV に変換したもの) |
 | source.json | 元の録音の記録(元のパス・大きさ・更新時刻・SHA-1・変換したか。同じ録音の判定に使う) |
-| model.npz | 採譜モデルの結果(音符・ペダル・見落としの候補・フレームごとの出力)。採譜し直すと前のものは model.npz.bak |
+| model.npz | 採譜モデルの結果(音符・ペダル・見落としの候補・Kong のフレームごとの出力。Transkun が基本なら base・Kong の音符 kong_notes・換算 time_shift と vel_scale も)。採譜し直すと前のものは model.npz.bak |
 | score.xml | 楽譜(MusicXML の複製。指定したときだけ) |
 | harmony.tsv | (T36 の古い形)帯で直した楽譜分析。T40 から帯は読むだけで新しくは作らない。残っていれば「楽譜ごとの分析に移す」で output/score_analysis/ へ |
 | start.mid | 出発点の MIDI の複製(作るときに MIDI を指定したときだけ)。画面の最初の音符・ペダルはこれ |
@@ -102,9 +102,13 @@ MIDI を直すとき)。モデルは裏で実行し(再調整・見落としの�
 
 ## 採譜
 
-`piano_transcribe/kong.py`(Kong らの高解像度ピアノ採譜モデル)。`transcribe_to_midi.py --method kong` と同じモデル。
-発音のしきい値はモデルの既定 0.3、見落としの候補は 0.1(`CAND_THRESHOLD`)。フレームごとの出力も model.npz に残し、
-再調整・見落としの候補・しきい値だけの採譜し直しに使う。初回はモデルの読み込みに約1分、採譜は録音の長さの約1/3の時間。
+音符とペダルは Transkun V2(`piano_transcribe/transkun.py`。`transcribe_to_midi.py` の既定と同じ)、録音の手がかりは
+Kong(`piano_transcribe/kong.py`)のフレームごとの出力を使う(T64)。Kong の出力は model.npz に残し、再調整・見落としの候補(しきい値 0.1、
+`CAND_THRESHOLD`)・提案の根拠に使う。2つのモデルの時刻の一定のずれとベロシティの尺度は、両方が検出した音から求めた換算でそろえる
+(`piano_transcribe/combine.py`)。Transkun は cuda がなければ CPU で動かす(mps では確かめていない)。
+42 秒の録音で、モデルの読み込みを含めて 21 秒(M2 Pro)。T64 より前の Kong だけのプロジェクトはそのまま開け、「採譜し直す」で Transkun に替えられる。
+
+再調整では、Transkun の音の離鍵(鍵を離した時刻)は決め直さず、発音と一緒に動かす。人が足した音の離鍵は Kong の出力から決める。
 
 ## 再生
 
@@ -228,7 +232,17 @@ project.json の `judgments_history`(`{score_name, replaced_at, judgments}` の�
 (弾かれていなかった音を補ってしまう)。楽譜にない音を消す規則は、倍音 91%・再検出 88%・その他 79%。
 どれも黙って直せる水準ではないので、根拠つきの提案として人が判定する。
 
-### 提案の信頼度(T26)
+上は Kong の音での値。Transkun の音での値と規則は次の節。
+
+### 提案の信頼度(T26、T64)
+
+**音符が Transkun のとき**(T64、[transkun_evaluation.md](transkun_evaluation.md)「切り替えと、楽譜を加えたときの正しさ」):
+
+- 余分な音: 再検出の形(消すのが 96% 正しい。「前の音とつなぐ」)と、Kong が検出していない音(倍音 88%、その他 56%)だけに提案する。
+  両方のモデルが検出した音は 89% が本物なので提案しない
+- 抜けた音: 足すのが正しかった割合は、手がかり e が 0.3 以上で 61%、0.02〜0.3 で 35%、それ未満で 16%。0.3 未満は「演奏どおり」を先に勧める
+
+**音符が Kong のとき**(T64 より前のプロジェクトなど):
 
 信頼度は、PEDB の TEST での「その段の提案が正しかった割合」で、理由の欄に出す。
 
@@ -279,12 +293,12 @@ project.json の `judgments_history`(`{score_name, replaced_at, judgments}` の�
 
 ## 採譜し直す
 
-発音のしきい値(既定 0.3。下げると弱い音も音符になる)・見落としの候補のしきい値(既定 0.1)・デバイス(cpu / mps / cuda の
+採譜モデル(Transkun / Kong)・発音のしきい値(Kong のときだけ効く。既定 0.3。下げると弱い音も音符になる)・見落としの候補のしきい値(既定 0.1)・Kong のデバイス(cpu / mps / cuda の
 うち使えるもの)を変えて採譜し直す。デバイスの既定は cuda > mps > cpu。GPU では 10 秒の区間をまとめてモデルに送る(cuda は 8 つ、mps は 16 ずつ。
 kong.py の BATCH。環境変数 KONG_BATCH で変えられる。結果はまとめ方によらず同じ。M2 Pro の 96 秒の録音で 1 つずつ 48.5 秒 -> 8 つずつ 20.1 秒(T21))。
 mps では特徴量の STFT を torch.stft で求める(T60。kong.py の STFT、環境変数 KONG_STFT。96 秒の録音で 17.8 -> 6.9 秒、全 100 録音で音符・ペダル・ベロシティは同じ。
 docs/development/mac_speed.md の 9.2)。採譜の条件として meta.json の transcription に stft・batch を残す。デバイスを変えなければ、model.npz のフレームごとの出力から、しきい値だけで決め直す
-(採譜モデルを走らせないので数秒。float16 で残した出力でも、同じしきい値なら発音時刻の差は 0.1ms 未満)。
+(Kong を走らせないので数秒。Kong から Transkun に替えるときは Transkun だけを走らせ、Transkun のままなら音符は変わらず候補だけが変わる。float16 で残した出力でも、同じしきい値なら発音時刻の差は 0.1ms 未満)。
 
 未保存の変更があれば先に「保存してから続ける / 保存せずに続ける / やめる」を、保存してある修正があれば
 「修正を残す / 修正を捨てる / やめる」を選ぶ。前の model.npz と project.json は .bak に残る。
@@ -303,8 +317,8 @@ docs/development/mac_speed.md の 9.2)。採譜の条件として meta.json の 
 処理条件と修正の件数の記録。項目ごとに更新し、互いを消さない。数え方は `src/piano_transcribe/annotator/edits.py`。
 画面右の「音の数」の欄に主なものが出る。
 
-- `transcription`(採譜のとき): 日時、録音の長さ、採譜にかかった時間、採譜モデルの重みのファイル名と大きさ、デバイス、
-  発音のしきい値(model_threshold、cand_threshold)、Python・numpy・torch の版(分からなければ null)、音と候補の数、
+- `transcription`(採譜のとき): 日時、録音の長さ、採譜にかかった時間、音符のもとのモデル(model)と transkun の版、Kong の重みのファイル名と大きさ、デバイス、
+  発音のしきい値(model_threshold(Transkun なら null)、cand_threshold)、Python・numpy・torch の版(分からなければ null)、音と候補の数、
   モデルの出力から決め直したか(reused_output)。採譜し直すと、前の `transcription` は `transcription_history` の末尾に積まれ、
   新しい `transcription` の `retranscribe` に引き継ぎの件数(残した音・引き継いだ削除・付け直せずに捨てた判定など)が入る
 - `edits`(保存のとき。保存するたびに数え直す): 保存する音符とモデルの出力を比べた件数(MIDI を出発点にしたプロジェクトでは、

@@ -48,6 +48,8 @@ TEST(直した後)の内訳:
   ここは正解の側の決め方にも依存する
 - 残っている大きな失敗: chp-pld004-s-p2(84%)
 
+Transkun V2 の出力での結果(TEST の対応の正解率 99.1%、音の長さの比の相関 0.703)は [transkun_evaluation.md](../transcription/transkun_evaluation.md)。以下は Kong での結果。
+
 ## 全自動の表(録音 -> Kong -> 対応付け -> 表)と、人手の match から作った表の比較(TEST)
 
 | 列 | 相関 | 差の絶対値の中央値 / 90% 点 | 演奏ごとの相関の中央値 |

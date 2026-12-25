@@ -3,7 +3,7 @@
 
 入力の演奏
   --source midi  同時記録MIDI
-  --source kong  採譜モデルの出力(<trans>/kong/<演奏名>.npz、eval_transcription.py が作る)
+  --source transkun|kong  採譜モデルの出力(<trans>/<モデル>/<演奏名>.npz。run_transkun.py / eval_transcription.py が作る)
                  正解は「同時記録MIDIの音と発音±50msで対応した推定音」に match のラベルを移したもの。
                  対応する推定音のない楽譜音は、正解でも「抜け」とみなす
 
@@ -14,7 +14,7 @@
   共有音(2声部が共有する音)は同じ組なら同じ楽譜音とみなす。
 
 調整(align.PARAMS)には DEV_PIECES の曲だけを使い、それ以外の曲(TEST)で精度を測る。
-使い方: python3 scripts/performance/eval_alignment.py [--source midi|kong] [--split dev|test|all] [演奏名 ...]
+使い方: python3 scripts/performance/eval_alignment.py [--source midi|transkun|kong] [--split dev|test|all] [演奏名 ...]
 """
 import argparse
 import csv
@@ -36,7 +36,7 @@ DEV_PIECES = ['bac-inv001', 'chp-etd003', 'moz-snt331-1', 'chp-nct002', 'deb-pld
 ap = argparse.ArgumentParser()
 ap.add_argument('perfs', nargs='*')
 ap.add_argument('--data')
-ap.add_argument('--source', choices=['midi', 'kong'], default='midi')
+ap.add_argument('--source', choices=['midi', 'transkun', 'kong'], default='midi')
 ap.add_argument('--split', choices=['dev', 'test', 'all'], default='all')
 ap.add_argument('--trans', default='output/transcription')
 ap.add_argument('--out', default='output/alignment')
@@ -92,7 +92,7 @@ for p in perfs:
         perf = ref
         lab = {j: ref_lab.get(j, ('*', -1)) for j in range(len(ref))}
     else:
-        z = np.load(os.path.join(a.trans, 'kong', p + '.npz'))
+        z = np.load(os.path.join(a.trans, a.source, p + '.npz'))
         perf = z['notes']
         d = []
         for pch in np.unique(ref[:, 2]):

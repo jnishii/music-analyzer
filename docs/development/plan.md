@@ -84,7 +84,7 @@
 | T61 | 楽曲分析 | 手法のタブから結果のファイル(ha_rule_e・外部の手法)を読み込む | T44 | Sonnet | 完了 |
 | T62 | 共通 | IDyOM の入出力を別のリポジトリ idyom-bridge に切り出す(MIDI・数値の列からの入力を足し、music-analyzer はそれを読み込む) | T58 | Opus | 完了 |
 | T63 | 採譜 | 採譜モデル Transkun V2 を PEDB の全 100 演奏で Kong と同じ条件で比べる | — | Opus | 完了 |
-| T64 | 採譜 | 録音の MIDI 化の既定を Transkun にする(ブランチ transkun-local の 05a9d0b を今の annotator に移す) | T63 | Opus | 未着手 |
+| T64 | 採譜 | 録音の MIDI 化の既定を Transkun にする(ブランチ transkun-local の 05a9d0b を今の annotator に移す) | T63 | Opus | 完了 |
 
 上から順に進める。依存がすべて `完了` のタスクから選ぶ。
 
@@ -2261,8 +2261,22 @@ Transkun V2(Yan & Duan、ISMIR 2024)を、これまでの Kong と同じ条件(P
 ブランチ transkun-local の 05a9d0b(2026-12-25、古い版の editor の上)の内容を、今の annotator に移す。
 
 完了条件
-- [ ] transcribe_to_midi.py と annotator の採譜を Transkun にする。再調整・見落としの候補・提案の根拠は Kong のフレームごとの出力を使い、
+- [x] transcribe_to_midi.py と annotator の採譜を Transkun にする。再調整・見落としの候補・提案の根拠は Kong のフレームごとの出力を使い、
   時刻とベロシティの尺度を combine.py でそろえる。Kong だけの既存のプロジェクトも開ける
-- [ ] 楽譜との照合の提案の規則を Transkun の音で見直す(T24・T25・T26 の信頼度の段は Kong の音で測ったもの)。DEV で決め TEST で報告する
-- [ ] 対応付けの評価・note_table・score_viewer で Transkun の出力を受け取る
-- [ ] transkun_evaluation.md に 05a9d0b の版の「切り替えと、楽譜を加えたときの正しさ」を移し、TEST を使った記録に足す
+- [x] 楽譜との照合の提案の規則を Transkun の音で見直す(T24・T25・T26 の信頼度の段は Kong の音で測ったもの)。DEV で決め TEST で報告する
+- [x] 対応付けの評価・note_table・score_viewer で Transkun の出力を受け取る
+- [x] transkun_evaluation.md に 05a9d0b の版の「切り替えと、楽譜を加えたときの正しさ」を移し、TEST を使った記録に足す
+
+作業記録
+- 2026-12-26 完了(Opus)。transcribe_to_midi.py・表・対応付けの評価・score_viewer は 05a9d0b をそのまま移し、annotator は今の作りに合わせて書き直した
+- 05a9d0b と違うところ: 採譜し直す画面で採譜モデルを選べる(Kong のプロジェクトを Transkun に替えるときは Transkun だけを走らせる)。
+  ペダルの再調整にも時刻の換算を入れた。余分な音の「つなぐ」(T22・T25)、まとめて当てはめるのは信頼度 0.9 以上だけ(T26)は今の作りのまま。
+  transkun と soxr は transcribe の追加の依存に入れた
+- 提案の規則は音符のもとで分けた(annotator/score.py)。Kong だけのプロジェクトは T25・T26 の段のまま
+- 確かめたこと: 比較(T63)を今の環境で動かし直し、保存してある結果と一致した。PEDB の 3 録音を採譜し直し、差は最大 0.03ms。
+  chp-pld007-s-p1 で、採譜(21 秒、F1 0.978)・楽譜との照合・再調整(離鍵の長さが残る)・採譜し直す画面をヘッドレス Chrome で確かめた(画面のエラーなし)
+
+残した問題
+- Transkun の mps での動作と速さは確かめていない(CPU で動かす)。長い録音での annotator の採譜の時間も測っていない
+- Transkun を基本にしたプロジェクトでの見落としの候補(Kong のしきい値 0.1)が、どれだけ正しいかは測っていない
+- 工程表の T24・T25・T27 の評価(抜けの判定器・余分な音の判定器・ベロシティの役割)は Kong の音のまま

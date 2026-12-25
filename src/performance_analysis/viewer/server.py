@@ -4,7 +4,7 @@
       ブラウザで http://127.0.0.1:8766/ を開く
 
 楽譜: PEDB の演奏名(その曲の MusicXML)か、MusicXML のパス
-演奏: match(PEDB の人手の対応付け)、midi(PEDB の同時記録MIDI)、kong(採譜モデルの出力)、
+演奏: match(PEDB の人手の対応付け)、midi(PEDB の同時記録MIDI)、transkun / kong(採譜モデルの出力)、
       annotator:<名前>(採譜の確認・修正 GUI で保存した MIDI)、MIDI ファイルのパス
       match 以外は楽譜と自動で対応付ける(performance_analysis/align.py)
 採譜の GUI とはファイル(保存した MIDI)だけでつながる。採譜のコードには依存しない。
@@ -73,12 +73,12 @@ class Viewer:
                 raise ValueError('midi は PEDB の楽譜のときだけ使えます')
             path, desc = pedb.perf_files(self.root, pname)['mid'], 'PEDB の同時記録MIDI(自動の対応付け)'
             notes = midi.read_midi_notes(path)
-        elif perf == 'kong':
+        elif perf in ('transkun', 'kong'):
             if not pname:
-                raise ValueError('kong は PEDB の楽譜のときだけ使えます')
-            path, desc = os.path.join(self.trans, 'kong', pname + '.npz'), '採譜モデルの出力(自動の対応付け)'
+                raise ValueError(f'{perf} は PEDB の楽譜のときだけ使えます')
+            path, desc = os.path.join(self.trans, perf, pname + '.npz'), f'採譜モデル {perf} の出力(自動の対応付け)'
             if not os.path.exists(path):
-                raise ValueError(f'採譜の結果がありません: {path}(scripts/transcribe/eval_transcription.py で作る)')
+                raise ValueError(f'採譜の結果がありません: {path}(scripts/transcribe/{"run_transkun" if perf == "transkun" else "eval_transcription"}.py で作る)')
             notes = np.load(path)['notes']
         elif perf.startswith('annotator:'):
             name = perf[len('annotator:'):]

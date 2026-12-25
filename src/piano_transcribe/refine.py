@@ -6,6 +6,7 @@
 離鍵(frame_output が下がる時刻)を決め直す。モデルのしきい値を下回る弱い音も、位置を指定すれば拾える。
 
 出力の形: kong.Transcriber.transcribe(..., keep_output=True) の3つ目(100フレーム/秒 × 88鍵)。
+音符が Transkun のものなら、combine.fit の換算(time_shift, vel_scale)を加えて渡す。時刻は渡す側も結果も音符の時刻でそろう。
 ペダルの区間も、pedal_frame_output(100フレーム/秒 × 1)の変わり目に合わせ直せる(refine_pedal)。
 """
 import numpy as np
@@ -13,6 +14,11 @@ import numpy as np
 FPS = 100
 BEGIN_NOTE = 21
 VELOCITY_SCALE = 128
+
+
+def _shift(out):
+    """フレームごとの出力の時刻 − 音符の時刻(秒)。換算がなければ 0"""
+    return float(out.get('time_shift', 0.0))
 
 
 def _peak_shift(x, n):
@@ -34,22 +40,25 @@ def find_onset(out, pitch, t, window=0.08):
     x = out['reg_onset_output']
     if not 0 <= k < x.shape[1]:
         return t, 0.0
-    lo, hi = max(0, int((t - window) * FPS)), min(len(x), int((t + window) * FPS) + 2)
+    s = _shift(out)
+    tf = t + s
+    lo, hi = max(0, int((tf - window) * FPS)), min(len(x), int((tf + window) * FPS) + 2)
     if hi <= lo:
         return t, 0.0
     seg = x[lo:hi, k]
-    w = np.exp(-0.5 * ((np.arange(lo, hi) / FPS - t) / window) ** 2)
+    w = np.exp(-0.5 * ((np.arange(lo, hi) / FPS - tf) / window) ** 2)
     n = lo + int(np.argmax(seg * (0.5 + 0.5 * w)))
-    return (n + _peak_shift(x[:, k], n)) / FPS, float(x[n, k])
+    return (n + _peak_shift(x[:, k], n)) / FPS - s, float(x[n, k])
 
 
 def velocity_at(out, pitch, t_on):
     k = int(pitch) - BEGIN_NOTE
     v = out['velocity_output']
-    n = int(round(t_on * FPS))
+    n = int(round((t_on + _shift(out)) * FPS))
     if not (0 <= k < v.shape[1] and 0 <= n < len(v)):
         return None
-    return float(np.clip(v[n, k] * VELOCITY_SCALE, 1, 127))
+    a, b = out.get('vel_scale', (1.0, 0.0))
+    return float(np.clip(a * v[n, k] * VELOCITY_SCALE + b, 1, 127))
 
 
 def find_offset(out, pitch, t_on, t_limit=None, frame_threshold=0.1, max_dur=10.0):
@@ -58,20 +67,23 @@ def find_offset(out, pitch, t_on, t_limit=None, frame_threshold=0.1, max_dur=10.
     f = out['frame_output']
     if not 0 <= k < f.shape[1]:
         return None
-    n0 = int(t_on * FPS) + 2
-    n1 = min(len(f), int((t_on + max_dur) * FPS))
+    s = _shift(out)
+    n0 = int((t_on + s) * FPS) + 2
+    n1 = min(len(f), int((t_on + s + max_dur) * FPS))
     if t_limit is not None:
-        n1 = min(n1, int(t_limit * FPS))
+        n1 = min(n1, int((t_limit + s) * FPS))
     if n1 <= n0:
         return t_limit if t_limit is not None else t_on + 0.05
     below = np.where(f[n0:n1, k] < frame_threshold)[0]
     n = n0 + below[0] if len(below) else n1
-    return max(n / FPS, t_on + 0.03)
+    return max(n / FPS - s, t_on + 0.03)
 
 
 def refine_notes(out, notes, ids, window=0.08, weak=0.02):
     """notes: [{id, on, off, pitch, vel, ...}] のうち ids の音を詰め直す。
     fixed_off / fixed_vel が真の音は、人が決めた離鍵・ベロシティを残す。
+    keep_dur が真の音は、離鍵を決め直さず、発音と一緒に動かす(Transkun の離鍵は「鍵を離した時刻」で、
+    Kong の frame_output から決める「音が止んだ時刻」より分析に向くため)。
     戻り値: {id: {on, off, vel, evidence, weak}}。evidence は発音の出力の山の高さ。
     weak=True は、その付近に発音の手がかりがほとんどない(人の指定どおりの時刻を残す)"""
     ids = set(ids)
@@ -92,7 +104,9 @@ def refine_notes(out, notes, ids, window=0.08, weak=0.02):
         if not n.get('fixed_vel'):
             v = velocity_at(out, p, t)
             r['vel'] = int(round(v)) if v is not None and not is_weak else int(n['vel'])
-        if not n.get('fixed_off'):
+        if n.get('keep_dur') and not n.get('fixed_off'):
+            r['off'] = max(min([float(n['off']) + t - float(n['on'])] + nxt), t + 0.03)
+        elif not n.get('fixed_off'):
             off = find_offset(out, p, t, min(nxt) if nxt else None)
             r['off'] = off if off is not None and not is_weak else max(float(n['off']), t + 0.05)
         res[n['id']] = r
@@ -112,7 +126,7 @@ def _pedal_crossings(out, threshold=0.5):
     a, b = y[:-1], y[1:]
     up = np.where((a < threshold) & (b >= threshold))[0]
     down = np.where((a >= threshold) & (b < threshold))[0]
-    at = lambda i: (i + (threshold - a[i]) / (b[i] - a[i])) / FPS
+    at = lambda i: (i + (threshold - a[i]) / (b[i] - a[i])) / FPS - _shift(out)
     return at(up), at(down)
 
 

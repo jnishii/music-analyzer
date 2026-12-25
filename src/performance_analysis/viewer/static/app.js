@@ -19,7 +19,7 @@ async function init() {
   ss.innerHTML = '<option value="">(PEDB の演奏の楽譜)</option>' + o.pedb.map((p) => `<option value="pedb:${p}">${p}</option>`).join('');
   const ed = o.annotator.map((e) => `<option value="annotator:${e.name}">採譜の GUI: ${e.name}${e.saved ? '' : '(未保存)'}</option>`).join('');
   ps.innerHTML = '<option value="match">PEDB: 人手の対応付け</option><option value="midi">PEDB: 同時記録MIDI</option>' +
-                 '<option value="kong">PEDB: 採譜モデルの出力</option>' + ed;
+                 '<option value="transkun">PEDB: 採譜モデルの出力(Transkun)</option><option value="kong">PEDB: 採譜モデルの出力(Kong)</option>' + ed;
   const q = new URLSearchParams(location.search);
   const pf = q.get('perf');
   // 演奏が MIDI のパス(採譜の GUI の「楽譜と比べる」など)なら、パスの欄に入れる

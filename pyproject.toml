@@ -13,16 +13,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# 採譜モデル(Kong ら)を使うとき
+# 採譜モデル(音符とペダルは Transkun V2、録音の手がかりは Kong ら)を使うとき
 # audioread は piano_transcription_inference が使うが依存に含まれていない(librosa 1.0 以降は入らない)
-transcribe = ["torch", "piano_transcription_inference", "audioread"]
+transcribe = ["torch", "piano_transcription_inference", "audioread", "transkun>=2.0.1", "soxr"]
 # 演奏分析の図
 analysis = ["pandas", "matplotlib"]
 # 楽譜の表示(元の楽譜と演奏から書き起こした楽譜の比較)
 score = ["music21", "verovio"]
 dev = ["pytest"]
-# 採譜モデル Transkun V2(Kong との比較用)
-transkun = ["transkun>=2.0.1", "soxr"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
