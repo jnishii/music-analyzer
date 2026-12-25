@@ -21,6 +21,8 @@ analysis = ["pandas", "matplotlib"]
 # 楽譜の表示(元の楽譜と演奏から書き起こした楽譜の比較)
 score = ["music21", "verovio"]
 dev = ["pytest"]
+# 採譜モデル Transkun V2(Kong との比較用)
+transkun = ["transkun>=2.0.1", "soxr"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

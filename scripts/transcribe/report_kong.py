@@ -96,17 +96,8 @@ for p in perfs:
     for e in range(len(est)):
         if e in me:
             continue
-        t, pch = est[e, 0], est[e, 2]
-        rs = ref[ref[:, 2] == pch]
-        if len(rs) and np.min(np.abs(rs[:, 0] - t)) <= 0.15:
-            kind = '時刻のずれ(50〜150ms)'
-        elif len(rs) and ((rs[:, 0] < t) & (t < sound[ref[:, 2] == pch, 1])).any():
-            kind = '鳴っている音の再検出'
-        elif (np.isin(pch - ref[np.abs(ref[:, 0] - t) <= 0.05, 2], [12, 19, 24])).any():
-            kind = '倍音(1〜2オクターブ・12度上)'
-        else:
-            kind = 'その他'
-        FP.append(dict(perf=p, pitch=pch, vel=est[e, 3], kind=kind))
+        kind = ev.extra_note_kind(est[e], ref, sound)
+        FP.append(dict(perf=p, pitch=est[e, 2], vel=est[e, 3], kind=kind))
     # 和音内の時間差: 一致した音のうち、正解の発音が 40ms 以内に並ぶ組
     order = np.argsort(ref[ir, 0])
     ir_s, ie_s = ir[order], ie[order]

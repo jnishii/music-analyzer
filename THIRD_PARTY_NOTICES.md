@@ -15,6 +15,8 @@
 | SciPy | 信号処理(librosa 経由) | SciPy Developers | BSD-3-Clause |
 | PyTorch | 採譜モデルの実行 | PyTorch Team | BSD-3-Clause ほか(Apache-2.0, MIT, BSL-1.0 を含む) |
 | piano_transcription_inference | 採譜モデルの推論 | Qiuqiang Kong | MIT |
+| transkun(重みを同梱) | 採譜モデル Transkun V2 | Yujia Yan | MIT |
+| python-soxr | 標本化周波数の変換 | python-soxr の開発者 | **LGPL-2.1 以降** |
 | torchlibrosa | 同上の依存 | Qiuqiang Kong | MIT |
 | librosa | 音声の読み込み | Brian McFee、librosa development team | ISC |
 | mido | MIDI の読み書き | Ole Martin Bjørndalen | MIT |

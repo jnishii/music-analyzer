@@ -122,6 +122,8 @@ python3 scripts/transcribe/transcribe_to_midi.py --method kong --wav 録音.wav 
 python3 scripts/transcribe/transcribe_to_midi.py --method hybrid --perf bac-inv001-o-p1 --out output/bac-inv001-o-p1.est.mid
 python3 scripts/transcribe/eval_transcription.py            # 3方式の比較 -> output/transcription/
 python3 scripts/transcribe/report_kong.py                   # Kong の詳しい評価 -> output/transcription/kong_report/
+python3 scripts/transcribe/run_transkun.py                  # Transkun V2 での採譜 -> output/transcription/transkun/
+python3 scripts/transcribe/compare_models.py                # Kong と Transkun V2 の比較 -> output/transcription/model_comparison/
 
 # 楽譜と演奏の対比
 python3 scripts/performance/make_note_tables.py             # 人手の match から -> output/note_tables/

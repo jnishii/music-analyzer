@@ -10,8 +10,8 @@ import numpy as np
 from music_io import files
 
 
-def load_wav(path):
-    """モノラル float32 と標本化周波数。16/24/32bit に対応"""
+def load_wav(path, mono=True):
+    """float32 の波形と標本化周波数。16/24/32bit に対応。mono=False なら [標本, チャンネル] の配列"""
     w = wave.open(path)
     sw, nc, sr = w.getsampwidth(), w.getnchannels(), w.getframerate()
     raw = w.readframes(w.getnframes())
@@ -23,7 +23,8 @@ def load_wav(path):
         x = np.where(x >= 1 << 23, x - (1 << 24), x).astype(np.float32) / 2 ** 23
     else:
         x = np.frombuffer(raw, np.int32).astype(np.float32) / 2 ** 31
-    return x.reshape(-1, nc).mean(1), sr
+    x = x.reshape(-1, nc)
+    return (x.mean(1) if mono else x), sr
 
 
 def resample(x, sr, sr_new):

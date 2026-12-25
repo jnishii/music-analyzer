@@ -103,3 +103,17 @@ def extend_by_pedal(notes, pedal):
             nxt = notes[(notes[:, 2] == p) & (notes[:, 0] > on), 0]
             notes[k, 1] = min(pedal[i[0], 1], nxt.min() if len(nxt) else np.inf)
     return notes
+
+
+def extra_note_kind(note, ref, sound):
+    """正解にない推定の音(余分な音)の種類。sound は ref をペダルで伸ばしたもの(extend_by_pedal)"""
+    t, pitch = note[0], note[2]
+    same = ref[:, 2] == pitch
+    on = ref[same, 0]
+    if len(on) and np.min(np.abs(on - t)) <= 0.15:
+        return '時刻のずれ(50〜150ms)'
+    if ((on < t) & (t < sound[same, 1])).any():
+        return '鳴っている音の再検出'
+    if np.isin(pitch - ref[np.abs(ref[:, 0] - t) <= 0.05, 2], [12, 19, 24]).any():
+        return '倍音(1〜2オクターブ・12度上)'
+    return 'その他'

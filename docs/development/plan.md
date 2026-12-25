@@ -83,6 +83,8 @@
 | T60 | 共通 | Mac 向けの高速化の実装(T59 の勧めの 1〜5: テストのサーバーの待ち、採譜の STFT と区間のまとめ、和声の自動分析のキャッシュ、note_table を並べる、IDyOM の動かし方の文書) | T59 | Opus | 完了 |
 | T61 | 楽曲分析 | 手法のタブから結果のファイル(ha_rule_e・外部の手法)を読み込む | T44 | Sonnet | 完了 |
 | T62 | 共通 | IDyOM の入出力を別のリポジトリ idyom-bridge に切り出す(MIDI・数値の列からの入力を足し、music-analyzer はそれを読み込む) | T58 | Opus | 完了 |
+| T63 | 採譜 | 採譜モデル Transkun V2 を PEDB の全 100 演奏で Kong と同じ条件で比べる | — | Opus | 完了 |
+| T64 | 採譜 | 録音の MIDI 化の既定を Transkun にする(ブランチ transkun-local の 05a9d0b を今の annotator に移す) | T63 | Opus | 未着手 |
 
 上から順に進める。依存がすべて `完了` のタスクから選ぶ。
 
@@ -2232,3 +2234,35 @@ numpy の計算(対応付け・局所テンポ・note_table・(b') の和音名�
   ~/.local/share/idyom-env。`python -m idyom_bridge.install`(--local・--prefix・--check)で SHA-256 を照らし合わせて入れる(一時フォルダで約 20 秒・57MB を確かめた)。
   この Mac の /Users/jun/git/8-Claude/idyom-env は動かさず、~/.local/share/idyom-env からシンボリックリンクで指した。music-analyzer の依存を v0.2.0 にした。著作権者の表示は git の名前 jnishii(本名・所属機関に変えるかはユーザーが決める)
 
+
+## T63 採譜モデル Transkun V2 と Kong の比較
+
+Transkun V2(Yan & Duan、ISMIR 2024)を、これまでの Kong と同じ条件(PEDB の同時記録 MIDI が正解)で比べ、録音の MIDI 化の基本にするかを判断する材料を作る。
+
+完了条件
+- [x] Transkun の呼び出し(piano_transcribe/transkun.py)と、PEDB の録音の採譜(run_transkun.py)
+- [x] 2つのモデルを同じ指標で比べるスクリプト(compare_models.py)と、結果の文書(docs/transcription/transkun_evaluation.md)
+- [x] 今の main の上に載せ、uv.lock・文書の一覧・概要・TEST の記録を更新する
+
+作業記録
+- 2026-12-24 に比較(ブランチ transkun-local の a9c1a06。2026-11-26 の main から分かれた古い版の上)。2026-12-26 に今の main の上(t63-transkun)に載せ直した
+- 結果: 音符 F1 0.990(Kong 0.959)、演奏内のベロシティの相関 0.951(0.892)、ペダルを離していた音の離鍵 6ms(10ms)。発音時刻は同等
+- 余分な音の種類の判定を evaluate.py の extra_note_kind にまとめ、report_kong.py と共有した。
+  kong_evaluation.md のベロシティの補正の名前の誤り(「線形+音高」-> 「2次+音高」)を直した
+- 載せ直しで確かめたこと: 全検査(ファイルごとに分けて実行)。IDyOM の環境・結果・学習した重みがないための飛ばしが 4 件。
+  Transkun は短い合成音(ステレオ 48kHz、6 音)で動くことだけを確かめた(5 音を検出)
+
+残した問題
+- 載せ直した後に、PEDB での採譜と比較はやり直していない(data のリンクがこの作業ツリーにない)。数字は 2026-12-24 のもの
+- annotator・transcribe_to_midi.py はまだ Kong のまま(T64)
+
+## T64 録音の MIDI 化の既定を Transkun にする
+
+ブランチ transkun-local の 05a9d0b(2026-12-25、古い版の editor の上)の内容を、今の annotator に移す。
+
+完了条件
+- [ ] transcribe_to_midi.py と annotator の採譜を Transkun にする。再調整・見落としの候補・提案の根拠は Kong のフレームごとの出力を使い、
+  時刻とベロシティの尺度を combine.py でそろえる。Kong だけの既存のプロジェクトも開ける
+- [ ] 楽譜との照合の提案の規則を Transkun の音で見直す(T24・T25・T26 の信頼度の段は Kong の音で測ったもの)。DEV で決め TEST で報告する
+- [ ] 対応付けの評価・note_table・score_viewer で Transkun の出力を受け取る
+- [ ] transkun_evaluation.md に 05a9d0b の版の「切り替えと、楽譜を加えたときの正しさ」を移し、TEST を使った記録に足す
