@@ -234,7 +234,36 @@ def events_from_output(output, onset_threshold=0.3, offset_threshold=0.3, frame_
     既定のしきい値は Transcriber(PianoTranscription)と同じなので、同じ出力からは同じ音符が得られる。
     ペダルの出力(reg_pedal_* と pedal_frame_output)がなければ、ペダルは空で返す"""
     from piano_transcription_inference.utilities import RegressionPostProcessor
-    pp = RegressionPostProcessor(FPS, classes_num=88, onset_threshold=onset_threshold, offset_threshold=offset_threshold,
-                                 frame_threshold=frame_threshold, pedal_offset_threshold=0.2)
+
+    class PostProcessor(RegressionPostProcessor):
+        def get_binarized_output_from_regression(self, *args, **kw):
+            with np.errstate(invalid='ignore'):   # 頂上の 3 フレームが同じ値だと 0/0 になる。山の中央なのでずらさない
+                peak, shift = super().get_binarized_output_from_regression(*args, **kw)
+            return peak, np.nan_to_num(shift, nan=0.0)
+
+    pp = PostProcessor(FPS, classes_num=88, onset_threshold=onset_threshold, offset_threshold=offset_threshold,
+                       frame_threshold=frame_threshold, pedal_offset_threshold=0.2)
     note_events, pedal_events = pp.output_dict_to_midi_events({k: np.asarray(v, np.float32) for k, v in output.items()})
-    return _events_to_arrays(note_events, pedal_events)
+    notes, pedal = _events_to_arrays(note_events, pedal_events)
+    return _merge_split_peaks(notes), pedal
+
+
+def _merge_split_peaks(notes, tol=0.015):
+    """1つの発音の山から2つ以上取り出された音を、1つにまとめる(発音は平均、離鍵とベロシティは最後まで続く音のもの)。
+    float16 で保存した出力(model.npz、kong_frames)では、山の頂上の隣り合うフレームが丸めで同じ値になることがあり、
+    取り出しの規則(両側で単調)がそれぞれを山と数えて、長さがほぼ 0 の音ができる。別々の山は 3 フレーム以上離れるので、
+    tol 以内の並びは同じ山"""
+    if not len(notes):
+        return notes
+    order = np.lexsort((notes[:, 0], notes[:, 2]))
+    s = notes[order]
+    split = (np.diff(s[:, 2]) == 0) & (np.diff(s[:, 0]) < tol)
+    if not split.any():
+        return notes
+    out = []
+    for g in np.split(s, np.where(~split)[0] + 1):
+        n = g[np.argmax(g[:, 1])].copy()
+        n[0] = g[:, 0].mean()
+        out.append(n)
+    out = np.array(out)
+    return out[np.lexsort((out[:, 3], out[:, 2], out[:, 1], out[:, 0]))]
