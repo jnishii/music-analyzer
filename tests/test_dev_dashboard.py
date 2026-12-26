@@ -84,7 +84,8 @@ def test_次の作業の候補():
     p = sources.plan(ROOT)
     todo = [t['id'] for t in p['tasks'] if t['state'] == '未着手']
     assert {f'task-{t}' for t in todo} <= set(ids)
-    assert ('タスク' in kinds) == bool(todo)
+    # 作業中・保留のタスクも候補に出る
+    assert ('タスク' in kinds) == any(t['state'] in ('未着手', '作業中', '保留') for t in p['tasks'])
     assert sum(1 for c in items if c['source'].get('task') == 'T41' and c['kind'] == '問題') == 2
     assert any(c['judge'] for c in items)
     # 予定・検討中の機能は 3 つの概要から

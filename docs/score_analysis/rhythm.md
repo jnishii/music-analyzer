@@ -87,7 +87,7 @@ TEST の曲も入っている(evaluation_policy.md の記録)。
 - 連符の代わりの分割の位置は、シンコペーションで「越えた」と数えない。休符によるシンコペーションは数えない
 - 装飾音は値なし(note_table の列は空)
 - 声部は MusicXML の voice をそのまま使う(声部の書き方が楽譜ごとに違うと、シンコペーションの数も変わる)
-- 演奏のずれとの関係は目的 3 の分析で見る(CLAUDE.md の次の作業の候補)
+- 演奏のずれとの関係は [../performance/rhythm_analysis.md](../performance/rhythm_analysis.md)(T70)
 
 ## 出典
 
