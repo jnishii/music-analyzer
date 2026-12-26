@@ -45,7 +45,7 @@ src/
 scripts/
   transcribe/            annotator.py, eval_transcription.py, report_kong.py, transcribe_to_midi.py, save_kong_frames.py,
                          eval_added_velocity.py, eval_refine_onset.py, eval_score_autofix.py, eval_onset_methods.py,
-                         eval_velocity_role.py
+                         eval_velocity_role.py, eval_candidates.py
   performance/           performance_app.py, score_viewer.py, make_note_tables.py, align_midi.py, eval_alignment.py, compare_note_tables.py,
                          check_musicxml.py, plot_tempo.py, eval_local_tempo.py, analyze_deviation.py
   score/                 analysis_app.py, analyze_harmony.py, eval_harmony.py, list_expert.py, method_tsv.py, compare_methods.py,
@@ -213,7 +213,8 @@ python3 scripts/transcribe/annotator.py --dir ./data   # 「選ぶ…」の一�
    output/score_analysis/ へ移せる
 4. **直す**: ピアノロールで、ダブルクリックで追加、Delete で削除、ドラッグで移動(上下で音高)、右端で長さ。
    1つの音が2つに割れていたら、両方を選んで M(「音をつなぐ」)。照合の「余分」で前後に同じ音があるものは、つなぐ提案になる。
-   「見落としの候補」を表示すると、モデルが落とした弱い音が点線で出る(ダブルクリックで受け入れ)。ペダルは波形の下の帯で同じように直す。
+   「見落としの候補」を表示すると、モデルが落とした弱い音が点線で出る(ダブルクリックで受け入れ。
+   正しいものは1割に満たないので、聞いて確かめた音だけにする)。ペダルは波形の下の帯で同じように直す。
    右の「操作」の欄は画面の場所ごとに分けてあり、マウスのある場所の欄が強調される
 5. **録音に合わせて詰める**:
    - R(選んだ音)/ Shift+R(直した音すべて): 発音時刻・ベロシティ・離鍵を録音から自動で決め直す(再調整)。
