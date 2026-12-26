@@ -104,3 +104,37 @@ def test_判定():
     assert j((0.2, -0.1, 0.3, 40, 0.8, 0.2), 1, 'vel') == '支持しない'
     assert j((-0.2, -0.3, -0.1, 40, 0.1, -0.2), 1, 'vel') == '逆向き'
     assert j((0.2, 0.1, 0.3, 9, 0.8, 0.2), 1, 'vel').startswith('測れない')
+
+
+# ---- T71 付点型の比と拍の前の間(analyze_dotted.py)
+
+def _dotted_and_even(extra):
+    """付点(0.75 + 0.25)の拍と 16 分音符 4 つの拍が 1 拍おき。拍へ向かう間隔はすべて 0.03 秒伸び、付点型ではさらに extra 秒伸びる"""
+    pattern = [0, .75, 1, 1.25, 1.5, 1.75, 2, 2.75, 3, 3.25, 3.5, 3.75]
+    dotted_end = {1, 3}     # 付点の次の拍(小節の中の位置)
+    return make(pattern, delay=lambda b, lev: 0.0 if b % 1 else 0.03 + extra * (b % 4 in dotted_end))
+
+
+def test_拍の前の伸びだけなら付点型の差は0():
+    import analyze_dotted as ad
+    d = _dotted_and_even(0.0)
+    # 付点の後の拍(1・3 拍目の次)は段が beat。16 分の並びの後は小節の頭と 3 拍目なので、段をそろえる相手は 3 拍目だけ
+    r = ad.perf_metrics(d)
+    assert r['D'] == pytest.approx(0, abs=0.01)
+    assert r['B'] == pytest.approx(100 * np.log(0.28 / 0.25), abs=0.01)
+    assert r['exag'] == pytest.approx(r['L'] - r['B'] - r['D']) and r['exag'] < -10     # 比は縮んで見える
+
+
+def test_付点型に固有の伸びを取り出す():
+    import analyze_dotted as ad
+    r = ad.perf_metrics(_dotted_and_even(0.02))
+    assert r['D'] == pytest.approx(100 * np.log(0.30 / 0.28), abs=0.01)
+
+
+def test_付点型の判定():
+    import analyze_dotted as ad
+    assert ad.judge((8, 3, 12, 14, 0.8, 8)).startswith('S1 を支持')
+    assert ad.judge((0.5, -2, 2.5, 14, 0.5, 0)).startswith('R2 で説明できる')
+    assert ad.judge((2, -4, 8, 14, 0.6, 2)) == '決められない'
+    assert ad.judge((-8, -12, -3, 14, 0.1, -8)).startswith('逆向き')
+    assert ad.judge((8, 3, 12, 9, 0.8, 8)).startswith('判定しない')

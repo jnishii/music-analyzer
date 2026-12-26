@@ -47,7 +47,8 @@ scripts/
                          eval_added_velocity.py, eval_refine_onset.py, eval_score_autofix.py, eval_onset_methods.py,
                          eval_velocity_role.py, eval_candidates.py
   performance/           performance_app.py, score_viewer.py, make_note_tables.py, align_midi.py, eval_alignment.py, compare_note_tables.py,
-                         check_musicxml.py, plot_tempo.py, eval_local_tempo.py, analyze_deviation.py, analyze_rhythm.py
+                         check_musicxml.py, plot_tempo.py, eval_local_tempo.py, analyze_deviation.py, analyze_rhythm.py,
+                         analyze_dotted.py
   score/                 analysis_app.py, analyze_harmony.py, eval_harmony.py, list_expert.py, method_tsv.py, compare_methods.py,
                          baseline_methods.py(物差しの手法: LBDM と music21)、harmonic_analysis/(T53。外の環境で動かすものを含む)
   dev/                   dev_app.py(開発管理アプリ)
